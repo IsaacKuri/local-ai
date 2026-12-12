@@ -1,6 +1,6 @@
 # WSL settings for local-ai (Intel Arc Pro B60)
 
-Settings WSL2 needs to run local models on the Arc Pro B60. They apply to every model/engine folder in this repo. Script references below point to the current implementation, `qwen4/llama-cpp/local-ai.sh`.
+Settings WSL2 needs to run local models on the Arc Pro B60. They apply to every model/engine folder in this repo. Script references below point to the engine scripts `qwen4/xe-serve/xe-serve.sh` and `qwen4/llama-cpp/llama-cpp-server.sh`.
 
 ## 1. `C:\Users\isaac\.wslconfig` (Windows side)
 
@@ -25,18 +25,18 @@ Notes:
 ## 2. GPU access inside WSL
 
 - **Windows driver:** WSL uses the Windows Arc driver. There is no Linux kernel driver to install. Keep the Windows Arc Pro driver current (tested here: 32.0.101.8976).
-- **Devices:** the GPU appears as `/dev/dxg` and `/dev/dri/renderD128`. Your user must be in the `render` and `video` groups. `./local-ai.sh deps` adds them, and they take effect in a new shell.
-- **User-space runtime:** the Level Zero / OpenCL user-space runtime comes from Ubuntu packages (`libze1`, `libze-intel-gpu1`, `intel-opencl-icd`). `./local-ai.sh deps` installs them.
-- **`intel-ocloc`** (the offline kernel compiler) is required for AOT builds (`SYCL_ARCH=bmg-g21`). Without it the build reports success, but the binary has no usable GPU kernels and segfaults on the first op. Until it's installed, build with `SYCL_ARCH= ./local-ai.sh build` (JIT).
+- **Devices:** the GPU appears as `/dev/dxg` and `/dev/dri/renderD128`. Your user must be in the `render` and `video` groups. `./install-deps.sh base` adds them, and they take effect in a new shell.
+- **User-space runtime:** the Level Zero / OpenCL user-space runtime comes from Ubuntu packages (`libze1`, `libze-intel-gpu1`, `intel-opencl-icd`). `./install-deps.sh base` installs them.
+- **`intel-ocloc`** (the offline kernel compiler) is required for AOT builds (`SYCL_ARCH=bmg-g21`). Without it the build reports success, but the binary has no usable GPU kernels and segfaults on the first op. Until it's installed, build with `SYCL_ARCH= ./llama-cpp-server.sh build` (JIT).
 - **Vulkan:** WSL has no Intel Vulkan driver, so use **SYCL** inside WSL. Vulkan only makes sense on native Windows (for example LM Studio).
-- **Choosing the right GPU:** the Core Ultra 7 270K Plus iGPU may enumerate too. `local-ai.sh` auto-selects the B60 through `ONEAPI_DEVICE_SELECTOR=level_zero:<idx>`. Check the choice with `./local-ai.sh check`.
+- **Choosing the right GPU:** the Core Ultra 7 270K Plus iGPU may enumerate too. `llama-cpp-server.sh` auto-selects the B60 through `ONEAPI_DEVICE_SELECTOR=level_zero:<idx>`. Check the choice with `./llama-cpp-server.sh check`.
 
 ## 3. Filesystem
 
 - Keep models on the WSL ext4 disk (`~/models`), **never under `/mnt/c`**. The engram is read lazily through mmap, and 9P reads from the Windows drive are far slower.
 - llama.cpp is cloned into `~/src/llama.cpp`, outside this repo. Model files and logs are git-ignored.
 
-## 4. llama.cpp SYCL runtime environment (set by `qwen4/llama-cpp/local-ai.sh`, documented here for reference)
+## 4. llama.cpp SYCL runtime environment (set by `qwen4/llama-cpp/llama-cpp-server.sh`, documented here for reference)
 
 | Variable | Value | Why |
 |---|---|---|
@@ -56,6 +56,7 @@ Notes:
 cd ~/repositories/local-ai
 ./install-deps.sh base    # sudo: GPU runtime, ocloc, build tools, render/video groups (enough for xe-serve)
 ./install-deps.sh oneapi  # sudo: oneAPI 2026.2 compiler/MKL/oneDNN (only for llama.cpp SYCL)
+./install-deps.sh cli     # no sudo: terminal UI venv (cli/.venv) + ~/.local/bin/local-ai
 # PowerShell: wsl --shutdown   (applies .wslconfig + group membership)
 ./install-deps.sh status
 ```
@@ -77,14 +78,18 @@ cd ~/repositories/local-ai/qwen4/xe-serve
 
 ```bash
 cd ~/repositories/local-ai/qwen4/llama-cpp
-./local-ai.sh check       # B60 must show up as [level_zero:gpu]
-./local-ai.sh build
-./local-ai.sh download    # ~40 GB, resumable
-./local-ai.sh bench
-./local-ai.sh start       # tmux session "qwen4-llama-cpp", OpenAI API on 127.0.0.1:8080
+./llama-cpp-server.sh check       # B60 must show up as [level_zero:gpu]
+./llama-cpp-server.sh build
+./llama-cpp-server.sh download    # ~40 GB, resumable
+./llama-cpp-server.sh bench
+./llama-cpp-server.sh start       # tmux session "qwen4-llama-cpp", OpenAI API on 127.0.0.1:8080
 ```
 
 ## 6. Day-to-day, storage and removal
+
+The terminal UI (`local-ai`, see `cli/README.md`) covers starting and stopping servers with
+card presets, live graphs, storage and logs. A server started from the UI stops
+when the UI exits. The script commands below do the same things from a shell:
 
 Both engine scripts have the same management commands:
 
@@ -98,7 +103,7 @@ Both engine scripts have the same management commands:
 | `uninstall [--models]` | Stop the server and delete the engine checkout/build, its links, cache and logs. Models are kept unless `--models` is given. |
 
 System packages are removed separately, from the repo root:
-`./install-deps.sh remove-oneapi`, which only llama.cpp used, and `./install-deps.sh remove-gpu`, which every engine needs.
+`./install-deps.sh remove-oneapi`, which only llama.cpp used, `./install-deps.sh remove-gpu`, which every engine needs, and `./install-deps.sh remove-cli`, which removes the UI venv.
 To undo the WSL memory setting, delete `C:\Users\<you>\.wslconfig` and run `wsl --shutdown`.
 
 ## Sources

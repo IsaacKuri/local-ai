@@ -3,3 +3,4 @@ logs/
 *.gguf
 *.gguf_file
 __pycache__/
+cli/.venv/

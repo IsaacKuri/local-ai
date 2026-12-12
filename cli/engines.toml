@@ -1,0 +1,22 @@
+# cli/engines.toml — engines the CLI can drive.
+#
+# Each engine is one folder in the repo with a management script that
+# implements at least: serve, stop, paths (see qwen4/*/ scripts).
+# The key ("qwen4/xe-serve") is what card presets refer to in `engine = ...`.
+#
+#   name     label shown in the UI
+#   script   path relative to the repo root
+#   metrics  parser for GET /metrics: "xe-serve" | "llama.cpp" | "none"
+#   health   path polled to decide "loading" vs "ready"
+
+[engines."qwen4/xe-serve"]
+name    = "Qwen4-35B-A3B · xe-serve (native Level Zero)"
+script  = "qwen4/xe-serve/xe-serve.sh"
+metrics = "xe-serve"
+health  = "/health"
+
+[engines."qwen4/llama-cpp"]
+name    = "Qwen4-35B-A3B · llama.cpp SYCL"
+script  = "qwen4/llama-cpp/llama-cpp-server.sh"
+metrics = "llama.cpp"
+health  = "/health"

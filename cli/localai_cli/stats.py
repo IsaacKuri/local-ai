@@ -1,0 +1,307 @@
+"""Live statistics: engine /metrics, host memory/CPU, and (on WSL) real GPU
+VRAM + utilisation from Windows performance counters."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+import urllib.request
+from collections import deque
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .config import is_wsl
+from .server import _bind_to_parent
+
+HISTORY = 180  # samples kept per series (1 per second -> 3 minutes)
+
+# metric name per engine flavour: logical key -> prometheus name
+METRIC_NAMES = {
+    "xe-serve": {
+        "live_tokens": "xe_serve_live_generation_tokens_total",
+        "gen_tokens": "xe_serve_generation_tokens_total",
+        "decode_tokens": "xe_serve_decode_tokens_total",
+        "decode_seconds": "xe_serve_decode_seconds_total",
+        "prefill_tokens": "xe_serve_prefill_tokens_total",
+        "prefill_seconds": "xe_serve_prefill_seconds_total",
+        "prompt_tokens": "xe_serve_prompt_tokens_total",
+        "cached_tokens": "xe_serve_cached_tokens_total",
+        "running": "xe_serve_num_requests_running",
+        "waiting": "xe_serve_num_requests_waiting",
+        "drafted": "xe_serve_spec_drafted_tokens_total",
+        "accepted": "xe_serve_spec_accepted_tokens_total",
+        "failed": "xe_serve_requests_failed_total",
+    },
+    "llama.cpp": {
+        "live_tokens": "llamacpp:tokens_predicted_total",
+        "gen_tokens": "llamacpp:tokens_predicted_total",
+        "decode_tokens": "llamacpp:tokens_predicted_total",
+        "decode_seconds": "llamacpp:tokens_predicted_seconds_total",
+        "prefill_tokens": "llamacpp:prompt_tokens_total",
+        "prefill_seconds": "llamacpp:prompt_seconds_total",
+        "prompt_tokens": "llamacpp:prompt_tokens_total",
+        "running": "llamacpp:requests_processing",
+        "waiting": "llamacpp:requests_deferred",
+    },
+}
+
+
+def parse_prometheus(text: str) -> dict[str, float]:
+    """name -> value (labelled series of the same name are summed)."""
+    out: dict[str, float] = {}
+    for line in text.splitlines():
+        if not line or line[0] == "#":
+            continue
+        m = re.match(r"([^\s{]+)(\{[^}]*\})?\s+([-+0-9.eEinfNa]+)", line)
+        if m:
+            try:
+                out[m.group(1)] = out.get(m.group(1), 0.0) + float(m.group(3))
+            except ValueError:
+                pass
+    return out
+
+
+@dataclass
+class Snapshot:
+    """Latest scalar values for the status panels."""
+    t: float = 0.0
+    gen_tps: float = 0.0          # aggregate generated tokens/s over the last second
+    decode_tps: float = 0.0       # per-request decode speed of recently finished work
+    prefill_tps: float = 0.0      # prompt processing speed of the last prefilled request(s)
+    prefill_active: float = 0.0   # same, but 0 while idle (for the graph)
+    running: int = 0
+    waiting: int = 0
+    total_generated: int = 0
+    total_prompt: int = 0
+    cached_ratio: float = 0.0
+    accept_ratio: float | None = None
+    failed: int = 0
+    vram_used_gib: float | None = None
+    vram_total_gib: float | None = None
+    vram_source: str = ""
+    gpu_util: float | None = None
+    ram_used_gib: float = 0.0
+    ram_total_gib: float = 0.0
+    server_rss_gib: float = 0.0
+    server_cpu: float = 0.0
+    metrics_ok: bool = False
+
+
+@dataclass
+class Series:
+    gen_tps: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
+    prefill_tps: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
+    vram: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
+    ram: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
+    rss: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
+    gpu: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
+
+
+class WindowsGpuSampler:
+    """Streams GPU counters from Windows (WSL only) via one long-lived
+    powershell.exe running Get-Counter -Continuous; no per-sample spawn."""
+
+    # Get-Counter is called once per loop (not -Continuous) so the wildcard
+    # instances are re-resolved every sample: GPU engine instances are per
+    # process and come and go, which ends a -Continuous pipeline.
+    SCRIPT = r'''
+$ErrorActionPreference = "SilentlyContinue"
+$c = "\GPU Adapter Memory(*)\Dedicated Usage","\GPU Engine(*)\Utilization Percentage"
+while ($true) {
+  $r = Get-Counter -Counter $c -SampleInterval 1 -MaxSamples 1
+  if (-not $r) { Start-Sleep -Milliseconds 500; continue }
+  $mem = @{}; $util = @{}
+  foreach ($s in $r.CounterSamples) {
+    if ($s.Path -match "luid_(0x[0-9a-f]+_0x[0-9a-f]+)") { $l = $matches[1] } else { continue }
+    if ($s.Path -like "*dedicated usage") { $mem[$l] = [int64]$s.CookedValue }
+    elseif ($s.Path -match "engtype_([a-z0-9]+)") { $k = "$l|" + $matches[1]; $util[$k] = [double]$util[$k] + $s.CookedValue }
+  }
+  [Console]::Out.WriteLine((@{ mem = $mem; util = $util } | ConvertTo-Json -Compress))
+  [Console]::Out.Flush()
+}'''
+
+    def __init__(self) -> None:
+        self.vram_bytes: float | None = None
+        self.util: float | None = None
+        self.updated = 0.0
+        self._luid: str | None = None
+        self._proc: subprocess.Popen | None = None
+        self.available = is_wsl() and shutil.which("powershell.exe") is not None
+        self._stopped = False
+
+    def start(self) -> None:
+        if not self.available:
+            return
+        threading.Thread(target=self._supervise, daemon=True).start()
+
+    def _supervise(self) -> None:
+        """Keep one sampler process alive; restart it if powershell exits."""
+        self._stopped = False
+        while not self._stopped:
+            self._spawn()
+            self._read()
+            if not self._stopped:
+                time.sleep(2)
+
+    def _spawn(self) -> None:
+        self._proc = subprocess.Popen(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", self.SCRIPT],
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                      stderr=subprocess.DEVNULL, text=True, bufsize=1,
+                                      preexec_fn=_bind_to_parent)
+
+    def _read(self) -> None:
+        assert self._proc and self._proc.stdout
+        for line in self._proc.stdout:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            mem: dict[str, float] = d.get("mem") or {}
+            if not mem:
+                continue
+            # The dGPU is the adapter with the most dedicated memory in use;
+            # stick to it once it has been seen holding > 1 GiB.
+            busiest = max(mem, key=lambda k: mem[k])
+            if self._luid is None or (mem.get(self._luid, 0) < 2**30 and mem[busiest] > 2**30):
+                self._luid = busiest
+            self.vram_bytes = mem.get(self._luid)
+            per_type: dict[str, float] = {}
+            for k, v in (d.get("util") or {}).items():
+                luid, _, et = k.partition("|")
+                if luid == self._luid:
+                    per_type[et] = per_type.get(et, 0.0) + float(v)
+            self.util = min(100.0, max(per_type.values())) if per_type else 0.0
+            self.updated = time.time()
+
+    def stop(self) -> None:
+        self._stopped = True
+        if self._proc and self._proc.poll() is None:
+            self._proc.terminate()
+
+
+class StatsCollector:
+    """Background thread sampling once a second."""
+
+    def __init__(self, manager, vram_total_gib: float = 0) -> None:
+        self.manager = manager
+        self.vram_total_gib = vram_total_gib
+        self.snap = Snapshot()
+        self.series = Series()
+        self.gpu = WindowsGpuSampler()
+        self._prev: dict[str, float] | None = None
+        self._prev_t = 0.0
+        self._prev_cpu: tuple[float, float] | None = None
+        self._last_decode = 0.0
+        self._last_prefill = 0.0
+        self._stop = threading.Event()
+
+    def start(self) -> None:
+        self.gpu.start()
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self.gpu.stop()
+
+    def reset_rates(self) -> None:
+        self._prev = None
+        self._last_decode = self._last_prefill = 0.0
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            t0 = time.time()
+            try:
+                self.manager.poll()   # server state machine (health checks) off the UI thread
+            except Exception:
+                pass
+            try:
+                self._sample()
+            except Exception:
+                pass
+            self._stop.wait(max(0.1, 1.0 - (time.time() - t0)))
+
+    def _sample(self) -> None:
+        st = self.manager.state
+        s = Snapshot(t=time.time())
+        # ---- host memory
+        mi = {}
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            k, v = line.split(":", 1)
+            mi[k] = int(v.split()[0]) * 1024
+        s.ram_total_gib = mi["MemTotal"] / 2**30
+        s.ram_used_gib = (mi["MemTotal"] - mi["MemAvailable"]) / 2**30
+        # ---- server process
+        if st.pid:
+            try:
+                status = Path(f"/proc/{st.pid}/status").read_text()
+                m = re.search(r"VmRSS:\s+(\d+)", status)
+                s.server_rss_gib = int(m.group(1)) * 1024 / 2**30 if m else 0.0
+                f = Path(f"/proc/{st.pid}/stat").read_text().rsplit(")", 1)[1].split()
+                cpu_s = (int(f[11]) + int(f[12])) / os.sysconf("SC_CLK_TCK")
+                if self._prev_cpu:
+                    dt = s.t - self._prev_cpu[1]
+                    s.server_cpu = max(0.0, (cpu_s - self._prev_cpu[0]) / dt * 100) if dt > 0 else 0.0
+                self._prev_cpu = (cpu_s, s.t)
+            except (OSError, IndexError, ValueError):
+                self._prev_cpu = None
+        else:
+            self._prev_cpu = None
+        # ---- engine metrics
+        names = METRIC_NAMES.get(st.engine.metrics if st.engine else "", {})
+        if names and st.port and st.phase in ("ready", "external", "starting"):
+            try:
+                with urllib.request.urlopen(f"http://{st.host}:{st.port}/metrics", timeout=1.5) as r:
+                    raw = parse_prometheus(r.read().decode())
+                cur = {k: raw.get(v, 0.0) for k, v in names.items()}
+                s.metrics_ok = True
+                s.running, s.waiting = int(cur.get("running", 0)), int(cur.get("waiting", 0))
+                s.total_generated = int(cur.get("gen_tokens", 0))
+                s.total_prompt = int(cur.get("prompt_tokens", 0))
+                s.failed = int(cur.get("failed", 0))
+                if cur.get("prompt_tokens"):
+                    s.cached_ratio = cur.get("cached_tokens", 0.0) / cur["prompt_tokens"]
+                if cur.get("drafted"):
+                    s.accept_ratio = cur.get("accepted", 0.0) / cur["drafted"]
+                if self._prev is not None:
+                    dt = s.t - self._prev_t
+                    d = {k: cur[k] - self._prev.get(k, 0.0) for k in cur}
+                    if min(d.values(), default=0) < 0:   # server restarted: counters reset
+                        d = {k: 0.0 for k in cur}
+                    s.gen_tps = d.get("live_tokens", 0.0) / dt if dt > 0 else 0.0
+                    if d.get("decode_seconds", 0) > 0:
+                        self._last_decode = d["decode_tokens"] / d["decode_seconds"]
+                    if d.get("prefill_seconds", 0) > 0:
+                        self._last_prefill = d["prefill_tokens"] / d["prefill_seconds"]
+                    # "recent" speeds decay to zero when the server goes idle
+                    if s.running == 0 and d.get("live_tokens", 0) == 0 and d.get("prefill_tokens", 0) == 0:
+                        recent = 0.0
+                    else:
+                        recent = 1.0
+                    s.decode_tps = self._last_decode
+                    s.prefill_tps = self._last_prefill
+                    s.prefill_active = self._last_prefill * recent
+                self._prev, self._prev_t = cur, s.t
+            except Exception:
+                self._prev = None
+        else:
+            self._prev = None
+        # ---- GPU
+        if self.gpu.available and time.time() - self.gpu.updated < 5 and self.gpu.vram_bytes is not None:
+            s.vram_used_gib = self.gpu.vram_bytes / 2**30
+            s.gpu_util = self.gpu.util
+            s.vram_source = "Windows GPU counters"
+        s.vram_total_gib = self.vram_total_gib or None
+        self.snap = s
+        se = self.series
+        se.gen_tps.append(s.gen_tps)
+        se.prefill_tps.append(s.prefill_active)
+        if s.vram_used_gib is not None:      # no fake zeros before the first GPU sample
+            se.vram.append(s.vram_used_gib)
+        se.ram.append(s.ram_used_gib)
+        se.rss.append(s.server_rss_gib)
+        if s.gpu_util is not None:
+            se.gpu.append(s.gpu_util)

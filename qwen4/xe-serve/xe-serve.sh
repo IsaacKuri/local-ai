@@ -15,6 +15,7 @@
 #   restart          stop + start
 #   status           is it running, pid, health
 #   bench            quick end-to-end speed test through the running server
+#   paths            print ports/paths as KEY=VALUE (used by the CLI GUI)
 #   models [list]    model files, sizes, free disk space
 #   models verify    check every file against Hugging Face (size + sha256)
 #   models move DIR  move the models to DIR (e.g. another disk), leave a symlink
@@ -185,6 +186,11 @@ for name, prompt, n in [("code", code, 600), ("code", code, 600), ("4K-prompt", 
 PY
 }
 
+cmd_paths() {
+  printf '%s\n' "PORT=$PORT" "HOST=$HOST" "SESSION=$SESSION" "ENGINE_DIR=$XS_DIR" \
+    "MODEL_DIRS=$MODEL_DIR:$PLE_DIR" "LOG_FILE=$SCRIPT_DIR/logs/server.log" "MODEL=Qwen4-35B-A3B $TIER"
+}
+
 # ------------------------------------------------------- storage / removal --
 cmd_models() {
   local sub="${1:-list}"; shift || true
@@ -240,7 +246,7 @@ cmd_uninstall() {
 _args=(); for a in "$@"; do case "$a" in -y|--yes) YES=1 ;; *) _args+=("$a") ;; esac; done
 set -- "${_args[@]}"
 case "${1:-}" in
-  install|download|check|serve|start|stop|restart|status|bench|models|uninstall)
+  install|download|check|serve|start|stop|restart|status|bench|paths|models|uninstall)
      c="$1"; shift; "cmd_$c" "$@" ;;
-  *) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

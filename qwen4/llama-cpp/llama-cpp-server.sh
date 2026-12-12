@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# qwen4/llama-cpp/local-ai.sh — run Qwen4-35B-A3B on an Intel Arc Pro B60 (24 GB) with
+# qwen4/llama-cpp/llama-cpp-server.sh — run Qwen4-35B-A3B on an Intel Arc Pro B60 (24 GB) with
 # llama.cpp's SYCL backend inside WSL2 (Ubuntu 26.04).
 #
 # System dependencies first (sudo):  ../../install-deps.sh all
 #
-# Usage:  ./local-ai.sh <command>
+# Usage:  ./llama-cpp-server.sh <command>
 #   check            show what the GPU stack sees (sycl-ls, llama-ls-sycl-device)
 #   build            clone/update llama.cpp and build the SYCL binaries
 #   download         download the GGUF quant + Q8_0 engram table (~40 GB, resumable)
@@ -15,6 +15,7 @@
 #   status           is it running, pid, health
 #   bench            llama-bench: prompt processing + decode at several depths
 #   env              print the runtime environment that serve/bench use
+#   paths            print ports/paths as KEY=VALUE (used by the CLI GUI)
 #   models [list]    model files, sizes, free disk space
 #   models verify    check downloaded files against Hugging Face (size / sha256)
 #   models move DIR  move the models to DIR (e.g. another disk), leave a symlink
@@ -23,8 +24,8 @@
 #                    logs; add --models to delete the models too  (asks; -y skips)
 #
 # Every setting below can be overridden from the environment, e.g.
-#   CTX=131072 ./local-ai.sh serve
-#   QUANT=UD-Q3_K_XL ./local-ai.sh download
+#   CTX=131072 ./llama-cpp-server.sh serve
+#   QUANT=UD-Q3_K_XL ./llama-cpp-server.sh download
 #
 # Sources for the tuning choices (Dec 2026):
 #   Unsloth Qwen4 guide ........ https://unsloth.ai/docs/models/qwen4
@@ -201,6 +202,7 @@ server_args() {
     -ctk "$KV_TYPE" -ctv "$KV_TYPE"
     -b "$BATCH" -ub "$UBATCH" -t "$THREADS"
     --no-context-shift --jinja
+    --metrics                      # Prometheus /metrics (CLI GUI graphs)
     --host "$HOST" --port "$PORT"
   )
   [[ "$PARALLEL" -gt 1 ]] && a+=(--no-kv-unified)
@@ -227,11 +229,11 @@ cmd_serve() {
 }
 
 cmd_start() {
-  server_running && die "already running on port $PORT (./local-ai.sh status / stop)"
+  server_running && die "already running on port $PORT (./llama-cpp-server.sh status / stop)"
   local vars; vars="$(env | grep -E '^(CTX|PARALLEL|BATCH|UBATCH|KV_TYPE|MTP|MTP_DEPTH|REASONING|SPARSE_FA|QUANT|PORT|HOST|THREADS|MODEL_DIR|LLAMA_DIR|BUILD_DIR)=' | sed 's/^/export /; s/$/;/' | tr '\n' ' ' || true)"
   mkdir -p "$SCRIPT_DIR/logs"
   tmux new-session -d -s "$SESSION" \
-    "$vars \"$SCRIPT_DIR/local-ai.sh\" serve 2>&1 | tee \"$SCRIPT_DIR/logs/server.log\""
+    "$vars \"$SCRIPT_DIR/llama-cpp-server.sh\" serve 2>&1 | tee \"$SCRIPT_DIR/logs/server.log\""
   log "Started in tmux session '$SESSION' -> http://$HOST:$PORT  (log: $SCRIPT_DIR/logs/server.log)"
 }
 
@@ -248,6 +250,11 @@ cmd_bench() {
     -ot per_layer_token_embd=CPU -ctk "$KV_TYPE" -ctv "$KV_TYPE" \
     -b "$BATCH" -ub "$UBATCH" -t "$THREADS" \
     -p 2048 -n 128 -d "$depths" -r "${REPS:-3}" "$@"
+}
+
+cmd_paths() {
+  printf '%s\n' "PORT=$PORT" "HOST=$HOST" "SESSION=$SESSION" "ENGINE_DIR=$LLAMA_DIR" \
+    "MODEL_DIRS=$MODEL_DIR" "LOG_FILE=$SCRIPT_DIR/logs/server.log" "MODEL=Qwen4-35B-A3B $QUANT"
 }
 
 cmd_env() { runtime_env; env | grep -E '^(ONEAPI_DEVICE_SELECTOR|SYCL_|ZES_|GGML_SYCL)' | sort; }
@@ -324,8 +331,8 @@ cmd_uninstall() {
 _args=(); for a in "$@"; do case "$a" in -y|--yes) YES=1 ;; *) _args+=("$a") ;; esac; done
 set -- "${_args[@]}"
 case "${1:-}" in
-  check|build|download|serve|start|stop|restart|status|bench|env|models|uninstall)
+  check|build|download|serve|start|stop|restart|status|bench|env|paths|models|uninstall)
      c="$1"; shift; "cmd_$c" "$@" ;;
   deps) die "moved to the repo root: $REPO_ROOT/install-deps.sh all" ;;
-  *) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac
