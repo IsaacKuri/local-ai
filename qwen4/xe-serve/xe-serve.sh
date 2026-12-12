@@ -3,14 +3,25 @@
 # with xe-serve: a dedicated Intel Arc Battlemage engine written directly on
 # Level Zero, with prebuilt Xe2 kernels. No oneAPI, SYCL, Python or PyTorch needed.
 #
+# System dependencies first (sudo):  ../../install-deps.sh base
+#
 # Usage:  ./xe-serve.sh <command>
-#   install    clone/update xe-serve into ~/src/xe-serve and build it (no sudo)
-#   download   download the XeBit4.3 checkpoint + INT8 PLE table (~36 GB, resumable)
-#   check      list the Level Zero devices xe-serve sees
-#   serve      run the server in the foreground
-#   start      run the server in a detached tmux session "qwen4-xe-serve"
-#   stop       stop that tmux session
-#   bench      quick end-to-end speed test through the running server
+#   install          clone/update xe-serve into ~/src/xe-serve and build it (no sudo)
+#   download         download the XeBit4.3 checkpoint + INT8 PLE table (~36 GB, resumable)
+#   check            list the Level Zero devices xe-serve sees
+#   serve            run the server in the foreground
+#   start            run the server in a detached tmux session
+#   stop             stop the server (tmux session or anything on $PORT)
+#   restart          stop + start
+#   status           is it running, pid, health
+#   bench            quick end-to-end speed test through the running server
+#   models [list]    model files, sizes, free disk space
+#   models verify    check every file against Hugging Face (size + sha256)
+#   models move DIR  move the models to DIR (e.g. another disk), leave a symlink
+#   models rm        delete the downloaded models                     (asks first)
+#   uninstall        stop the server, delete the xe-serve checkout/build, the
+#                    ~/.local/bin link, cache and logs; add --models to delete
+#                    the models too                               (asks; -y skips)
 #
 # Every setting below can be overridden from the environment, e.g.
 #   MAX_SEQ=65536 MTP_K=2 ./xe-serve.sh start
@@ -26,6 +37,9 @@ set -euo pipefail
 # ---------------------------------------------------------------- settings --
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SESSION="${SESSION:-qwen4-xe-serve}"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+# shellcheck source=../../lib/common.sh
+source "$REPO_ROOT/lib/common.sh"
 
 XS_DIR="${XS_DIR:-$HOME/src/xe-serve}"            # engine checkout (outside this repo)
 XS_REF="${XS_REF:-main}"
@@ -50,9 +64,6 @@ KV_QUANT="${KV_QUANT:-}"           # empty = engine default; int8 / k8v4 for lon
 EXTRA_ARGS="${EXTRA_ARGS:-}"       # anything else, passed through verbatim
 
 # ----------------------------------------------------------------- helpers --
-log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
-die()  { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
-
 # WSL: Ubuntu's intel-opencl-icd also installs the legacy (Alchemist) Level
 # Zero driver, which crashes the loader under WSL. Load only the current driver.
 export ZE_ENABLE_ALT_DRIVERS="${ZE_ENABLE_ALT_DRIVERS:-libze_intel_gpu.so.1}"
@@ -67,7 +78,7 @@ find_bin() {
 # ---------------------------------------------------------------- commands --
 cmd_install() {
   command -v cmake >/dev/null && command -v g++ >/dev/null \
-    || die "needs cmake + g++ (sudo apt install cmake g++ libze1 libze-dev libze-intel-gpu1)"
+    || die "needs cmake + g++ + Level Zero: $REPO_ROOT/install-deps.sh base"
   if [[ ! -d "$XS_DIR/.git" ]]; then
     log "Cloning xe-serve into $XS_DIR"
     git clone --filter=blob:none https://github.com/SergiioB/xe-serve.git "$XS_DIR"
@@ -126,7 +137,7 @@ cmd_serve() {
 }
 
 cmd_start() {
-  tmux has-session -t "$SESSION" 2>/dev/null && die "already running (tmux attach -t $SESSION)"
+  server_running && die "already running on port $PORT (./xe-serve.sh status / stop)"
   local vars; vars="$(env | grep -E '^(TIER|MODEL_DIR|PLE_DIR|PLE_FILE|HOST|PORT|MAX_SEQ|MAX_CONCURRENT|MTP_K|PREFILL_SLICE|KV_QUANT|EXTRA_ARGS|XS_DIR|XS_BIN)=' \
                       | sed "s/'/'\\\\''/g; s/^\([^=]*\)=\(.*\)$/export \1='\2';/" | tr '\n' ' ' || true)"
   mkdir -p "$SCRIPT_DIR/logs"
@@ -135,7 +146,9 @@ cmd_start() {
   log "Started in tmux session '$SESSION' -> http://$HOST:$PORT/v1  (log: $SCRIPT_DIR/logs/server.log)"
 }
 
-cmd_stop() { tmux kill-session -t "$SESSION" && log "Stopped"; }
+cmd_stop()    { stop_server; }
+cmd_status()  { status_server; }
+cmd_restart() { stop_server; sleep 1; cmd_start; }
 
 cmd_bench() {
   # End-to-end through the HTTP server: a short coding prompt (decode speed)
@@ -172,7 +185,62 @@ for name, prompt, n in [("code", code, 600), ("code", code, 600), ("4K-prompt", 
 PY
 }
 
+# ------------------------------------------------------- storage / removal --
+cmd_models() {
+  local sub="${1:-list}"; shift || true
+  case "$sub" in
+    list)
+      log "Models for qwen4/xe-serve (tier: $TIER, PLE table: $PLE_FILE)"
+      storage_report "$MODEL_DIR" "$PLE_DIR"
+      local d
+      for d in "$MODEL_DIR" "$PLE_DIR"; do
+        [[ -d "$d" ]] || continue
+        find -L "$d" -maxdepth 1 -type f -size +1M -printf "%s $(basename "$d")/%P\n" \
+          | sort -k2 | numfmt --field=1 --to=iec --padding=10 | sed 's/^/  /'
+      done ;;
+    verify)
+      TIER="$TIER" MODEL_DIR="$MODEL_DIR" PLE_DIR="$PLE_DIR" PLE_FILE="$PLE_FILE" \
+        python3 "$SCRIPT_DIR/verify-download.py" --sha ;;
+    move) server_running && die "stop the server first"; move_dirs "${1:-}" "$MODEL_DIR" "$PLE_DIR" ;;
+    rm|remove|delete)
+      server_running && die "stop the server first"
+      local present=()
+      for d in "$MODEL_DIR" "$PLE_DIR"; do [[ -e "$d" ]] && present+=("$d"); done
+      (( ${#present[@]} )) || { log "Nothing to delete"; return; }
+      storage_report "${present[@]}"
+      if confirm "Delete ${present[*]}?"; then
+        for d in "${present[@]}"; do rm_model_dir "$d"; done
+      else log "Kept"; fi ;;
+    *) die "usage: $0 models [list|verify|move <dir>|rm]" ;;
+  esac
+}
+
+cmd_uninstall() {
+  local with_models=0 a
+  for a in "$@"; do [[ "$a" == --models ]] && with_models=1; done
+  local link="$HOME/.local/bin/xe-serve"
+  echo "This removes the qwen4/xe-serve engine:"
+  echo "  - stops the server (tmux '$SESSION' / port $PORT)"
+  echo "  - deletes the xe-serve checkout + build: $XS_DIR"
+  echo "  - deletes $link (if it points into $XS_DIR), ~/.cache/xe-serve, ~/.local/share/xe-serve"
+  echo "  - deletes logs: $SCRIPT_DIR/logs"
+  if (( with_models )); then echo "  - deletes models: $MODEL_DIR $PLE_DIR"
+  else echo "  - keeps models: $MODEL_DIR $PLE_DIR  (add --models, or: $0 models rm)"; fi
+  echo "System packages stay; shared with other engines (see $REPO_ROOT/install-deps.sh)."
+  echo "Also remove the Hermes provider if you added one: hermes config unset providers.qwen4-xe-server"
+  confirm "Continue?" || die "aborted"
+  stop_server
+  if [[ -L "$link" && "$(readlink -f "$link")" == "$XS_DIR"/* ]]; then rm -f "$link" && log "Removed $link"; fi
+  safe_rm "$XS_DIR" "$HOME/.cache/xe-serve" "$HOME/.local/share/xe-serve" "$SCRIPT_DIR/logs"
+  if (( with_models )); then rm_model_dir "$MODEL_DIR"; rm_model_dir "$PLE_DIR"; fi
+  log "qwen4/xe-serve uninstalled. Reinstall with: $0 install && $0 download"
+}
+
+# -y / --yes anywhere on the command line answers every confirmation
+_args=(); for a in "$@"; do case "$a" in -y|--yes) YES=1 ;; *) _args+=("$a") ;; esac; done
+set -- "${_args[@]}"
 case "${1:-}" in
-  install|download|check|serve|start|stop|bench) c="$1"; shift; "cmd_$c" "$@" ;;
-  *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  install|download|check|serve|start|stop|restart|status|bench|models|uninstall)
+     c="$1"; shift; "cmd_$c" "$@" ;;
+  *) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

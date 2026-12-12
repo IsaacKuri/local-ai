@@ -50,9 +50,19 @@ Notes:
 
 ## 5. Order of operations
 
+### System dependencies (once, repo root)
+
+```bash
+cd ~/repositories/local-ai
+./install-deps.sh base    # sudo: GPU runtime, ocloc, build tools, render/video groups (enough for xe-serve)
+./install-deps.sh oneapi  # sudo: oneAPI 2026.2 compiler/MKL/oneDNN (only for llama.cpp SYCL)
+# PowerShell: wsl --shutdown   (applies .wslconfig + group membership)
+./install-deps.sh status
+```
+
 ### xe-serve (fastest; `qwen4/xe-serve/`)
 
-xe-serve talks to Level Zero directly. It needs no oneAPI and no sudo, just `libze1 libze-dev libze-intel-gpu1 cmake g++`, which are already installed by the llama.cpp `deps` step. The only WSL-specific setting it needs is the `ZE_ENABLE_ALT_DRIVERS` fix above, and the script sets it.
+xe-serve talks to Level Zero directly, so it needs no oneAPI and no sudo, only `install-deps.sh base`. The only WSL-specific setting it needs is the `ZE_ENABLE_ALT_DRIVERS` fix above, and the script sets it.
 
 ```bash
 cd ~/repositories/local-ai/qwen4/xe-serve
@@ -67,14 +77,29 @@ cd ~/repositories/local-ai/qwen4/xe-serve
 
 ```bash
 cd ~/repositories/local-ai/qwen4/llama-cpp
-./local-ai.sh deps        # sudo: GPU runtime, oneAPI 2026.2, render/video groups
-# PowerShell: wsl --shutdown   (applies .wslconfig + group membership)
 ./local-ai.sh check       # B60 must show up as [level_zero:gpu]
 ./local-ai.sh build
 ./local-ai.sh download    # ~40 GB, resumable
 ./local-ai.sh bench
 ./local-ai.sh start       # tmux session "qwen4-llama-cpp", OpenAI API on 127.0.0.1:8080
 ```
+
+## 6. Day-to-day, storage and removal
+
+Both engine scripts have the same management commands:
+
+| Command | What it does |
+|---|---|
+| `stop` / `restart` / `status` | Stop the tmux session and anything else holding the port. `status` shows the pid and health. |
+| `models` | List the model files, their sizes, and free disk space. |
+| `models verify` | Compare the downloaded files with Hugging Face (size + sha256). |
+| `models move /path` | Move the models to another ext4 location and leave a symlink, so the defaults keep working. Avoid `/mnt/c`, because it is slow. |
+| `models rm` | Delete this engine's models. It asks first; `-y` skips the prompt. |
+| `uninstall [--models]` | Stop the server and delete the engine checkout/build, its links, cache and logs. Models are kept unless `--models` is given. |
+
+System packages are removed separately, from the repo root:
+`./install-deps.sh remove-oneapi`, which only llama.cpp used, and `./install-deps.sh remove-gpu`, which every engine needs.
+To undo the WSL memory setting, delete `C:\Users\<you>\.wslconfig` and run `wsl --shutdown`.
 
 ## Sources
 - WSL config reference: https://learn.microsoft.com/windows/wsl/wsl-config

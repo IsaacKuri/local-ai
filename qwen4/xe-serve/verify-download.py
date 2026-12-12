@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """Verify local xe-serve model files against Hugging Face (size + LFS sha256)."""
 import hashlib, json, os, sys, urllib.request
-checks = [("SergiioB/Qwen4-35B-A3B-XeBit4.3", os.path.expanduser("~/models/Qwen4-35B-A3B-XeBit4.3"), None),
-          ("SergiioB/Qwen4-35B-A3B-PLE", os.path.expanduser("~/models/Qwen4-35B-A3B-PLE"), {"ngram_int8_row128.bin"})]
+# Same defaults / env overrides as xe-serve.sh
+tier = os.environ.get("TIER", "XeBit4.3")
+model_dir = os.environ.get("MODEL_DIR", os.path.expanduser(f"~/models/Qwen4-35B-A3B-{tier}"))
+ple_dir = os.environ.get("PLE_DIR", os.path.expanduser("~/models/Qwen4-35B-A3B-PLE"))
+ple_file = os.environ.get("PLE_FILE", "ngram_int8_row128.bin")
+checks = [(f"SergiioB/Qwen4-35B-A3B-{tier}", model_dir, None),
+          ("SergiioB/Qwen4-35B-A3B-PLE", ple_dir, {ple_file})]
 do_hash = "--sha" in sys.argv
 bad = 0
 for repo, d, only in checks:
@@ -24,3 +29,4 @@ for repo, d, only in checks:
         if not status.startswith("OK"): bad += 1
         print(f"{status:13s} {got/2**30:7.2f} / {exp/2**30:7.2f} GiB  {repo.split('/')[1]}/{f['path']}")
 print("ALL GOOD" if bad == 0 else f"{bad} PROBLEM(S)")
+sys.exit(1 if bad else 0)

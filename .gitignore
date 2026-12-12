@@ -2,3 +2,4 @@ logs/
 *.log
 *.gguf
 *.gguf_file
+__pycache__/

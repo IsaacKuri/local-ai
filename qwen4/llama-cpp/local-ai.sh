@@ -2,16 +2,25 @@
 # qwen4/llama-cpp/local-ai.sh — run Qwen4-35B-A3B on an Intel Arc Pro B60 (24 GB) with
 # llama.cpp's SYCL backend inside WSL2 (Ubuntu 26.04).
 #
+# System dependencies first (sudo):  ../../install-deps.sh all
+#
 # Usage:  ./local-ai.sh <command>
-#   deps       install GPU runtime + oneAPI + build tools        (needs sudo)
-#   check      show what the GPU stack sees (sycl-ls, llama-ls-sycl-device)
-#   build      clone/update llama.cpp and build the SYCL binaries
-#   download   download the GGUF quant + Q8_0 engram table (~40 GB, resumable)
-#   serve      run llama-server in the foreground
-#   start      run llama-server in a detached tmux session "local-ai"
-#   stop       stop that tmux session
-#   bench      llama-bench: prompt processing + decode at several depths
-#   env        print the runtime environment that serve/bench use
+#   check            show what the GPU stack sees (sycl-ls, llama-ls-sycl-device)
+#   build            clone/update llama.cpp and build the SYCL binaries
+#   download         download the GGUF quant + Q8_0 engram table (~40 GB, resumable)
+#   serve            run llama-server in the foreground
+#   start            run llama-server in a detached tmux session
+#   stop             stop the server (tmux session or anything on $PORT)
+#   restart          stop + start
+#   status           is it running, pid, health
+#   bench            llama-bench: prompt processing + decode at several depths
+#   env              print the runtime environment that serve/bench use
+#   models [list]    model files, sizes, free disk space
+#   models verify    check downloaded files against Hugging Face (size / sha256)
+#   models move DIR  move the models to DIR (e.g. another disk), leave a symlink
+#   models rm        delete the downloaded models                     (asks first)
+#   uninstall        stop the server, delete the llama.cpp checkout/build and
+#                    logs; add --models to delete the models too  (asks; -y skips)
 #
 # Every setting below can be overridden from the environment, e.g.
 #   CTX=131072 ./local-ai.sh serve
@@ -31,6 +40,9 @@ set -euo pipefail
 # Directory of this script (qwen4/llama-cpp); logs/ is created next to it.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SESSION="${SESSION:-qwen4-llama-cpp}"   # tmux session used by start/stop
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+# shellcheck source=../../lib/common.sh
+source "$REPO_ROOT/lib/common.sh"
 
 LLAMA_DIR="${LLAMA_DIR:-$HOME/src/llama.cpp}"        # llama.cpp checkout (outside this repo)
 LLAMA_REF="${LLAMA_REF:-master}"                     # branch / tag / commit to build
@@ -39,12 +51,6 @@ BUILD_DIR="${BUILD_DIR:-$LLAMA_DIR/build-sycl}"
 # AOT-compile kernels for the B60's chip (Battlemage G21). The B70 is bmg-g31.
 # Set SYCL_ARCH="" to fall back to JIT compilation if the compiler rejects it.
 SYCL_ARCH="${SYCL_ARCH-bmg-g21}"
-
-# oneAPI pinned to one release so SYCL / MKL / oneDNN versions never mix
-# (mixing runtimes broke oneDNN flash attention / caused hangs in reports).
-# The 2026.2 toolkit itself ships oneDNN 2026.1, so that pairing is Intel's own.
-ONEAPI_VER="${ONEAPI_VER:-2026.2}"
-ONEDNN_VER="${ONEDNN_VER:-2026.1}"
 
 HF_REPO="${HF_REPO:-unsloth/Qwen4-35B-A3B-GGUF}"
 MODEL_DIR="${MODEL_DIR:-$HOME/models/Qwen4-35B-A3B-GGUF}"   # keep on ext4, NOT /mnt/c
@@ -69,13 +75,10 @@ SPARSE_FA="${SPARSE_FA:-1}"          # big decode gain past ~32K context
 THREADS="${THREADS:-8}"              # flat from 8-32 threads in tests
 
 # ----------------------------------------------------------------- helpers --
-log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
-die()  { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
-
 model_file() { echo "$MODEL_DIR/$QUANT/Qwen4-35B-A3B-$QUANT-00001-of-00002.gguf"; }
 
 load_oneapi() {
-  [[ -f /opt/intel/oneapi/setvars.sh ]] || die "oneAPI not installed; run: $0 deps"
+  [[ -f /opt/intel/oneapi/setvars.sh ]] || die "oneAPI not installed; run: $REPO_ROOT/install-deps.sh oneapi"
   # setvars.sh is not -u safe
   set +u; source /opt/intel/oneapi/setvars.sh --force >/dev/null; set -u
   # Ubuntu's intel-opencl-icd pulls in libze-intel-gpu-legacy1 (Alchemist /
@@ -112,37 +115,6 @@ common_model_args() {
 }
 
 # ---------------------------------------------------------------- commands --
-cmd_deps() {
-  [[ $EUID -ne 0 ]] || die "run as your normal user (no sudo); the script calls sudo itself"
-  log "Installing build tools + Intel GPU compute runtime (Ubuntu repos)"
-  sudo apt-get update
-  sudo apt-get install -y build-essential cmake git curl tmux libssl-dev python3-venv \
-       clinfo ocl-icd-libopencl1 intel-opencl-icd libze1 libze-intel-gpu1 libze-dev \
-       intel-ocloc   # offline compiler: required for AOT kernels (SYCL_ARCH)
-
-  log "Adding Intel oneAPI apt repository"
-  if [[ ! -f /usr/share/keyrings/oneapi-archive-keyring.gpg ]]; then
-    curl -fsSL https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB \
-      | gpg --dearmor | sudo tee /usr/share/keyrings/oneapi-archive-keyring.gpg >/dev/null
-  fi
-  echo "deb [signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] https://apt.repos.intel.com/oneapi all main" \
-    | sudo tee /etc/apt/sources.list.d/oneAPI.list >/dev/null
-  sudo apt-get update
-
-  # Only the parts llama.cpp's SYCL backend needs (compiler, oneMKL, oneDNN,
-  # oneDPL, TBB) instead of the ~20 GB full toolkit — same versions it pins.
-  log "Installing oneAPI $ONEAPI_VER components"
-  sudo apt-get install -y \
-    "intel-oneapi-compiler-dpcpp-cpp-$ONEAPI_VER" \
-    "intel-oneapi-mkl-devel-$ONEAPI_VER" \
-    "intel-oneapi-dnnl-devel-$ONEDNN_VER" \
-    intel-oneapi-libdpstd-devel intel-oneapi-tbb-devel
-
-  log "Adding $USER to render + video groups (GPU device access)"
-  sudo usermod -aG render,video "$USER"
-  log "Done. Open a NEW WSL shell (group change), then run: $0 check"
-}
-
 cmd_check() {
   load_oneapi
   log "sycl-ls"
@@ -180,7 +152,7 @@ cmd_build() {
   # Without ocloc the AOT step "succeeds" but ships no usable GPU kernels and
   # every model segfaults on its first op. Fall back to JIT instead.
   if [[ -n "$SYCL_ARCH" ]] && ! command -v ocloc >/dev/null; then
-    die "SYCL_ARCH=$SYCL_ARCH needs ocloc: sudo apt install intel-ocloc  (or build JIT: SYCL_ARCH= $0 build)"
+    die "SYCL_ARCH=$SYCL_ARCH needs ocloc: $REPO_ROOT/install-deps.sh base  (or build JIT: SYCL_ARCH= $0 build)"
   fi
   # Reconfigure from scratch so switching AOT <-> JIT never reuses stale cache
   rm -f "$BUILD_DIR/CMakeCache.txt"
@@ -255,7 +227,7 @@ cmd_serve() {
 }
 
 cmd_start() {
-  tmux has-session -t "$SESSION" 2>/dev/null && die "already running (tmux attach -t $SESSION)"
+  server_running && die "already running on port $PORT (./local-ai.sh status / stop)"
   local vars; vars="$(env | grep -E '^(CTX|PARALLEL|BATCH|UBATCH|KV_TYPE|MTP|MTP_DEPTH|REASONING|SPARSE_FA|QUANT|PORT|HOST|THREADS|MODEL_DIR|LLAMA_DIR|BUILD_DIR)=' | sed 's/^/export /; s/$/;/' | tr '\n' ' ' || true)"
   mkdir -p "$SCRIPT_DIR/logs"
   tmux new-session -d -s "$SESSION" \
@@ -263,7 +235,9 @@ cmd_start() {
   log "Started in tmux session '$SESSION' -> http://$HOST:$PORT  (log: $SCRIPT_DIR/logs/server.log)"
 }
 
-cmd_stop() { tmux kill-session -t "$SESSION" && log "Stopped"; }
+cmd_stop()    { stop_server; }
+cmd_status()  { status_server; }
+cmd_restart() { stop_server; sleep 1; cmd_start; }
 
 cmd_bench() {
   [[ -f "$(model_file)" ]] || die "model missing; run: $0 download"
@@ -278,7 +252,80 @@ cmd_bench() {
 
 cmd_env() { runtime_env; env | grep -E '^(ONEAPI_DEVICE_SELECTOR|SYCL_|ZES_|GGML_SYCL)' | sort; }
 
+# ------------------------------------------------------- storage / removal --
+cmd_models() {
+  local sub="${1:-list}"; shift || true
+  case "$sub" in
+    list)
+      log "Models for qwen4/llama-cpp (active quant: $QUANT, engram: $ENGRAM)"
+      storage_report "$MODEL_DIR"
+      if [[ -d "$MODEL_DIR" ]]; then
+        find -L "$MODEL_DIR" -type f \( -name '*.gguf' -o -name '*.gguf_file' \) -printf '%s %P\n' \
+          | sort -k2 | numfmt --field=1 --to=iec --padding=10 | sed 's/^/  /'
+      fi ;;
+    verify)
+      # Shard 1 must match Hugging Face byte for byte (size + sha256). Shard 2
+      # is the engram table re-stamped by set_split.py (3 header ints changed),
+      # so it is checked by size against the engram file it came from.
+      python3 - "$HF_REPO" "$MODEL_DIR" "$QUANT" "$ENGRAM" <<'PY'
+import hashlib, json, os, sys, urllib.request
+repo, d, quant, engram = sys.argv[1:]
+def tree(path):
+    return {f["path"]: f for f in json.load(urllib.request.urlopen(
+        f"https://huggingface.co/api/models/{repo}/tree/main/{path}"))}
+q, e = tree(quant), tree("engram")
+s1 = f"{quant}/Qwen4-35B-A3B-{quant}-00001-of-00002.gguf"
+s2 = f"{quant}/Qwen4-35B-A3B-{quant}-00002-of-00002.gguf"
+bad = 0
+for rel, ref, use_sha in ((s1, q[s1], True), (s2, e[f"engram/Qwen4-35B-A3B-engram-{engram}.gguf_file"], False)):
+    p = os.path.join(d, rel)
+    if not os.path.exists(p): print(f"MISSING        {rel}"); bad += 1; continue
+    st = "OK" if os.path.getsize(p) == ref["size"] else "SIZE-MISMATCH"
+    if st == "OK" and use_sha:
+        h = hashlib.sha256()
+        with open(p, "rb") as fh:
+            for c in iter(lambda: fh.read(1 << 24), b""): h.update(c)
+        st = "OK+sha256" if h.hexdigest() == ref["lfs"]["oid"] else "SHA-MISMATCH"
+    bad += not st.startswith("OK")
+    print(f"{st:14s} {os.path.getsize(p)/2**30:6.2f} GiB  {rel}")
+print("ALL GOOD" if not bad else f"{bad} PROBLEM(S)"); sys.exit(1 if bad else 0)
+PY
+      ;;
+    move) server_running && die "stop the server first"; move_dirs "${1:-}" "$MODEL_DIR" ;;
+    rm|remove|delete)
+      server_running && die "stop the server first"
+      [[ -e "$MODEL_DIR" ]] || { log "Nothing to delete ($MODEL_DIR not present)"; return; }
+      storage_report "$MODEL_DIR"
+      if confirm "Delete $MODEL_DIR?"; then rm_model_dir "$MODEL_DIR"; else log "Kept"; fi ;;
+    *) die "usage: $0 models [list|verify|move <dir>|rm]" ;;
+  esac
+}
+
+cmd_uninstall() {
+  local with_models=0 a
+  for a in "$@"; do [[ "$a" == --models ]] && with_models=1; done
+  echo "This removes the qwen4/llama-cpp engine:"
+  echo "  - stops the server (tmux '$SESSION' / port $PORT)"
+  echo "  - deletes the llama.cpp checkout + build: $LLAMA_DIR $( [[ "$BUILD_DIR" != "$LLAMA_DIR"/* ]] && echo "$BUILD_DIR")"
+  echo "  - deletes logs: $SCRIPT_DIR/logs"
+  if (( with_models )); then echo "  - deletes models: $MODEL_DIR"
+  else echo "  - keeps models: $MODEL_DIR  (add --models to delete, or: $0 models rm)"; fi
+  echo "System packages stay; remove them with: $REPO_ROOT/install-deps.sh remove-oneapi"
+  confirm "Continue?" || die "aborted"
+  stop_server
+  safe_rm "$LLAMA_DIR"
+  [[ "$BUILD_DIR" != "$LLAMA_DIR"/* ]] && safe_rm "$BUILD_DIR"
+  safe_rm "$SCRIPT_DIR/logs"
+  (( with_models )) && rm_model_dir "$MODEL_DIR"
+  log "qwen4/llama-cpp uninstalled. Reinstall with: $0 build && $0 download"
+}
+
+# -y / --yes anywhere on the command line answers every confirmation
+_args=(); for a in "$@"; do case "$a" in -y|--yes) YES=1 ;; *) _args+=("$a") ;; esac; done
+set -- "${_args[@]}"
 case "${1:-}" in
-  deps|check|build|download|serve|start|stop|bench|env) c="$1"; shift; "cmd_$c" "$@" ;;
-  *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  check|build|download|serve|start|stop|restart|status|bench|env|models|uninstall)
+     c="$1"; shift; "cmd_$c" "$@" ;;
+  deps) die "moved to the repo root: $REPO_ROOT/install-deps.sh all" ;;
+  *) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac
