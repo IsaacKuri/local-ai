@@ -414,7 +414,7 @@ class LocalAIApp(App):
         ev_x = [e.t - now for e in events]
 
         self._title(scr, "plot-gen", "Generation tok/s  (line: live · ●: per request)", "Generation tok/s")
-        self._title(scr, "plot-prefill", "Prompt processing tok/s  (●: per request)", "Prefill tok/s")
+        self._title(scr, "plot-prefill", "Prompt processing tok/s  (drawn when a request finishes)", "Prefill tok/s")
         # 1) generation: live aggregate line + per-request decode speed markers
         dec = [(x, e.decode_tps) for x, e in zip(ev_x, events) if e.decode_tps]
         self._plot(scr, "plot-gen",
@@ -422,9 +422,7 @@ class LocalAIApp(App):
                    points=[([x for x, _ in dec], [y for _, y in dec], "decode per request", "yellow", "left")])
         # 2) prompt processing per request (left axis) + TTFT (right axis)
         # TTFT is shown in the text area only
-        pre = [(x, e.prefill_tps) for x, e in zip(ev_x, events) if e.prefill_tps]
-        self._plot(scr, "plot-prefill", lines=[],
-                   points=[([x for x, _ in pre], [y for _, y in pre], "prefill tok/s", "cyan", "left")])
+        self._plot(scr, "plot-prefill", lines=[(list(se.prefill_tps), "prefill tok/s", "cyan")])
         # 3) memory, 4) GPU
         # Drawn in order, last on top: server RSS is often ~equal to host RAM used
         # (the server is most of it), so RSS goes first and host RAM over it.

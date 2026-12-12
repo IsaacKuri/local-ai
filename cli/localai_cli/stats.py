@@ -120,6 +120,11 @@ class Snapshot:
 @dataclass
 class Series:
     gen_tps: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
+    # Prompt processing tok/s per second. Engines report prefill only when a
+    # request finishes, so each request's prefill window is back-filled into
+    # the seconds it actually ran (see StatsCollector._backfill_prefill).
+    prefill_tps: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
+    ts: deque = field(default_factory=lambda: deque(maxlen=HISTORY))    # sample times
     vram: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
     ram: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
     rss: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
@@ -228,6 +233,7 @@ class StatsCollector:
         self._prev_t = 0.0
         self._prev_cpu: tuple[float, float] | None = None
         self._last_event: RequestEvent | None = None
+        self._pending_prefill: list[tuple[RequestEvent, float]] = []
         self._stop = threading.Event()
 
     def start(self) -> None:
@@ -262,6 +268,28 @@ class StatsCollector:
             decode_tps=d.get("decode_tokens", 0.0) / dec_s if dec_s > 0 else None,
             prompt_tokens=int(d.get("prompt_tokens", 0) / n),
             cached_tokens=int(d.get("cached_tokens", 0) / n))
+
+    def _backfill_prefill(self, item: tuple[RequestEvent, float]) -> None:
+        """Spread a finished request's prefill rate over the seconds it ran.
+
+        The request ended at about ev.t; decode ran just before that and
+        prefill just before decode: [t - decode - prefill, t - decode].
+        Each 1-second bucket gets rate x the fraction of it that overlaps.
+        """
+        ev, decode_total = item
+        se = self.series
+        n = max(ev.n, 1)
+        # Total prefill time of the request(s); drawing rate x time keeps the
+        # area equal to the prompt tokens actually computed.
+        pre_s = (ev.ttft or 0.0) * n
+        end = ev.t - decode_total / n
+        start = end - pre_s
+        if pre_s <= 0:
+            return
+        for i, t in enumerate(se.ts):            # bucket i covers (t - 1, t]
+            overlap = min(end, t) - max(start, t - 1.0)
+            if overlap > 0:                      # tokens done in that second = tok/s for that bucket
+                se.prefill_tps[i] += ev.prefill_tps * overlap
 
     def _loop(self) -> None:
         while not self._stop.is_set():
@@ -336,6 +364,8 @@ class StatsCollector:
                     if ev:
                         self.series.events.append(ev)
                         self._last_event = ev
+                        if ev.prefill_tps:
+                            self._pending_prefill.append((ev, d.get("decode_seconds", 0.0)))
                 self._prev, self._prev_t = cur, s.t
             except Exception:
                 self._prev = None
@@ -356,6 +386,11 @@ class StatsCollector:
         self.snap = s
         se = self.series
         se.gen_tps.append(s.gen_tps)
+        se.prefill_tps.append(0.0)
+        se.ts.append(s.t)
+        for ev in self._pending_prefill:      # events seen this sample, now that the bucket exists
+            self._backfill_prefill(ev)
+        self._pending_prefill.clear()
         if s.vram_used_gib is not None:      # no fake zeros before the first GPU sample
             se.vram.append(s.vram_used_gib)
         se.ram.append(s.ram_used_gib)

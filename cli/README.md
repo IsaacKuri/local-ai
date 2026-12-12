@@ -24,7 +24,7 @@ local-ai                       # or: cli/local-ai-cli.sh
 
 - **Dashboard:** server state, preset, PID, uptime and endpoint, plus 3-minute graphs:
   - **Generation:** live tok/s across all requests (line), plus each request's decode speed (●).
-  - **Prompt processing:** prefill tok/s for each request (●).
+  - **Prompt processing:** prefill tok/s over time. Each request's prefill is drawn back into the seconds it ran once the request finishes, because that's when the engine reports it.
   - **Memory:** VRAM used, host RAM, server RSS (trend; current values are in the text area).
   - **GPU utilisation.**
 
