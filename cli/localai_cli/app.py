@@ -200,8 +200,8 @@ class MainScreen(Screen):
         t = self.query_one("#storage-table", DataTable)
         t.add_columns("Engine", "Type", "Path", "Size", "Note")
         for pid, title in (("plot-gen", "Generation  tok/s  (line: live · ●: per request)"),
-                           ("plot-prefill", "Per request:  prefill tok/s  ·  TTFT s (right axis)"),
-                           ("plot-mem", "Memory  GiB"),
+                           ("plot-prefill", "Per request: prefill tok/s · TTFT s (right) — TTFT = server prefill time"),
+                           ("plot-mem", "Memory  GiB  (used / total)"),
                            ("plot-gpu", "GPU utilisation  %")):
             self.query_one(f"#{pid}", PlotextPlot).plt.title(title)
 
@@ -413,6 +413,9 @@ class LocalAIApp(App):
         events = [e for e in list(se.events) if now - e.t <= HISTORY]
         ev_x = [e.t - now for e in events]
 
+        self._title(scr, "plot-gen", "Generation tok/s  (line: live · ●: per request)", "Generation tok/s")
+        self._title(scr, "plot-prefill", "Per request: prefill tok/s · TTFT s (right) — TTFT = server prefill time",
+                    "Prefill tok/s · TTFT s (right)")
         # 1) generation: live aggregate line + per-request decode speed markers
         dec = [(x, e.decode_tps) for x, e in zip(ev_x, events) if e.decode_tps]
         self._plot(scr, "plot-gen",
@@ -425,11 +428,19 @@ class LocalAIApp(App):
                    points=[([x for x, _ in pre], [y for _, y in pre], "prefill tok/s", "cyan", "left"),
                            ([x for x, _ in ttf], [y for _, y in ttf], "TTFT s (right)", "magenta", "right")])
         # 3) memory, 4) GPU
-        mem_lines = [(list(se.ram), "host RAM used", "blue"), (list(se.rss), "server RSS", "magenta")]
+        # Drawn in order, last on top: server RSS is often ~equal to host RAM used
+        # (the server is most of it), so RSS goes first and host RAM over it.
+        # Current values are in the labels so overlapping lines stay readable.
+        mem_lines = [(list(se.rss), f"server RSS {snap.server_rss_gib:.1f}", "magenta"),
+                     (list(se.ram), f"host RAM {snap.ram_used_gib:.1f} / {snap.ram_total_gib:.0f}", "cyan")]
         if snap.vram_used_gib is not None:
-            mem_lines.insert(0, (list(se.vram), "VRAM used", "red"))
-        top = max([snap.ram_total_gib, self.profile.vram_gib if self.profile else 0, 1])
-        self._plot(scr, "plot-mem", lines=mem_lines, ymax=top)
+            mem_lines.append((list(se.vram), f"VRAM {snap.vram_used_gib:.1f} / {snap.vram_total_gib or 0:.0f}", "red"))
+        peak = max([v for ys, _, _ in mem_lines for v in ys] + [1.0])
+        vram_t = f"VRAM {snap.vram_used_gib:.1f}/{snap.vram_total_gib or 0:.0f} · " if snap.vram_used_gib is not None else ""
+        self._title(scr, "plot-mem",
+                    f"Memory GiB — {vram_t}RAM {snap.ram_used_gib:.1f}/{snap.ram_total_gib:.0f} · server {snap.server_rss_gib:.1f}",
+                    f"{vram_t}RAM {snap.ram_used_gib:.1f}/{snap.ram_total_gib:.0f} GiB")
+        self._plot(scr, "plot-mem", lines=mem_lines, ymax=peak * 1.25)   # scale to the data, not to 51 GiB
         gpu_plot = scr.query_one("#plot-gpu", PlotextPlot)
         if self.stats.gpu.available:
             gpu_plot.plt.title("GPU utilisation  %" + ("" if snap.gpu_util is not None else "  (waiting for counters…)"))
@@ -459,20 +470,20 @@ class LocalAIApp(App):
         scr.query_one("#dash-counters", Static).update(Text.assemble(
             ("Now ", "bold"), (now_txt, act_style),
             "   ", ("Requests ", "bold"), f"{snap.running} running / {snap.waiting} queued", metrics_note,
-            "\n", ("Last request ", "bold"), last_txt,
-            "\n", ("Last 3 min ", "bold"), f"{snap.window_requests} requests · avg TTFT {f(snap.avg_ttft, '.2f', ' s')}"
-            f" · prefill {f(snap.avg_prefill_tps, ',.0f', ' tok/s')} · decode {f(snap.avg_decode_tps, ',.1f', ' tok/s')}",
-            "\n", ("VRAM ", "bold"), vram,
             "   ", ("GPU ", "bold"), (f"{snap.gpu_util:.0f}%" if snap.gpu_util is not None else "n/a"),
-            "   ", ("RAM ", "bold"), f"{snap.ram_used_gib:.1f} / {snap.ram_total_gib:.0f} GiB",
-            "   ", ("Server ", "bold"), f"RSS {snap.server_rss_gib:.1f} GiB · CPU {snap.server_cpu:.0f}%",
-            "\n", ("Totals ", "bold"), f"{snap.total_requests:,} requests · {snap.total_generated:,} generated · "
-            f"{snap.total_prompt:,} prompt tokens",
-            "   ", ("Prefix cache ", "bold"), f"{snap.cached_ratio * 100:.0f}%",
-            "   ", ("MTP acceptance ", "bold"), acc,
-            "   ", ("Failed ", "bold"), str(snap.failed),
-            "\n", ("TTFT = server-side prefill time per request (excludes queueing and network). "
-                    "Per-request values arrive when a request finishes.", "dim")))
+            " · ", ("VRAM ", "bold"), vram,
+            " · ", ("CPU ", "bold"), f"{snap.server_cpu:.0f}%",
+            "\n", ("Last request ", "bold"), last_txt,
+            "\n", ("3 min ", "bold"), f"{snap.window_requests} req · TTFT {f(snap.avg_ttft, '.2f', ' s')}"
+            f" · prefill {f(snap.avg_prefill_tps, ',.0f', ' tok/s')} · decode {f(snap.avg_decode_tps, ',.1f', ' tok/s')}",
+            "   ", ("Totals ", "bold"), f"{snap.total_requests:,} req · {snap.total_generated:,} gen · "
+            f"{snap.total_prompt:,} prompt tok · cache {snap.cached_ratio * 100:.0f}% · MTP {acc} · failed {snap.failed}"))
+
+    @staticmethod
+    def _title(scr, pid: str, long: str, short: str) -> None:
+        """plotext drops a title wider than the plot, so pick one that fits."""
+        w = scr.query_one(f"#{pid}", PlotextPlot)
+        w.plt.title(long if len(long) <= w.size.width - 6 else short)
 
     def _plot(self, scr, pid, lines=(), points=(), ymax=None) -> None:
         """lines: [(ys, label, colour)] one value per second, newest last.
