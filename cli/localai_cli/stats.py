@@ -65,16 +65,42 @@ def parse_prometheus(text: str) -> dict[str, float]:
     return out
 
 
+# Counters (monotonic). Only these are used for the "server restarted" check:
+# gauges such as `running` legitimately go down when a request finishes.
+COUNTER_KEYS = ("live_tokens", "gen_tokens", "decode_tokens", "decode_seconds", "prefill_tokens",
+                "prefill_seconds", "prompt_tokens", "cached_tokens", "drafted", "accepted", "failed")
+
+
+@dataclass
+class RequestEvent:
+    """Requests that completed during one sample interval (usually exactly one).
+
+    The engines publish prefill/decode tokens and seconds only when a request
+    finishes, so per-request numbers are events, not a continuous signal.
+    """
+    t: float
+    n: int                          # requests completed in this interval
+    ttft: float | None              # server-side time to first token = prefill time per request (s)
+    prefill_tps: float | None       # prompt tokens computed per second of prefill (cache hits excluded)
+    decode_tps: float | None        # tokens/s after the first token, per request
+    prompt_tokens: int = 0
+    cached_tokens: int = 0
+
+
 @dataclass
 class Snapshot:
     """Latest scalar values for the status panels."""
     t: float = 0.0
-    gen_tps: float = 0.0          # aggregate generated tokens/s over the last second
-    decode_tps: float = 0.0       # per-request decode speed of recently finished work
-    prefill_tps: float = 0.0      # prompt processing speed of the last prefilled request(s)
-    prefill_active: float = 0.0   # same, but 0 while idle (for the graph)
+    gen_tps: float = 0.0          # live: tokens generated per second (all requests)
+    activity: str = "idle"        # idle | prefilling | generating
+    last: RequestEvent | None = None
+    avg_ttft: float | None = None         # over the graph window
+    avg_prefill_tps: float | None = None
+    avg_decode_tps: float | None = None
+    window_requests: int = 0
     running: int = 0
     waiting: int = 0
+    total_requests: int = 0
     total_generated: int = 0
     total_prompt: int = 0
     cached_ratio: float = 0.0
@@ -94,11 +120,11 @@ class Snapshot:
 @dataclass
 class Series:
     gen_tps: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
-    prefill_tps: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
     vram: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
     ram: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
     rss: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
     gpu: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
+    events: deque = field(default_factory=lambda: deque(maxlen=2000))   # RequestEvent
 
 
 class WindowsGpuSampler:
@@ -183,6 +209,12 @@ while ($true) {
             self._proc.terminate()
 
 
+def _weighted(pairs) -> float | None:
+    pairs = [(v, n) for v, n in pairs if v is not None and n > 0]
+    tot = sum(n for _, n in pairs)
+    return sum(v * n for v, n in pairs) / tot if tot else None
+
+
 class StatsCollector:
     """Background thread sampling once a second."""
 
@@ -195,8 +227,7 @@ class StatsCollector:
         self._prev: dict[str, float] | None = None
         self._prev_t = 0.0
         self._prev_cpu: tuple[float, float] | None = None
-        self._last_decode = 0.0
-        self._last_prefill = 0.0
+        self._last_event: RequestEvent | None = None
         self._stop = threading.Event()
 
     def start(self) -> None:
@@ -209,7 +240,28 @@ class StatsCollector:
 
     def reset_rates(self) -> None:
         self._prev = None
-        self._last_decode = self._last_prefill = 0.0
+        self._last_event = None
+        self.series.events.clear()
+
+    @staticmethod
+    def _event(t: float, d: dict[str, float], names: dict[str, str]) -> RequestEvent | None:
+        """Turn one interval's counter deltas into a per-request event."""
+        pre_s, dec_s = d.get("prefill_seconds", 0.0), d.get("decode_seconds", 0.0)
+        if pre_s <= 0 and dec_s <= 0:
+            return None
+        if names.get("decode_tokens") != names.get("gen_tokens"):
+            n = int(round(d.get("gen_tokens", 0) - d.get("decode_tokens", 0)))
+        else:            # llama.cpp has no per-request counter: assume one request per event
+            n = 1
+        n = max(n, 1)
+        pre_tok = d.get("prefill_tokens", 0.0)
+        return RequestEvent(
+            t=t, n=n,
+            ttft=pre_s / n if pre_s > 0 else None,
+            prefill_tps=pre_tok / pre_s if pre_s > 0 and pre_tok > 0 else None,
+            decode_tps=d.get("decode_tokens", 0.0) / dec_s if dec_s > 0 else None,
+            prompt_tokens=int(d.get("prompt_tokens", 0) / n),
+            cached_tokens=int(d.get("cached_tokens", 0) / n))
 
     def _loop(self) -> None:
         while not self._stop.is_set():
@@ -262,33 +314,39 @@ class StatsCollector:
                 s.total_generated = int(cur.get("gen_tokens", 0))
                 s.total_prompt = int(cur.get("prompt_tokens", 0))
                 s.failed = int(cur.get("failed", 0))
+                if "decode_tokens" in names and names["decode_tokens"] != names["gen_tokens"]:
+                    # each request's first token is in generated but not in decoded
+                    s.total_requests = int(cur.get("gen_tokens", 0) - cur.get("decode_tokens", 0))
                 if cur.get("prompt_tokens"):
                     s.cached_ratio = cur.get("cached_tokens", 0.0) / cur["prompt_tokens"]
                 if cur.get("drafted"):
                     s.accept_ratio = cur.get("accepted", 0.0) / cur["drafted"]
                 if self._prev is not None:
                     dt = s.t - self._prev_t
-                    d = {k: cur[k] - self._prev.get(k, 0.0) for k in cur}
-                    if min(d.values(), default=0) < 0:   # server restarted: counters reset
-                        d = {k: 0.0 for k in cur}
+                    d = {k: cur.get(k, 0.0) - self._prev.get(k, 0.0) for k in COUNTER_KEYS if k in cur}
+                    if any(v < 0 for v in d.values()):       # a counter went back: server restarted
+                        d = {k: 0.0 for k in d}
+                        self.series.events.clear()
                     s.gen_tps = d.get("live_tokens", 0.0) / dt if dt > 0 else 0.0
-                    if d.get("decode_seconds", 0) > 0:
-                        self._last_decode = d["decode_tokens"] / d["decode_seconds"]
-                    if d.get("prefill_seconds", 0) > 0:
-                        self._last_prefill = d["prefill_tokens"] / d["prefill_seconds"]
-                    # "recent" speeds decay to zero when the server goes idle
-                    if s.running == 0 and d.get("live_tokens", 0) == 0 and d.get("prefill_tokens", 0) == 0:
-                        recent = 0.0
-                    else:
-                        recent = 1.0
-                    s.decode_tps = self._last_decode
-                    s.prefill_tps = self._last_prefill
-                    s.prefill_active = self._last_prefill * recent
+                    if d.get("live_tokens", 0) > 0:
+                        s.activity = "generating"
+                    elif s.running > 0:
+                        s.activity = "prefilling"
+                    ev = self._event(s.t, d, names)
+                    if ev:
+                        self.series.events.append(ev)
+                        self._last_event = ev
                 self._prev, self._prev_t = cur, s.t
             except Exception:
                 self._prev = None
         else:
             self._prev = None
+        s.last = self._last_event
+        win = [e for e in self.series.events if s.t - e.t <= HISTORY]
+        s.window_requests = sum(e.n for e in win)
+        s.avg_ttft = _weighted([(e.ttft, e.n) for e in win])
+        s.avg_prefill_tps = _weighted([(e.prefill_tps, e.n) for e in win])
+        s.avg_decode_tps = _weighted([(e.decode_tps, e.n) for e in win])
         # ---- GPU
         if self.gpu.available and time.time() - self.gpu.updated < 5 and self.gpu.vram_bytes is not None:
             s.vram_used_gib = self.gpu.vram_bytes / 2**30
@@ -298,7 +356,6 @@ class StatsCollector:
         self.snap = s
         se = self.series
         se.gen_tps.append(s.gen_tps)
-        se.prefill_tps.append(s.prefill_active)
         if s.vram_used_gib is not None:      # no fake zeros before the first GPU sample
             se.vram.append(s.vram_used_gib)
         se.ram.append(s.ram_used_gib)

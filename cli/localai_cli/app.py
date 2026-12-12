@@ -25,7 +25,7 @@ from textual_plotext import PlotextPlot
 from .config import (REPO_ROOT, CardProfile, Preset, detect_gpus, load_engines, load_profiles,
                      match_profile)
 from .server import ServerManager
-from .stats import StatsCollector
+from .stats import HISTORY, StatsCollector
 from .storage import collect, human
 
 PHASE_STYLE = {
@@ -199,8 +199,8 @@ class MainScreen(Screen):
         self.query_one("#nav", ListView).focus()
         t = self.query_one("#storage-table", DataTable)
         t.add_columns("Engine", "Type", "Path", "Size", "Note")
-        for pid, title in (("plot-gen", "Generation  tok/s (all requests)"),
-                           ("plot-prefill", "Prompt processing  tok/s"),
+        for pid, title in (("plot-gen", "Generation  tok/s  (line: live · ●: per request)"),
+                           ("plot-prefill", "Per request:  prefill tok/s  ·  TTFT s (right axis)"),
                            ("plot-mem", "Memory  GiB"),
                            ("plot-gpu", "GPU utilisation  %")):
             self.query_one(f"#{pid}", PlotextPlot).plt.title(title)
@@ -409,56 +409,100 @@ class LocalAIApp(App):
         scr.query_one("#dash-status", Static).update(status)
 
         se = self.stats.series
-        n = len(se.gen_tps)
-        xs = list(range(-n + 1, 1))
-        self._plot(scr, "plot-gen", xs, [(list(se.gen_tps), "tok/s", "green")], ymin=0)
-        self._plot(scr, "plot-prefill", xs, [(list(se.prefill_tps), "tok/s", "cyan")], ymin=0)
+        now = snap.t or time.time()
+        events = [e for e in list(se.events) if now - e.t <= HISTORY]
+        ev_x = [e.t - now for e in events]
+
+        # 1) generation: live aggregate line + per-request decode speed markers
+        dec = [(x, e.decode_tps) for x, e in zip(ev_x, events) if e.decode_tps]
+        self._plot(scr, "plot-gen",
+                   lines=[(list(se.gen_tps), "live, all requests", "green")],
+                   points=[([x for x, _ in dec], [y for _, y in dec], "decode per request", "yellow", "left")])
+        # 2) prompt processing per request (left axis) + TTFT (right axis)
+        pre = [(x, e.prefill_tps) for x, e in zip(ev_x, events) if e.prefill_tps]
+        ttf = [(x, e.ttft) for x, e in zip(ev_x, events) if e.ttft is not None]
+        self._plot(scr, "plot-prefill", lines=[],
+                   points=[([x for x, _ in pre], [y for _, y in pre], "prefill tok/s", "cyan", "left"),
+                           ([x for x, _ in ttf], [y for _, y in ttf], "TTFT s (right)", "magenta", "right")])
+        # 3) memory, 4) GPU
         mem_lines = [(list(se.ram), "host RAM used", "blue"), (list(se.rss), "server RSS", "magenta")]
         if snap.vram_used_gib is not None:
             mem_lines.insert(0, (list(se.vram), "VRAM used", "red"))
         top = max([snap.ram_total_gib, self.profile.vram_gib if self.profile else 0, 1])
-        self._plot(scr, "plot-mem", xs, mem_lines, ymin=0, ymax=top)
+        self._plot(scr, "plot-mem", lines=mem_lines, ymax=top)
         gpu_plot = scr.query_one("#plot-gpu", PlotextPlot)
         if self.stats.gpu.available:
             gpu_plot.plt.title("GPU utilisation  %" + ("" if snap.gpu_util is not None else "  (waiting for counters…)"))
-            self._plot(scr, "plot-gpu", xs, [(list(se.gpu), "busiest engine %", "yellow")], ymin=0, ymax=100)
+            self._plot(scr, "plot-gpu", lines=[(list(se.gpu), "busiest engine %", "yellow")], ymax=100)
         else:
             gpu_plot.plt.title("GPU utilisation  % — n/a (needs WSL + powershell.exe)")
-            self._plot(scr, "plot-gpu", xs, [], ymin=0, ymax=100)
+            self._plot(scr, "plot-gpu", lines=[], ymax=100)
 
+        # ---- counters
+        def f(v, fmt, unit=""):
+            return (format(v, fmt) + unit) if v is not None else "—"
         vram = (f"{snap.vram_used_gib:.1f} / {snap.vram_total_gib or 0:.0f} GiB"
                 if snap.vram_used_gib is not None else "n/a")
         acc = f"{snap.accept_ratio * 100:.0f}%" if snap.accept_ratio is not None else "—"
+        act_style = {"generating": "green", "prefilling": "cyan", "idle": "grey62"}[snap.activity]
+        now_txt = (f"generating {snap.gen_tps:,.0f} tok/s" if snap.activity == "generating" else
+                   "prefilling prompt…" if snap.activity == "prefilling" else "idle")
         metrics_note = "" if snap.metrics_ok or st.phase in ("stopped", "crashed") else "  (metrics unavailable)"
+        last = snap.last
+        last_txt = "—"
+        if last:
+            ago = int(now - last.t)
+            cached = f", {last.cached_tokens:,} cached" if last.cached_tokens else ""
+            last_txt = (f"TTFT {f(last.ttft, '.2f', ' s')} · prefill {f(last.prefill_tps, ',.0f', ' tok/s')}"
+                        f" · decode {f(last.decode_tps, ',.1f', ' tok/s')} · {last.prompt_tokens:,} prompt tok{cached}"
+                        f"{' · ' + str(last.n) + ' requests' if last.n > 1 else ''} · {ago}s ago")
         scr.query_one("#dash-counters", Static).update(Text.assemble(
-            ("Now ", "bold"), f"{snap.gen_tps:6.1f} tok/s gen",
-            "   ", ("Last decode ", "bold"), f"{snap.decode_tps:6.1f} tok/s/req",
-            "   ", ("Last prefill ", "bold"), f"{snap.prefill_tps:7.0f} tok/s",
+            ("Now ", "bold"), (now_txt, act_style),
             "   ", ("Requests ", "bold"), f"{snap.running} running / {snap.waiting} queued", metrics_note,
+            "\n", ("Last request ", "bold"), last_txt,
+            "\n", ("Last 3 min ", "bold"), f"{snap.window_requests} requests · avg TTFT {f(snap.avg_ttft, '.2f', ' s')}"
+            f" · prefill {f(snap.avg_prefill_tps, ',.0f', ' tok/s')} · decode {f(snap.avg_decode_tps, ',.1f', ' tok/s')}",
             "\n", ("VRAM ", "bold"), vram,
             "   ", ("GPU ", "bold"), (f"{snap.gpu_util:.0f}%" if snap.gpu_util is not None else "n/a"),
             "   ", ("RAM ", "bold"), f"{snap.ram_used_gib:.1f} / {snap.ram_total_gib:.0f} GiB",
             "   ", ("Server ", "bold"), f"RSS {snap.server_rss_gib:.1f} GiB · CPU {snap.server_cpu:.0f}%",
-            "\n", ("Totals ", "bold"), f"{snap.total_generated:,} generated · {snap.total_prompt:,} prompt tokens",
+            "\n", ("Totals ", "bold"), f"{snap.total_requests:,} requests · {snap.total_generated:,} generated · "
+            f"{snap.total_prompt:,} prompt tokens",
             "   ", ("Prefix cache ", "bold"), f"{snap.cached_ratio * 100:.0f}%",
             "   ", ("MTP acceptance ", "bold"), acc,
-            "   ", ("Failed ", "bold"), str(snap.failed)))
+            "   ", ("Failed ", "bold"), str(snap.failed),
+            "\n", ("TTFT = server-side prefill time per request (excludes queueing and network). "
+                    "Per-request values arrive when a request finishes.", "dim")))
 
-    def _plot(self, scr, pid, xs, lines, ymin=None, ymax=None) -> None:
+    def _plot(self, scr, pid, lines=(), points=(), ymax=None) -> None:
+        """lines: [(ys, label, colour)] one value per second, newest last.
+        points: [(xs, ys, label, colour, yside)] events at x = seconds ago."""
         w = scr.query_one(f"#{pid}", PlotextPlot)
         plt = w.plt
         plt.clear_data()
+        has_data = False
         for ys, lab, col in lines:
             if ys:
-                plt.plot(xs[-len(ys):], ys, label=lab, color=col, marker="braille")
-        if not lines or not any(ys for ys, _, _ in lines):
+                plt.plot(list(range(-len(ys) + 1, 1)), list(ys), label=lab, color=col, marker="braille")
+                has_data = True
+        right_top = 0.0
+        for xs, ys, lab, col, side in points:
+            if xs:
+                plt.scatter(xs, ys, label=lab, color=col, marker="●", yside=side)
+                has_data = True
+                if side == "right":
+                    right_top = max(right_top, max(ys))
+        if not has_data:
             plt.plot([0], [0], color="gray")
-        top = ymax
-        if top is None:
-            peak = max((max(ys) for ys, _, _ in lines if ys), default=0)
-            top = max(10.0, peak * 1.15)
-        plt.ylim(ymin or 0, top)
-        plt.xlabel("seconds")
+        if ymax is None:
+            left = [v for ys, _, _ in lines for v in ys] + \
+                   [v for xs, ys, _, _, side in points if side == "left" for v in ys]
+            ymax = max(10.0, max(left, default=0) * 1.15)
+        plt.ylim(0, ymax)
+        if any(side == "right" for *_, side in points):
+            plt.ylim(0, max(1.0, right_top * 1.25), yside="right")
+        plt.xlim(-HISTORY + 1, 0)
+        plt.xlabel("seconds ago")
         w.refresh()
 
     def _update_server_menu(self, scr, st) -> None:

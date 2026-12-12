@@ -23,13 +23,22 @@ local-ai                       # or: cli/local-ai-cli.sh
 ## Views
 
 - **Dashboard:** server state, preset, PID, uptime and endpoint, plus 3-minute graphs:
-  - generation tok/s, from `/metrics` across all requests;
-  - prompt-processing tok/s;
-  - memory: VRAM used, host RAM, server RSS;
-  - GPU utilisation.
+  - **Generation:** live tok/s across all requests (line), plus each request's decode speed (●).
+  - **Per request:** prefill tok/s (●, left axis) and time to first token (●, right axis).
+  - **Memory:** VRAM used, host RAM, server RSS.
+  - **GPU utilisation.**
 
-  On WSL, VRAM and GPU % are the real numbers from Windows performance
-  counters, streamed by one long-lived `powershell.exe` (`Get-Counter`).
+  Below the graphs:
+  - **Now:** idle / prefilling / generating.
+  - **Last request:** TTFT, prefill and decode speed, prompt and cached tokens.
+  - **Last 3 minutes:** averages over the graph window.
+  - **Totals:** requests, tokens, prefix-cache hit rate, MTP acceptance.
+
+  xe-serve publishes prefill/decode tokens and seconds only when a request
+  finishes, so per-request numbers appear at completion. TTFT is the server-side
+  prefill time, which leaves out queueing and network. On WSL, VRAM and GPU % are the
+  real numbers from Windows performance counters, streamed by one long-lived
+  `powershell.exe` (`Get-Counter`).
 - **Server & presets:** Start / Stop / Restart, and the presets of the detected card.
   Highlight a preset to see its settings; press Enter to select it.
 - **Model storage:** the models root folder, disk free space, size per model
