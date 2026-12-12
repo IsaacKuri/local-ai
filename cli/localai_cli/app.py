@@ -414,32 +414,27 @@ class LocalAIApp(App):
         ev_x = [e.t - now for e in events]
 
         self._title(scr, "plot-gen", "Generation tok/s  (line: live · ●: per request)", "Generation tok/s")
-        self._title(scr, "plot-prefill", "Per request: prefill tok/s · TTFT s (right) — TTFT = server prefill time",
-                    "Prefill tok/s · TTFT s (right)")
+        self._title(scr, "plot-prefill", "Prompt processing tok/s  (●: per request)", "Prefill tok/s")
         # 1) generation: live aggregate line + per-request decode speed markers
         dec = [(x, e.decode_tps) for x, e in zip(ev_x, events) if e.decode_tps]
         self._plot(scr, "plot-gen",
                    lines=[(list(se.gen_tps), "live, all requests", "green")],
                    points=[([x for x, _ in dec], [y for _, y in dec], "decode per request", "yellow", "left")])
         # 2) prompt processing per request (left axis) + TTFT (right axis)
+        # TTFT is shown in the text area only
         pre = [(x, e.prefill_tps) for x, e in zip(ev_x, events) if e.prefill_tps]
-        ttf = [(x, e.ttft) for x, e in zip(ev_x, events) if e.ttft is not None]
         self._plot(scr, "plot-prefill", lines=[],
-                   points=[([x for x, _ in pre], [y for _, y in pre], "prefill tok/s", "cyan", "left"),
-                           ([x for x, _ in ttf], [y for _, y in ttf], "TTFT s (right)", "magenta", "right")])
+                   points=[([x for x, _ in pre], [y for _, y in pre], "prefill tok/s", "cyan", "left")])
         # 3) memory, 4) GPU
         # Drawn in order, last on top: server RSS is often ~equal to host RAM used
         # (the server is most of it), so RSS goes first and host RAM over it.
         # Current values are in the labels so overlapping lines stay readable.
-        mem_lines = [(list(se.rss), f"server RSS {snap.server_rss_gib:.1f}", "magenta"),
-                     (list(se.ram), f"host RAM {snap.ram_used_gib:.1f} / {snap.ram_total_gib:.0f}", "cyan")]
+        # values (used / total) live in the text area; the plot shows the trend
+        mem_lines = [(list(se.rss), "server RSS", "yellow"), (list(se.ram), "host RAM", "cyan")]
         if snap.vram_used_gib is not None:
-            mem_lines.append((list(se.vram), f"VRAM {snap.vram_used_gib:.1f} / {snap.vram_total_gib or 0:.0f}", "red"))
+            mem_lines.append((list(se.vram), "VRAM", "red"))
         peak = max([v for ys, _, _ in mem_lines for v in ys] + [1.0])
-        vram_t = f"VRAM {snap.vram_used_gib:.1f}/{snap.vram_total_gib or 0:.0f} · " if snap.vram_used_gib is not None else ""
-        self._title(scr, "plot-mem",
-                    f"Memory GiB — {vram_t}RAM {snap.ram_used_gib:.1f}/{snap.ram_total_gib:.0f} · server {snap.server_rss_gib:.1f}",
-                    f"{vram_t}RAM {snap.ram_used_gib:.1f}/{snap.ram_total_gib:.0f} GiB")
+        self._title(scr, "plot-mem", "Memory  GiB", "Memory GiB")
         self._plot(scr, "plot-mem", lines=mem_lines, ymax=peak * 1.25)   # scale to the data, not to 51 GiB
         gpu_plot = scr.query_one("#plot-gpu", PlotextPlot)
         if self.stats.gpu.available:
@@ -472,7 +467,8 @@ class LocalAIApp(App):
             "   ", ("Requests ", "bold"), f"{snap.running} running / {snap.waiting} queued", metrics_note,
             "   ", ("GPU ", "bold"), (f"{snap.gpu_util:.0f}%" if snap.gpu_util is not None else "n/a"),
             " · ", ("VRAM ", "bold"), vram,
-            " · ", ("CPU ", "bold"), f"{snap.server_cpu:.0f}%",
+            " · ", ("RAM ", "bold"), f"{snap.ram_used_gib:.1f} / {snap.ram_total_gib:.0f} GiB",
+            " · ", ("Server ", "bold"), f"{snap.server_rss_gib:.1f} GiB · CPU {snap.server_cpu:.0f}%",
             "\n", ("Last request ", "bold"), last_txt,
             "\n", ("3 min ", "bold"), f"{snap.window_requests} req · TTFT {f(snap.avg_ttft, '.2f', ' s')}"
             f" · prefill {f(snap.avg_prefill_tps, ',.0f', ' tok/s')} · decode {f(snap.avg_decode_tps, ',.1f', ' tok/s')}",

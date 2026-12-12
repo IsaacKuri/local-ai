@@ -24,13 +24,13 @@ local-ai                       # or: cli/local-ai-cli.sh
 
 - **Dashboard:** server state, preset, PID, uptime and endpoint, plus 3-minute graphs:
   - **Generation:** live tok/s across all requests (line), plus each request's decode speed (●).
-  - **Per request:** prefill tok/s (●, left axis) and time to first token (●, right axis).
-  - **Memory:** VRAM used, host RAM, server RSS. Current values appear in the title and legend, and the scale follows the data.
+  - **Prompt processing:** prefill tok/s for each request (●).
+  - **Memory:** VRAM used, host RAM, server RSS (trend; current values are in the text area).
   - **GPU utilisation.**
 
   Below the graphs:
   - **Now:** idle / prefilling / generating.
-  - **Last request:** TTFT, prefill and decode speed, prompt and cached tokens.
+  - **Last request:** TTFT, prefill and decode speed, prompt and cached tokens. TTFT is shown here only, not graphed.
   - **Last 3 minutes:** averages over the graph window.
   - **Totals:** requests, tokens, prefix-cache hit rate, MTP acceptance.
 
