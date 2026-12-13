@@ -51,10 +51,31 @@ port_pids() {
 
 server_running() { tmux has-session -t "$SESSION" 2>/dev/null || [[ -n "$(port_pids)" ]]; }
 
+# PIDs on $PORT that belong to the local-ai terminal UI (its wake-on-request
+# proxy holds the public port while the engine runs on PORT+1, or while the
+# model is unloaded). The scripts must not kill those: the UI owns that server.
+gui_pids() {
+  local p
+  for p in $(port_pids); do
+    tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'localai_cli' && echo "$p"
+  done
+  true
+}
+
+gui_owned_note() {
+  warn "Port $PORT is held by the local-ai terminal UI (pid $(echo $1)), which manages this server."
+  warn "Stop it from the UI (Server & presets -> Stop) or quit the UI. FORCE=1 overrides (kills the UI)."
+}
+
 # Stop the server: the tmux session from 'start', plus anything still holding
 # $PORT (e.g. a foreground 'serve' in another terminal). SIGTERM, then SIGKILL.
 stop_server() {
-  local stopped=0 pids i
+  local stopped=0 pids i gui
+  gui="$(gui_pids)"
+  if [[ -n "$gui" && "${FORCE:-0}" != 1 ]]; then
+    gui_owned_note "$gui"
+    return 1
+  fi
   if tmux has-session -t "$SESSION" 2>/dev/null; then
     tmux send-keys -t "$SESSION" C-c 2>/dev/null || true
     for i in $(seq 1 20); do [[ -z "$(port_pids)" ]] && break; sleep 0.5; done
@@ -72,7 +93,8 @@ stop_server() {
 }
 
 status_server() {
-  local pids; pids="$(port_pids)"
+  local pids gui; pids="$(port_pids)"; gui="$(gui_pids)"
+  [[ -n "$gui" ]] && log "Managed by the local-ai terminal UI (pid $(echo $gui)); engine on port $((PORT + 1))"
   if tmux has-session -t "$SESSION" 2>/dev/null; then log "tmux session '$SESSION': running"
   else log "tmux session '$SESSION': not running"; fi
   if [[ -n "$pids" ]]; then

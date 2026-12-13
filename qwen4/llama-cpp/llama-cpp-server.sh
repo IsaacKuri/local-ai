@@ -229,6 +229,7 @@ cmd_serve() {
 }
 
 cmd_start() {
+  [[ -n "$(gui_pids)" ]] && { gui_owned_note "$(gui_pids)"; exit 1; }
   server_running && die "already running on port $PORT (./llama-cpp-server.sh status / stop)"
   local vars; vars="$(env | grep -E '^(CTX|PARALLEL|BATCH|UBATCH|KV_TYPE|MTP|MTP_DEPTH|REASONING|SPARSE_FA|QUANT|PORT|HOST|THREADS|MODEL_DIR|LLAMA_DIR|BUILD_DIR)=' | sed 's/^/export /; s/$/;/' | tr '\n' ' ' || true)"
   mkdir -p "$SCRIPT_DIR/logs"
