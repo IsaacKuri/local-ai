@@ -7,6 +7,10 @@ A server started from the GUI is *bound* to it:
   * the app also stops it on normal quit and on SIGHUP/SIGTERM.
 Servers started outside the GUI (tmux via the engine scripts) are detected by
 their port and can be stopped through the script's `stop` command.
+
+GUI-started servers sit behind a WakeProxy (see idle.py): clients use the
+engine's normal port, the engine itself listens on PORT+1. That lets the GUI
+unload the model when idle and load it again on the next request.
 """
 from __future__ import annotations
 
@@ -22,6 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .config import Engine, Preset
+from .idle import WakeProxy
 
 PR_SET_PDEATHSIG = 1
 
@@ -58,18 +63,22 @@ def http_ok(url: str, timeout: float = 2.0) -> bool:
 class ServerState:
     engine: Engine | None = None
     preset: Preset | None = None
-    port: int = 0
+    port: int = 0                # where the engine listens (metrics/health are read here)
+    public_port: int = 0         # where clients connect (the wake proxy), 0 = same as port
     host: str = "127.0.0.1"
     pid: int | None = None
     owned: bool = False          # started (and bound) by this GUI
-    phase: str = "stopped"       # stopped | starting | ready | stopping | external | crashed
+    phase: str = "stopped"       # stopped | starting | ready | stopping | external | crashed | unloaded
     started_at: float = 0.0
     log_file: Path | None = None
     exit_code: int | None = None
+    unloaded_at: float = 0.0
+    reloads: int = 0             # times the model was loaded again after an idle unload
 
     @property
     def url(self) -> str:
-        return f"http://{self.host}:{self.port}/v1" if self.port else ""
+        port = self.public_port or self.port
+        return f"http://{self.host}:{port}/v1" if port else ""
 
 
 class ServerManager:
@@ -80,6 +89,10 @@ class ServerManager:
         self.lines: deque[str] = deque(maxlen=5000)
         self._lock = threading.Lock()
         self._paths_cache: dict[tuple, dict[str, str]] = {}
+        self.proxy: WakeProxy | None = None
+        self.last_activity = time.time()
+        # set by the app: blocking call that loads the model again (main-thread start)
+        self.wake_cb = lambda: "not available"
 
     # ---------------------------------------------------------------- info --
     def engine_paths(self, engine: Engine, env: dict[str, str] | None = None) -> dict[str, str]:
@@ -96,6 +109,8 @@ class ServerManager:
             p = self.engine_paths(eng)
             port = int(p.get("PORT", 0) or 0)
             pid = port_pid(port) if port else None
+            if pid == os.getpid():          # our own wake proxy, not an external server
+                return
             if pid:
                 if not (self.state.phase == "external" and self.state.pid == pid):
                     self.state = ServerState(engine=eng, port=port, host=p.get("HOST", "127.0.0.1"),
@@ -120,8 +135,15 @@ class ServerManager:
             elif rc is None and st.phase == "starting" and st.engine:
                 if http_ok(f"http://{st.host}:{st.port}{st.engine.health}"):
                     st.phase = "ready"
+                    self.touch()
         elif not st.owned:
             self.scan_external()
+
+    def touch(self) -> None:
+        self.last_activity = time.time()
+
+    def idle_seconds(self) -> float:
+        return time.time() - self.last_activity
 
     # --------------------------------------------------------------- start --
     def start(self, preset: Preset) -> str | None:
@@ -132,31 +154,53 @@ class ServerManager:
         """
         if self.state.phase in ("starting", "ready", "stopping"):
             return f"{self.state.engine.name if self.state.engine else 'A server'} is already running"
+        reload = self.state.phase == "unloaded"
+        if reload and self.state.preset and self.state.preset.id != preset.id:
+            self.close_proxy()          # a different preset may use a different port
+            reload = False
         self.scan_external()
         if self.state.phase == "external":
             return f"{self.state.engine.name} is running outside the GUI (pid {self.state.pid}); stop it first"
         engine = self.engines[preset.engine]
         p = self.engine_paths(engine, preset.env)
-        port = int(p.get("PORT", 0) or 0)
-        if port and port_pid(port):
-            return f"port {port} is busy"
+        public = int(p.get("PORT", 0) or 0)
+        if not public:
+            return "the engine script reports no PORT"
+        backend = public + 1
+        host = p.get("HOST", "127.0.0.1")
+        if self.proxy and (self.proxy.port, self.proxy.backend_port, self.proxy.host) != (public, backend, host):
+            self.close_proxy()
+        if port_pid(backend):
+            return f"port {backend} (engine behind the proxy) is busy"
+        if self.proxy is None:
+            if port_pid(public):
+                return f"port {public} is busy"
+            proxy = WakeProxy(host, public, backend, is_ready=lambda: self.state.phase == "ready",
+                              wake=lambda: self.wake_cb(), on_activity=self.touch)
+            err = proxy.start()
+            if err:
+                return err
+            self.proxy = proxy
         log_file = Path(p.get("LOG_FILE") or (engine.script.parent / "logs" / "server.log"))
         log_file.parent.mkdir(parents=True, exist_ok=True)
-        env = {**os.environ, **preset.env, "PYTHONUNBUFFERED": "1"}
+        env = {**os.environ, **preset.env, "PORT": str(backend), "PYTHONUNBUFFERED": "1"}
+        reloads = self.state.reloads + 1 if reload else 0
         self.proc = subprocess.Popen(
             [str(engine.script), "serve"], cwd=engine.script.parent, env=env,
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             start_new_session=True, preexec_fn=_bind_to_parent, bufsize=1, text=True, errors="replace")
-        self.state = ServerState(engine=engine, preset=preset, port=port, host=p.get("HOST", "127.0.0.1"),
+        self.state = ServerState(engine=engine, preset=preset, port=backend, public_port=public, host=host,
                                  pid=self.proc.pid, owned=True, phase="starting",
-                                 started_at=time.time(), log_file=log_file)
-        threading.Thread(target=self._pump, args=(self.proc, log_file, preset), daemon=True).start()
+                                 started_at=time.time(), log_file=log_file, reloads=reloads)
+        self.touch()
+        threading.Thread(target=self._pump, args=(self.proc, log_file, preset, reload), daemon=True).start()
         return None
 
-    def _pump(self, proc: subprocess.Popen, log_file: Path, preset: Preset) -> None:
+    def _pump(self, proc: subprocess.Popen, log_file: Path, preset: Preset, append: bool = False) -> None:
         """Copy server output to the ring buffer and logs/server.log."""
-        with open(log_file, "w", buffering=1) as fh:
-            head = f"=== started by local-ai CLI {time.strftime('%F %T')} preset={preset.id} env={preset.env}\n"
+        with open(log_file, "a" if append else "w", buffering=1) as fh:
+            why = "reloaded on request after idle unload" if append else "started"
+            head = f"=== {why} by local-ai CLI {time.strftime('%F %T')} preset={preset.id} env={preset.env}\n"
             fh.write(head)
             self.lines.append(head.rstrip())
             assert proc.stdout is not None
@@ -166,21 +210,49 @@ class ServerManager:
             fh.write(f"=== server exited with code {proc.wait()}\n")
 
     # ---------------------------------------------------------------- stop --
+    def _terminate(self, timeout: float) -> int | None:
+        assert self.proc is not None
+        pgid = os.getpgid(self.proc.pid)
+        os.killpg(pgid, signal.SIGTERM)
+        try:
+            self.proc.wait(timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(pgid, signal.SIGKILL)
+            self.proc.wait(5)
+        rc = self.proc.returncode
+        self.proc = None
+        return rc
+
+    def close_proxy(self) -> None:
+        if self.proxy:
+            self.proxy.stop()
+            self.proxy = None
+
+    def unload(self, timeout: float = 20.0) -> bool:
+        """Stop the engine to free VRAM but keep the proxy, so the next request reloads it."""
+        with self._lock:
+            st = self.state
+            if not (st.owned and st.phase == "ready" and self.proxy and self.proc and self.proc.poll() is None):
+                return False
+            st.phase = "stopping"
+            rc = self._terminate(timeout)
+            self.state = ServerState(engine=st.engine, preset=st.preset, port=st.port, public_port=st.public_port,
+                                     host=st.host, owned=True, phase="unloaded", exit_code=rc,
+                                     log_file=st.log_file, unloaded_at=time.time(), reloads=st.reloads)
+            return True
+
     def stop(self, timeout: float = 20.0) -> str:
         """Stop the current server (blocking). Safe to call from a worker thread."""
         st = self.state
+        if st.owned and st.phase == "unloaded":
+            self.close_proxy()
+            self.state = ServerState(phase="stopped", engine=st.engine, preset=st.preset)
+            return "Server stopped (model was unloaded)"
         if st.owned and self.proc is not None and self.proc.poll() is None:
             st.phase = "stopping"
-            pgid = os.getpgid(self.proc.pid)
-            os.killpg(pgid, signal.SIGTERM)
-            try:
-                self.proc.wait(timeout)
-            except subprocess.TimeoutExpired:
-                os.killpg(pgid, signal.SIGKILL)
-                self.proc.wait(5)
-            self.state = ServerState(phase="stopped", exit_code=self.proc.returncode,
-                                     engine=st.engine, preset=st.preset)
-            self.proc = None
+            rc = self._terminate(timeout)
+            self.close_proxy()
+            self.state = ServerState(phase="stopped", exit_code=rc, engine=st.engine, preset=st.preset)
             return "Server stopped"
         if st.phase == "external" and st.engine:
             env = dict(st.preset.env) if st.preset else {}
@@ -188,12 +260,14 @@ class ServerManager:
                            capture_output=True, text=True, timeout=60)
             self.state = ServerState()
             return "External server stopped"
+        self.close_proxy()              # e.g. after a crash the proxy may still hold the port
         return "Server was not running"
 
     def shutdown(self) -> None:
         """Stop a GUI-owned server; leave external ones alone. Idempotent."""
         if self.state.owned and self.proc is not None and self.proc.poll() is None:
             self.stop()
+        self.close_proxy()
 
 
 def _proc_start_time(pid: int) -> float:

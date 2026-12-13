@@ -16,14 +16,15 @@ from textual import on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Grid, Horizontal, Vertical, VerticalScroll
-from textual.screen import Screen
-from textual.widgets import (ContentSwitcher, DataTable, Footer, Header, Label, ListItem,
+from textual.screen import ModalScreen, Screen
+from textual.widgets import (ContentSwitcher, DataTable, Footer, Header, Input, Label, ListItem,
                              ListView, OptionList, RichLog, Static)
 from textual.widgets.option_list import Option
 from textual_plotext import PlotextPlot
 
 from .config import (REPO_ROOT, CardProfile, Preset, detect_gpus, load_engines, load_profiles,
                      match_profile)
+from .idle import DEFAULT_IDLE_MINUTES, IDLE_CHOICES, Settings, fmt_minutes, parse_minutes
 from .server import ServerManager
 from .stats import HISTORY, StatsCollector
 from .storage import collect, human
@@ -32,6 +33,7 @@ PHASE_STYLE = {
     "stopped": ("○ stopped", "grey62"), "starting": ("◐ loading model…", "yellow"),
     "ready": ("● running", "green"), "stopping": ("◑ stopping…", "yellow"),
     "external": ("● running (outside GUI)", "cyan"), "crashed": ("✖ exited with error", "red"),
+    "unloaded": ("◌ unloaded (idle)", "cyan"),
 }
 ERROR_RE = re.compile(r"error|fatal|abort|fail|segfault|exception|traceback|out of memory|oom", re.I)
 WARN_RE = re.compile(r"warn", re.I)
@@ -155,6 +157,74 @@ class LogScreen(Screen):
         self.query_one("#log", RichLog).scroll_end(animate=False)
 
 
+# ======================================================= idle unload picker ==
+class IdleScreen(ModalScreen[int | None]):
+    """Pick the auto-unload timeout: preset values or a custom duration."""
+
+    BINDINGS = [Binding("escape", "back", "Cancel")]
+
+    def __init__(self, current: int) -> None:
+        super().__init__()
+        self.current = current
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="idle-box"):
+            yield Static(Text.assemble(
+                ("Unload the model when idle\n", "bold"),
+                ("Frees VRAM after no requests for this long. The port stays open: the next\n"
+                 "request loads the model again and waits for it (only while this UI runs).", "dim")))
+            opts = []
+            for m, label in IDLE_CHOICES:
+                mark = "●" if m == self.current else "○"
+                default = "  (default)" if m == DEFAULT_IDLE_MINUTES else ""
+                opts.append(Option(f" {mark} {label}{default}", id=f"idle:{m}"))
+            custom = self.current not in [m for m, _ in IDLE_CHOICES]
+            opts.append(Option(f" {'●' if custom else '○'} Custom…" + (f"  ({fmt_minutes(self.current)})" if custom else ""),
+                               id="idle:custom"))
+            yield OptionList(*opts, id="idle-list")
+            yield Input(placeholder="minutes (45) or hours+minutes (1h30m); Enter to apply, Esc to go back",
+                        id="idle-input")
+            yield Static(id="idle-msg")
+
+    def on_mount(self) -> None:
+        lst = self.query_one("#idle-list", OptionList)
+        ids = [f"idle:{m}" for m, _ in IDLE_CHOICES]
+        cur = f"idle:{self.current}"
+        lst.highlighted = ids.index(cur) if cur in ids else len(ids)
+        self.query_one("#idle-input", Input).display = False
+        lst.focus()
+
+    @on(OptionList.OptionSelected, "#idle-list")
+    def _picked(self, ev: OptionList.OptionSelected) -> None:
+        val = (ev.option.id or "").removeprefix("idle:")
+        if val == "custom":
+            inp = self.query_one("#idle-input", Input)
+            inp.display = True
+            if self.current not in [m for m, _ in IDLE_CHOICES]:
+                inp.value = str(self.current)
+            inp.focus()
+        else:
+            self.dismiss(int(val))
+
+    @on(Input.Submitted, "#idle-input")
+    def _custom(self, ev: Input.Submitted) -> None:
+        val = parse_minutes(ev.value)
+        if val is None:
+            self.query_one("#idle-msg", Static).update(
+                Text("Enter 1 to 10080 minutes, e.g. 45, 90m, 2h, 1h30m (or 'off')", style="red"))
+            return
+        self.dismiss(val)
+
+    def action_back(self) -> None:
+        inp = self.query_one("#idle-input", Input)
+        if inp.display:
+            inp.display = False
+            self.query_one("#idle-msg", Static).update("")
+            self.query_one("#idle-list", OptionList).focus()
+        else:
+            self.dismiss(None)
+
+
 # ============================================================== main view ==
 class MainScreen(Screen):
     BINDINGS = [
@@ -255,6 +325,10 @@ class LocalAIApp(App):
     #storage-table { height: auto; max-height: 50%; }
     #storage-files-wrap { padding: 1 1; border-top: solid $primary-darken-3; }
     #log-bar { height: 1; background: $boost; }
+    IdleScreen { align: center middle; }
+    #idle-box { width: 84; height: auto; padding: 1 2; border: thick $primary; background: $surface; }
+    #idle-list { height: auto; margin: 1 0; border: none; }
+    #idle-msg { height: auto; }
     """
     BINDINGS = [Binding("ctrl+c", "quit_app", "Quit", show=False, priority=True)]
 
@@ -267,6 +341,9 @@ class LocalAIApp(App):
         self.detected_match = False
         self.selected: Preset | None = None
         self.manager = ServerManager(self.engines)
+        self.manager.wake_cb = self._wake_blocking
+        self.settings = Settings.load()
+        self._unloading = False
         self.stats = StatsCollector(self.manager, self.profile.vram_gib if self.profile else 0)
         self.storage = None
         self._storage_busy = False
@@ -335,7 +412,7 @@ class LocalAIApp(App):
         if self._quitting:
             return
         self._quitting = True
-        if self.manager.state.owned and self.manager.state.phase in ("starting", "ready"):
+        if self.manager.state.owned and self.manager.state.phase in ("starting", "ready", "unloaded"):
             self.notify("Stopping the server started by this GUI…", timeout=20)
             self._stop_then(self.exit)
         else:
@@ -373,8 +450,100 @@ class LocalAIApp(App):
         else:
             self._stop_then(self.start_selected)
 
+    # --------------------------------------------------------- idle unload --
+    def _wake_blocking(self) -> str | None:
+        """Called by the wake proxy (worker thread) when a request arrives while
+        the model is not loaded. Blocks until it is ready; returns an error or None."""
+        deadline = time.time() + 900
+        while time.time() < deadline:
+            if self._quitting:
+                return "local-ai is shutting down"
+            st = self.manager.state
+            if st.phase == "ready":
+                return None
+            if st.phase == "unloaded":
+                err = self.call_from_thread(self._reload_from_idle)   # Popen on the main thread (PDEATHSIG)
+                if err:
+                    return err
+            elif st.phase == "crashed":
+                return f"the engine exited with code {st.exit_code} while loading (see the log view)"
+            elif st.phase in ("stopped", "external"):
+                return "the server was stopped"
+            time.sleep(0.25)
+        return "timed out waiting for the model to load"
+
+    def _reload_from_idle(self) -> str | None:
+        st = self.manager.state
+        if st.phase != "unloaded" or not st.preset:
+            return None
+        err = self.manager.start(st.preset)
+        if err:
+            self.notify(f"Could not reload the model: {err}", severity="error", timeout=10)
+            return err
+        self.stats.reset_rates()
+        self.notify(f"Request received — loading {st.preset.name} again…", timeout=8)
+        self.tick()
+        return None
+
+    def _check_idle(self) -> None:
+        st = self.manager.state
+        if not st.owned:
+            return
+        snap, proxy = self.stats.snap, self.manager.proxy
+        if st.phase in ("starting", "ready") and (snap.running > 0 or snap.waiting > 0 or snap.activity != "idle"
+                                                 or (proxy and proxy.waiting)):
+            self.manager.touch()
+        m = self.settings.idle_unload_minutes
+        if m and st.phase == "ready" and not self._unloading and self.manager.idle_seconds() >= m * 60:
+            self.unload_model(f"no requests for {fmt_minutes(m)}")
+
+    def unload_model(self, reason: str) -> None:
+        if self._unloading:
+            return
+        self._unloading = True
+        self._unload_worker(reason)
+
+    @work(thread=True, group="server")
+    def _unload_worker(self, reason: str) -> None:
+        try:
+            ok = self.manager.unload()
+        finally:
+            self._unloading = False
+        if ok:
+            self.call_from_thread(self.notify, f"Model unloaded ({reason}); VRAM freed. "
+                                  "The next request loads it again.", timeout=12)
+        self.call_from_thread(self.tick)
+
+    def choose_idle(self) -> None:
+        def apply(val: int | None) -> None:
+            if val is None:
+                return
+            self.settings.idle_unload_minutes = val
+            try:
+                self.settings.save()
+            except OSError as exc:
+                self.notify(f"Could not save the setting: {exc}", severity="error")
+            self.notify("Auto-unload: off" if not val else f"Auto-unload after {fmt_minutes(val)} without requests")
+            self._menu_built_for = None
+            self.tick()
+        self.push_screen(IdleScreen(self.settings.idle_unload_minutes), apply)
+
+    def idle_text(self, st) -> str:
+        m = self.settings.idle_unload_minutes
+        if st.phase == "unloaded":
+            return f"unloaded {fmt_uptime(st.unloaded_at)} ago · next request reloads it"
+        if not m:
+            return "off"
+        if st.owned and st.phase == "ready":
+            left = max(0, m * 60 - self.manager.idle_seconds())
+            return f"after {fmt_minutes(m)} idle · in {fmt_uptime(time.time() - left)}"
+        if st.phase == "external":
+            return f"{fmt_minutes(m)} (only for servers started here)"
+        return f"after {fmt_minutes(m)} idle"
+
     # ---------------------------------------------------------------- tick --
     def tick(self) -> None:
+        self._check_idle()
         if not isinstance(self.screen, MainScreen):
             return
         scr = self.screen
@@ -395,7 +564,7 @@ class LocalAIApp(App):
 
     def _update_dashboard(self, scr, st, snap, label, color) -> None:
         alive = st.phase in ("starting", "ready", "stopping", "external")
-        bound = ("yes — quitting the GUI stops it" if st.owned and alive else
+        bound = ("yes — quitting the GUI stops it" if st.owned and (alive or st.phase == "unloaded") else
                  "no (started outside the GUI)" if st.phase == "external" else "—")
         preset = st.preset.name if st.preset else ("unknown (external)" if st.phase == "external" else "—")
         status = Text.assemble(
@@ -403,7 +572,9 @@ class LocalAIApp(App):
             "\n", ("Preset ", "bold"), preset, "    ", ("PID ", "bold"), str(st.pid or "—"),
             "    ", ("Uptime ", "bold"), fmt_uptime(st.started_at) if alive else "—",
             "    ", ("Endpoint ", "bold"), (st.url or "—", "underline"),
-            "\n", ("Bound to GUI ", "bold"), bound)
+            "\n", ("Bound to GUI ", "bold"), bound,
+            "    ", ("Auto-unload ", "bold"), self.idle_text(st),
+            (f"   (reloaded {st.reloads}×)" if st.reloads else "", "dim"))
         if st.phase == "crashed":
             status.append(f"\nExited with code {st.exit_code} — open Logs (l) to see why", style="red")
         scr.query_one("#dash-status", Static).update(status)
@@ -513,18 +684,27 @@ class LocalAIApp(App):
     def _update_server_menu(self, scr, st) -> None:
         menu = scr.query_one("#server-menu", OptionList)
         running = st.phase in ("starting", "ready", "external", "stopping")
+        unloaded = st.phase == "unloaded"
         key = (self.profile.file if self.profile else None, self.selected.id if self.selected else None,
-               running, len(self.profiles))
+               running, unloaded, st.phase == "ready" and st.owned, len(self.profiles),
+               self.settings.idle_unload_minutes)
         if key != self._menu_built_for:
             self._menu_built_for = key
             hl = menu.highlighted
+            start_label = (Text.assemble(("▶  Load now   ", "bold green"), st.preset.name if st.preset else "")
+                           if unloaded else
+                           Text.assemble(("▶  Start   ", "bold green"),
+                                         self.selected.name if self.selected else "(select a preset)"))
             opts: list = [
-                Option(Text.assemble(("▶  Start   ", "bold green"),
-                                     self.selected.name if self.selected else "(select a preset)"),
-                       id="act:start", disabled=running),
-                Option(Text("■  Stop server", style="bold red" if running else "dim"), id="act:stop",
-                       disabled=not running),
+                Option(start_label, id="act:start", disabled=running),
+                Option(Text("■  Stop server", style="bold red" if running or unloaded else "dim"), id="act:stop",
+                       disabled=not (running or unloaded)),
                 Option(Text("↻  Restart with selected preset", style="bold"), id="act:restart"),
+                Option(Text("⏏  Unload model now (next request reloads it)",
+                            style="bold" if st.phase == "ready" and st.owned else "dim"),
+                       id="act:unload", disabled=not (st.phase == "ready" and st.owned)),
+                Option(Text.assemble(("⏲  Auto-unload when idle: ", "bold"),
+                                     fmt_minutes(self.settings.idle_unload_minutes)), id="act:idle"),
             ]
             if len(self.profiles) > 1:
                 opts.append(Option(Text(f"⚙  Card profile: {self.profile.name}  (Enter to switch)"),
@@ -556,6 +736,19 @@ class LocalAIApp(App):
             p = self.profile.preset(oid.split(":", 1)[1])
         st = self.manager.state
         t = Text()
+        if oid in ("act:idle", "act:unload"):
+            m = self.settings.idle_unload_minutes
+            t.append("Auto-unload when idle\n", style="bold")
+            t.append(f"  setting: {fmt_minutes(m)}" + ("  (Enter to change)\n" if oid == "act:idle" else "\n"))
+            t.append(f"  state:   {self.idle_text(st)}\n\n")
+            t.append("After this long without requests the engine is stopped and its VRAM\n"
+                     "and RAM are freed. Clients keep using the same endpoint: the next\n"
+                     "request loads the model again (~load time) and is then answered.\n"
+                     "Health/metrics polls don't count as use and don't wake it.\n\n", style="")
+            t.append("Applies to servers started from this UI, while the UI is open.\n"
+                     f"Saved in ~/.config/local-ai/settings.json", style="dim")
+            scr.query_one("#server-detail", Static).update(t)
+            return
         if self.profile:
             pr = self.profile
             t.append("Card profile\n", style="bold")
@@ -593,7 +786,14 @@ class LocalAIApp(App):
     def _menu_select(self, ev: OptionList.OptionSelected) -> None:
         oid = ev.option.id or ""
         if oid == "act:start":
-            self.start_selected()
+            if self.manager.state.phase == "unloaded":
+                self._reload_from_idle()
+            else:
+                self.start_selected()
+        elif oid == "act:unload":
+            self.unload_model("unloaded from the menu")
+        elif oid == "act:idle":
+            self.choose_idle()
         elif oid == "act:stop":
             self.stop_server()
         elif oid == "act:restart":

@@ -44,8 +44,9 @@ local-ai                       # or: cli/local-ai-cli.sh
   free slot, which happens with more concurrent requests than the preset's slots. On WSL, VRAM and GPU % are the
   real numbers from Windows performance counters, streamed by one long-lived
   `powershell.exe` (`Get-Counter`).
-- **Server & presets:** Start / Stop / Restart, and the presets of the detected card.
-  Highlight a preset to see its settings; press Enter to select it.
+- **Server & presets:** Start / Stop / Restart, *Unload model now*, the *Auto-unload when
+  idle* setting, and the presets of the detected card. Highlight a preset to see its
+  settings; press Enter to select it.
 - **Model storage:** the models root folder, disk free space, size per model
   folder (including folders moved with `models move`), engine checkout sizes and
   per-file sizes.
@@ -61,6 +62,26 @@ A server started from the GUI is **bound** to it:
 A server started outside the GUI (`./xe-serve.sh start` in tmux) is detected by
 its port and shown as *running (outside GUI)*. Stop works on it too, but quitting
 the GUI leaves it running.
+
+## Auto-unload when idle
+
+A model loaded from the UI is unloaded after a period with no requests, which frees
+its VRAM (about 18 GiB for the Agents preset) and host RAM.
+
+- **Wait time:** the default is **30 min**. Choose *Off*, 15 min, 30 min, 60 min,
+  2 hours or *Custom* (`45`, `90m`, `1h30m`, up to 7 days) under Server & presets →
+  *Auto-unload when idle*. The setting is saved in `~/.config/local-ai/settings.json`.
+- **Same endpoint after unload:** the UI keeps the engine's normal port open
+  (`127.0.0.1:18742` for xe-serve) through a small proxy, and runs the engine on the
+  next port (18743).
+- **Reload on request:** when a request arrives while the model is unloaded, the UI
+  loads it again, holds the request until the model is ready, then answers it. That
+  first request takes about the model's load time longer than usual.
+- **What counts as use:** any request moving data. Polls of `/health` and `/metrics`
+  don't count and don't wake the model; while unloaded they get a `503` with
+  `{"status": "unloaded"}`.
+- **Scope:** only servers started from this UI, and only while the UI is open.
+  Servers started with `./xe-serve.sh start` are not affected.
 
 ## Card profiles and presets
 
@@ -85,7 +106,8 @@ cli/
 └── localai_cli/
     ├── app.py             Textual UI (views, navigation)
     ├── config.py          engines/profiles loading, GPU detection
-    ├── server.py          bound start/stop, external server detection
+    ├── server.py          bound start/stop, unload, external server detection
+    ├── idle.py            auto-unload settings + wake-on-request proxy
     ├── stats.py           /metrics, /proc, Windows GPU counters
     └── storage.py         model folder sizes
 ```

@@ -1,0 +1,211 @@
+"""Idle auto-unload: settings, and the wake-on-request proxy.
+
+When the GUI starts a server it puts a small TCP proxy on the public port
+(the one clients such as Hermes use) and runs the engine on PORT+1 behind it.
+After `idle_unload_minutes` without requests the engine is stopped (VRAM is
+freed) while the proxy keeps the port open; the next real request starts the
+engine again, waits until it is ready and is then forwarded unchanged. Health
+and metrics polls are answered with 503 while unloaded and never wake it.
+
+The proxy is a plain byte pipe, so streaming (SSE) and keep-alive work as-is.
+It only exists while the GUI runs (the server is bound to the GUI anyway).
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "local-ai"
+SETTINGS_FILE = CONFIG_DIR / "settings.json"
+
+DEFAULT_IDLE_MINUTES = 30
+IDLE_CHOICES: list[tuple[int, str]] = [(0, "Off"), (15, "15 min"), (30, "30 min"), (60, "60 min"), (120, "2 hours")]
+MAX_IDLE_MINUTES = 7 * 24 * 60
+# Requests that only ask about the server: they never count as use and never wake it.
+PASSIVE_PATHS = {"/health", "/metrics"}
+
+
+def fmt_minutes(m: int) -> str:
+    if m <= 0:
+        return "Off"
+    if m <= 60:
+        return f"{m} min"
+    if m % 60 == 0:
+        return f"{m // 60} hours"
+    return f"{m // 60}h{m % 60:02d}m"
+
+
+def parse_minutes(text: str) -> int | None:
+    """'45', '45m', '90 min', '2h', '1h30m', '1.5h', 'off' -> minutes (0 = off). None if invalid."""
+    s = text.strip().lower().replace(" ", "")
+    if s in ("off", "never", "none", "0", "0m"):
+        return 0
+    if re.fullmatch(r"\d+(\.\d+)?", s):
+        val = float(s)
+    else:
+        m = re.fullmatch(r"(?:(\d+(?:\.\d+)?)h(?:ours?|rs?)?)?(?:(\d+)m(?:in(?:utes?)?)?)?", s)
+        if not m or not any(m.groups()):
+            return None
+        val = float(m.group(1) or 0) * 60 + int(m.group(2) or 0)
+    minutes = int(round(val))
+    return minutes if 0 < minutes <= MAX_IDLE_MINUTES else None
+
+
+@dataclass
+class Settings:
+    idle_unload_minutes: int = DEFAULT_IDLE_MINUTES
+
+    @classmethod
+    def load(cls) -> "Settings":
+        try:
+            data = json.loads(SETTINGS_FILE.read_text())
+            m = int(data.get("idle_unload_minutes", DEFAULT_IDLE_MINUTES))
+            return cls(idle_unload_minutes=m if 0 <= m <= MAX_IDLE_MINUTES else DEFAULT_IDLE_MINUTES)
+        except (OSError, ValueError, TypeError):
+            return cls()
+
+    def save(self) -> None:
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = SETTINGS_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"idle_unload_minutes": self.idle_unload_minutes}, indent=2) + "\n")
+        tmp.replace(SETTINGS_FILE)
+
+
+def _http_response(status: str, body: dict) -> bytes:
+    raw = json.dumps(body).encode()
+    return (f"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {len(raw)}\r\n"
+            f"Connection: close\r\n\r\n").encode() + raw
+
+
+class WakeProxy:
+    """TCP proxy on host:port -> host:backend_port that can wake the backend.
+
+    is_ready()      -> True when the backend accepts requests
+    wake()          -> blocking; loads the backend; returns an error string or None
+    on_activity()   -> called whenever a real (non-passive) request moves bytes
+    """
+
+    def __init__(self, host: str, port: int, backend_port: int, is_ready: Callable[[], bool],
+                 wake: Callable[[], str | None], on_activity: Callable[[], None]) -> None:
+        self.host, self.port, self.backend_port = host, port, backend_port
+        self.is_ready, self.wake, self.on_activity = is_ready, wake, on_activity
+        self.connections = 0
+        self.waiting = 0            # requests held while the model loads
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._server: asyncio.base_events.Server | None = None
+        self._thread: threading.Thread | None = None
+
+    # ------------------------------------------------------------ lifecycle --
+    def start(self) -> str | None:
+        """Bind and serve in a background thread. Returns an error string or None."""
+        started = threading.Event()
+        err: list[str] = []
+
+        def run() -> None:
+            loop = asyncio.new_event_loop()
+            self._loop = loop
+            try:
+                self._server = loop.run_until_complete(
+                    asyncio.start_server(self._handle, self.host, self.port, reuse_address=True))
+            except OSError as exc:
+                err.append(f"cannot listen on {self.host}:{self.port}: {exc.strerror or exc}")
+                started.set()
+                loop.close()
+                return
+            started.set()
+            try:
+                loop.run_forever()
+            finally:
+                loop.close()
+
+        self._thread = threading.Thread(target=run, name="wake-proxy", daemon=True)
+        self._thread.start()
+        started.wait(10)
+        return err[0] if err else None
+
+    def stop(self) -> None:
+        loop, srv = self._loop, self._server
+        if not loop or loop.is_closed():
+            return
+
+        async def _close() -> None:
+            if srv:
+                srv.close()
+            for t in asyncio.all_tasks():
+                if t is not asyncio.current_task():
+                    t.cancel()
+        try:
+            asyncio.run_coroutine_threadsafe(_close(), loop).result(5)
+        except Exception:
+            pass
+        loop.call_soon_threadsafe(loop.stop)
+        if self._thread:
+            self._thread.join(5)
+        self._server = self._loop = None
+
+    # -------------------------------------------------------------- serving --
+    async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self.connections += 1
+        backend_w: asyncio.StreamWriter | None = None
+        try:
+            try:
+                head = await asyncio.wait_for(reader.readuntil(b"\r\n"), 60)
+            except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError, ConnectionError):
+                return
+            parts = head.split()
+            path = parts[1].decode(errors="replace").split("?", 1)[0] if len(parts) >= 2 else ""
+            passive = path in PASSIVE_PATHS
+            if not passive:
+                self.on_activity()
+            if not self.is_ready():
+                if passive:
+                    writer.write(_http_response("503 Service Unavailable",
+                                                {"status": "unloaded", "detail": "model unloaded; next request loads it"}))
+                    await writer.drain()
+                    return
+                self.waiting += 1
+                try:
+                    error = await asyncio.get_running_loop().run_in_executor(None, self.wake)
+                finally:
+                    self.waiting -= 1
+                if error:
+                    writer.write(_http_response("503 Service Unavailable",
+                                                {"error": {"message": f"local-ai: could not load the model: {error}",
+                                                           "type": "server_unavailable"}}))
+                    await writer.drain()
+                    return
+                self.on_activity()
+            try:
+                backend_r, backend_w = await asyncio.open_connection(self.host, self.backend_port)
+            except OSError as exc:
+                writer.write(_http_response("502 Bad Gateway", {"error": {"message": f"local-ai: backend: {exc}"}}))
+                await writer.drain()
+                return
+            backend_w.write(head)
+            await asyncio.gather(self._pipe(reader, backend_w, passive), self._pipe(backend_r, writer, passive))
+        except asyncio.CancelledError:
+            pass
+        finally:
+            self.connections -= 1
+            for w in (backend_w, writer):
+                if w is not None:
+                    w.close()
+
+    async def _pipe(self, r: asyncio.StreamReader, w: asyncio.StreamWriter, passive: bool) -> None:
+        try:
+            while data := await r.read(65536):
+                if not passive:
+                    self.on_activity()
+                w.write(data)
+                await w.drain()
+            if w.can_write_eof():
+                w.write_eof()           # half-close: let the other side finish its response
+        except (ConnectionError, OSError):
+            w.close()
