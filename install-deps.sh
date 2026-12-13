@@ -10,11 +10,14 @@
 #                    Needed only by qwen4/llama-cpp (SYCL backend).
 #   cli              Python venv for the terminal UI (cli/.venv, no sudo) and
 #                    a ~/.local/bin/local-ai launcher link
-#   all              base + oneapi + cli
+#   dev              git hooks: pre-commit + gitleaks secret scan (.venv-dev,
+#                    no sudo). Required before committing to this repo.
+#   all              base + oneapi + cli + dev
 #   status           show what is installed
 #   remove-oneapi    uninstall the oneAPI packages, apt repo and key
 #   remove-gpu       uninstall the Intel GPU runtime packages (breaks every engine)
 #   remove-cli       delete cli/.venv and the launcher link
+#   remove-dev       uninstall the git hooks and delete .venv-dev
 #
 # Generic tools (git, curl, tmux, cmake, build-essential, python3) are never
 # removed: other software on the system may rely on them.
@@ -27,6 +30,8 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLI_DIR="$REPO_ROOT/cli"
 CLI_VENV="$CLI_DIR/.venv"
 CLI_LINK="$HOME/.local/bin/local-ai"
+DEV_VENV="$REPO_ROOT/.venv-dev"
+PRE_COMMIT_VER="${PRE_COMMIT_VER:-4.7.0}"
 
 ONEAPI_LIST=/etc/apt/sources.list.d/oneAPI.list
 ONEAPI_KEY=/usr/share/keyrings/oneapi-archive-keyring.gpg
@@ -86,7 +91,28 @@ cmd_cli() {
   case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) warn "~/.local/bin is not in PATH; open a new login shell or add it";; esac
 }
 
-cmd_all() { cmd_base; cmd_oneapi; cmd_cli; }
+cmd_dev() {
+  not_root
+  command -v git >/dev/null || die "git missing: ./install-deps.sh base"
+  git -C "$REPO_ROOT" rev-parse --git-dir >/dev/null 2>&1 || die "$REPO_ROOT is not a git clone"
+  python3 -c 'import ensurepip' 2>/dev/null || die "python3-venv missing: ./install-deps.sh base"
+  log "Creating $DEV_VENV with pre-commit $PRE_COMMIT_VER"
+  python3 -m venv "$DEV_VENV"
+  "$DEV_VENV/bin/pip" install --quiet --upgrade pip
+  "$DEV_VENV/bin/pip" install --quiet "pre-commit==$PRE_COMMIT_VER"
+  log "Installing git hooks (.git/hooks/pre-commit)"
+  (cd "$REPO_ROOT" && "$DEV_VENV/bin/pre-commit" install)
+  # Builds gitleaks now (pre-commit fetches a Go toolchain if none is installed)
+  # instead of on the first commit.
+  log "Preparing hook environments (first run downloads and builds gitleaks)"
+  (cd "$REPO_ROOT" && "$DEV_VENV/bin/pre-commit" install-hooks)
+  log "Scanning the working tree once"
+  (cd "$REPO_ROOT" && "$DEV_VENV/bin/pre-commit" run gitleaks --all-files) \
+    || warn "gitleaks reported findings: fix them before committing"
+  log "Done. Every 'git commit' now runs gitleaks on the staged changes."
+}
+
+cmd_all() { cmd_base; cmd_oneapi; cmd_cli; cmd_dev; }
 
 pkg_state() { dpkg-query -W -f='${Status} ${Version}' "$1" 2>/dev/null | sed 's/install ok installed/installed/' || echo "not installed"; }
 
@@ -107,6 +133,19 @@ for p in ("textual", "textual-plotext", "plotext"):
     printf '  %-40s %s\n' "venv $CLI_VENV" "not installed (./install-deps.sh cli)"
   fi
   printf '  %-40s %s\n' "$CLI_LINK" "$([[ -L "$CLI_LINK" ]] && echo "-> $(readlink "$CLI_LINK")" || echo "not linked")"
+  log "Git hooks (secret scanning)"
+  if [[ -x "$DEV_VENV/bin/pre-commit" ]]; then
+    printf '  %-40s %s\n' "pre-commit" "$("$DEV_VENV/bin/pre-commit" --version)"
+  else
+    printf '  %-40s %s\n' "pre-commit" "not installed (./install-deps.sh dev)"
+  fi
+  local hook; hook="$(git -C "$REPO_ROOT" rev-parse --git-path hooks/pre-commit 2>/dev/null || true)"
+  [[ -n "$hook" && "$hook" != /* ]] && hook="$REPO_ROOT/$hook"
+  if [[ -n "$hook" && -f "$hook" ]] && grep -q pre-commit "$hook"; then
+    printf '  %-40s %s\n' ".git/hooks/pre-commit" "installed"
+  else
+    printf '  %-40s %s\n' ".git/hooks/pre-commit" "NOT installed: commits are not scanned"
+  fi
 }
 
 cmd_remove_oneapi() {
@@ -140,11 +179,19 @@ cmd_remove_cli() {
   log "CLI environment removed (the code in cli/ stays)."
 }
 
+cmd_remove_dev() {
+  confirm "Uninstall the git hooks and delete $DEV_VENV?" || die "aborted"
+  if [[ -x "$DEV_VENV/bin/pre-commit" ]]; then (cd "$REPO_ROOT" && "$DEV_VENV/bin/pre-commit" uninstall); fi
+  [[ -d "$DEV_VENV" ]] && rm -rf -- "$DEV_VENV" && log "Removed $DEV_VENV"
+  warn "Commits are no longer scanned for secrets locally (CI still scans pushes)."
+}
+
 for a in "$@"; do [[ "$a" == -y || "$a" == --yes ]] && YES=1; done
 case "${1:-}" in
-  base|oneapi|cli|all|status) c="$1"; shift; "cmd_$c" ;;
+  base|oneapi|cli|dev|all|status) c="$1"; shift; "cmd_$c" ;;
   remove-oneapi) cmd_remove_oneapi ;;
   remove-gpu)    cmd_remove_gpu ;;
   remove-cli)    cmd_remove_cli ;;
-  *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  remove-dev)    cmd_remove_dev ;;
+  *) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

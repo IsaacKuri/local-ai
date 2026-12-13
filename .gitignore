@@ -4,3 +4,10 @@ logs/
 *.gguf_file
 __pycache__/
 cli/.venv/
+.venv-dev/
+# local secrets: never commit
+.env
+.env.*
+*.pem
+*.key
+hosts.yml

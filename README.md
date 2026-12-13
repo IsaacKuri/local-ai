@@ -66,6 +66,24 @@ See [`cli/README.md`](cli/README.md).
 Copy `cli/profiles/_template.toml`, then set the card's PCI id, VRAM and presets.
 Engines are registered in `cli/engines.toml`.
 
+## Contributing: secret scanning
+
+Every commit is scanned for tokens, keys and credentials with
+[gitleaks](https://github.com/gitleaks/gitleaks), run through
+[pre-commit](https://pre-commit.com). Install the hook once per clone, without sudo:
+
+```bash
+./install-deps.sh dev      # .venv-dev + pre-commit + gitleaks hook
+./install-deps.sh status   # check that the hook shows "installed"
+```
+
+- **Configuration:**
+  - `.pre-commit-config.yaml`: the pinned gitleaks hook.
+  - `.gitleaks.toml`: the default rules plus rules for `*_TOKEN=`-style assignments and Bearer headers.
+- **Backstop:** a local hook can be skipped. `.github/workflows/gitleaks.yml` scans the full history on every push and pull request.
+- **Rules for AI agents:** see [`AGENTS.md`](AGENTS.md). Never use `--no-verify`.
+- **False positives:** put a `# gitleaks:allow` comment on that line rather than weakening the config.
+
 ## License
 
 [MIT](LICENSE). The engines and models these scripts download have their own licenses:

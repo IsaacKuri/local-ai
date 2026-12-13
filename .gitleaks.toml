@@ -1,0 +1,36 @@
+# gitleaks configuration, used by the pre-commit hook and the CI workflow.
+# Built-in rules (GitHub, Hugging Face, OpenAI, AWS, private keys, ...) stay on;
+# this file only adds rules.
+#
+# False positive? Prefer an inline `# gitleaks:allow` comment on that line,
+# or add a narrow path/regex to [allowlist] below. Never disable a rule globally.
+title = "local-ai gitleaks config"
+
+[extend]
+useDefault = true
+
+# Bearer tokens or API keys written into shell/env style assignments, e.g.
+# OPENAI_API_KEY=..., HF_TOKEN="...", api_key: ... (the defaults only cover
+# known token formats; this catches generic ones pasted into scripts/configs).
+[[rules]]
+id = "generic-env-credential"
+description = "Credential assigned to a *_TOKEN / *_API_KEY / *_SECRET / *PASSWORD variable"
+regex = '''(?i)\b[A-Z0-9_]*(?:TOKEN|API_?KEY|SECRET|PASSWORD|PASSWD)\b\s*[:=]\s*["']?([A-Za-z0-9_\-./+=]{16,})["']?'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["token", "api_key", "apikey", "secret", "password", "passwd"]
+
+[[rules]]
+id = "authorization-header"
+description = "Hard-coded Authorization: Bearer header"
+regex = '''(?i)authorization['"]?\s*[:=]\s*['"]?bearer\s+([A-Za-z0-9_\-.=]{20,})'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["bearer"]
+
+[allowlist]
+description = "Generated or third-party content that is never committed by hand"
+paths = [
+  '''(^|/)\.venv(-dev)?/''',
+  '''(^|/)__pycache__/''',
+]

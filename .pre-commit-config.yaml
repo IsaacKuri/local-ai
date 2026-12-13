@@ -1,0 +1,14 @@
+# Git hooks managed by pre-commit (https://pre-commit.com).
+# Install once per clone:   ./install-deps.sh dev
+# Run on everything:        .venv-dev/bin/pre-commit run --all-files
+#
+# gitleaks scans the staged changes of every commit and blocks the commit if
+# it finds a token, key or credential. Never bypass it with --no-verify; for a
+# false positive, see .gitleaks.toml.
+minimum_pre_commit_version: "4.0.0"
+default_install_hook_types: [pre-commit]
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
