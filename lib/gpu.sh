@@ -1,0 +1,109 @@
+# lib/gpu.sh — GPU detection and the GPU registry (~/.config/ik-local-ai/gpus.toml).
+# Sourced by install.sh. Needs lib/common.sh. Pure bash + standard tools.
+#
+# The registry records which GPU is which (vendor, PCI id, architecture) so the
+# CLI can pick engine builds, dependencies and presets for the right hardware.
+
+GPU_DB_DIR="${GPU_DB_DIR:-$REPO_ROOT/gpu-db}"
+
+# gpu_detect -> lines "vendor_id<TAB>device_id<TAB>name<TAB>source"  (ids lower-case hex, no 0x)
+_powershell() {
+  command -v powershell.exe 2>/dev/null && return
+  # appendWindowsPath=false (wsl.conf) hides Windows tools from PATH
+  local p=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
+  [[ -x "$p" ]] && echo "$p"
+}
+
+gpu_detect() {
+  local line ven dev name ps
+  ps="$(_powershell || true)"
+  if is_wsl && [[ -n "$ps" ]]; then
+    # WSL has no PCI tree for the GPU; ask Windows.
+    "$ps" -NoProfile -NonInteractive -Command \
+      'Get-CimInstance Win32_VideoController | ForEach-Object { $_.PNPDeviceID + "|" + $_.Name }' 2>/dev/null \
+      | tr -d '\r' | while IFS= read -r line; do
+          [[ "$line" =~ VEN_([0-9A-Fa-f]{4})\&DEV_([0-9A-Fa-f]{4}) ]] || continue
+          ven="${BASH_REMATCH[1],,}"; dev="${BASH_REMATCH[2],,}"; name="${line#*|}"
+          # skip virtual / remote display adapters
+          [[ "$ven" =~ ^(8086|10de|1002)$ ]] || continue
+          printf '%s\t%s\t%s\t%s\n' "$ven" "$dev" "$name" "windows"
+        done
+  elif command -v lspci >/dev/null; then
+    lspci -nn 2>/dev/null | grep -E 'VGA|3D|Display' | while IFS= read -r line; do
+      [[ "$line" =~ \[(8086|10de|1002):([0-9a-f]{4})\] ]] || continue
+      name="$(sed -E 's/^[^:]+:[^:]+: //; s/ \[[0-9a-f]{4}:[0-9a-f]{4}\].*//' <<<"$line")"
+      printf '%s\t%s\t%s\t%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "$name" "lspci"
+    done
+  fi
+}
+
+_vendor_name() { case "$1" in 8086) echo intel ;; 10de) echo nvidia ;; 1002) echo amd ;; *) echo unknown ;; esac; }
+
+# gpu_resolve <vendor_id> <device_id> <name>
+#   -> G_VENDOR G_ARCH G_FAMILY G_KIND G_VRAM G_PROFILE G_LABEL G_KNOWN (1 = exact id match)
+gpu_resolve() {
+  local ven="$1" dev="$2" name="$3" row cc mem
+  G_VENDOR="$(_vendor_name "$ven")"; G_ARCH="unknown"; G_FAMILY="unknown"; G_KIND="discrete"
+  G_VRAM=0; G_PROFILE=""; G_LABEL="$name"; G_KNOWN=0
+  row="$(awk -F'\t' -v v="$ven" -v d="$dev" '!/^#/ && $1==v && $2==d {print; exit}' "$GPU_DB_DIR/known-gpus.tsv" 2>/dev/null)"
+  if [[ -n "$row" ]]; then
+    IFS=$'\t' read -r _ _ G_VENDOR G_ARCH G_FAMILY G_KIND G_VRAM G_LABEL G_PROFILE <<<"$row"
+    [[ "$G_PROFILE" == "-" ]] && G_PROFILE=""
+    G_KNOWN=1
+    return
+  fi
+  # Family rules for ids not in the table: the user confirms the arch.
+  case "$G_VENDOR:$dev" in
+    intel:e2??) G_ARCH="bmg-g21"; G_FAMILY="xe2-battlemage" ;;
+    intel:56??) G_ARCH="acm-g10"; G_FAMILY="xe-hpg-alchemist" ;;
+    intel:7d??|intel:64??) G_ARCH="xe-lpg"; G_FAMILY="xe-lpg"; G_KIND="integrated" ;;
+    nvidia:*)
+      if command -v nvidia-smi >/dev/null; then
+        IFS=', ' read -r cc mem < <(nvidia-smi --query-gpu=compute_cap,memory.total --format=csv,noheader,nounits 2>/dev/null | head -1)
+        [[ -n "$cc" ]] && G_ARCH="sm_${cc/./}"
+        [[ -n "$mem" ]] && G_VRAM=$(( mem / 1024 ))
+      fi ;;
+    amd:*)
+      if command -v rocminfo >/dev/null; then
+        G_ARCH="$(rocminfo 2>/dev/null | grep -oE 'gfx[0-9a-f]+' | grep -v gfx000 | head -1)"; G_ARCH="${G_ARCH:-unknown}"
+      fi ;;
+  esac
+  if [[ "$G_ARCH" != unknown ]]; then
+    G_FAMILY="$(awk -F'\t' -v v="$G_VENDOR" -v a="$G_ARCH" '!/^#/ && $1==v && $2==a {print $3; exit}' "$GPU_DB_DIR/archs.tsv")"
+    G_FAMILY="${G_FAMILY:-unknown}"
+  fi
+}
+
+# gpu_archs <vendor>  -> lines "arch<TAB>description"
+gpu_archs() { awk -F'\t' -v v="$1" '!/^#/ && $1==v {print $2 "\t" $4}' "$GPU_DB_DIR/archs.tsv"; }
+
+_toml_str() { local s="${1//\\/\\\\}"; printf '"%s"' "${s//\"/\\\"}"; }
+
+# gpu_write_registry <selected-id>  using the arrays REG_ID REG_VENDOR REG_PCI REG_NAME
+#   REG_ARCH REG_FAMILY REG_KIND REG_VRAM REG_PROFILE REG_DETECTED (same index = same GPU)
+gpu_write_registry() {
+  local sel="$1" i tmp
+  mkdir -p "$IK_CONFIG_DIR"
+  tmp="$(mktemp "$IK_CONFIG_DIR/.gpus.XXXXXX")"
+  {
+    echo "# ~/.config/ik-local-ai/gpus.toml — which GPU is which. Written by install.sh;"
+    echo "# re-run './install.sh gpus' to detect again, or edit by hand (arch must be one"
+    echo "# of gpu-db/archs.tsv so engines pick the right build and presets)."
+    echo "selected = $(_toml_str "$sel")"
+    for i in "${!REG_ID[@]}"; do
+      echo
+      echo "[[gpu]]"
+      echo "id       = $(_toml_str "${REG_ID[i]}")"
+      echo "vendor   = $(_toml_str "${REG_VENDOR[i]}")"
+      echo "pci      = $(_toml_str "${REG_PCI[i]}")"
+      echo "name     = $(_toml_str "${REG_NAME[i]}")"
+      echo "arch     = $(_toml_str "${REG_ARCH[i]}")"
+      echo "family   = $(_toml_str "${REG_FAMILY[i]}")"
+      echo "kind     = $(_toml_str "${REG_KIND[i]}")"
+      echo "vram_gib = ${REG_VRAM[i]:-0}"
+      echo "profile  = $(_toml_str "${REG_PROFILE[i]}")"
+      echo "detected = ${REG_DETECTED[i]:-true}"
+    done
+  } >"$tmp"
+  mv -f "$tmp" "$IK_GPUS_FILE"
+}

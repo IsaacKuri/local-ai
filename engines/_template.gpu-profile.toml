@@ -1,0 +1,26 @@
+# engines/_template.gpu-profile.toml — template for a GPU profile.
+#
+# A profile lives at engines/<engine>/gpu-profiles/<card-id>/ and has:
+#   _default.toml   curated presets (shipped with the project; replaced on updates)
+#   _custom.toml    your presets (git-ignored, never overwritten). Same format;
+#                   [profile] is optional there. A preset with the same id as one
+#                   in _default replaces it; a new id adds a preset.
+#
+# The CLI picks the profile for the selected GPU in ~/.config/ik-local-ai/gpus.toml:
+# an exact pci_ids match first, then vendor + arch.
+
+[profile]
+name          = "My GPU"
+vendor        = "intel"          # intel | nvidia | amd
+archs         = ["bmg-g21"]      # from gpu-db/archs.tsv
+pci_ids       = ["8086:e20b"]    # vendor:device, lower-case hex (optional)
+vram_gib      = 12
+bandwidth_gbs = 456
+default_preset = "my-preset"
+
+[[preset]]
+id          = "my-preset"        # unique across all engines (used by --preset)
+name        = "Short label shown in the menu"
+model       = "qwen4-35b-a3b-xebit4.3"   # a manifest id from engines/<engine>/models/
+description = "What this preset is for and what was measured."
+env = { MAX_SEQ = "65536", MAX_CONCURRENT = "2" }   # passed to helpers/engine.sh serve

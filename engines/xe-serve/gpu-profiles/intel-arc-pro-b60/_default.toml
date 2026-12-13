@@ -1,0 +1,52 @@
+# engines/xe-serve/gpu-profiles/intel-arc-pro-b60/_default.toml
+# CURATED presets for the Intel Arc Pro B60 (24 GB) — do not edit; this file is
+# replaced on updates (it will move to a separate profiles repository).
+# Your own presets/overrides go in _custom.toml next to it (git-ignored):
+# a preset there with the same id replaces this one, a new id adds a preset.
+# Create it from the CLI: Engines -> xe-serve -> Customize presets.
+#
+# `env` is passed to helpers/engine.sh serve; `model` names a manifest in
+# ../../models/ whose files must be downloaded first.
+
+[profile]
+name          = "Intel Arc Pro B60"
+vendor        = "intel"
+archs         = ["bmg-g21"]
+pci_ids       = ["8086:e211"]      # exact match wins over an arch match
+vram_gib      = 24
+bandwidth_gbs = 456
+default_preset = "xe-agents"
+
+[[preset]]
+id          = "xe-agents"
+name        = "Agents · 4 slots · 128K"
+model       = "qwen4-35b-a3b-xebit4.3"
+description = """Default. Upstream 1x B60 recipe: MTP depth 3, 4 concurrent slots
+sharing a 128K paged KV pool, prefill sliced so subagents keep decoding.
+Measured here: ~104 tok/s single stream, ~149 tok/s total with 4 chats,
+~4.8K tok/s prefill."""
+env = { MAX_SEQ = "131072", MAX_CONCURRENT = "4", MTP_K = "3", PREFILL_SLICE = "2" }
+
+[[preset]]
+id          = "xe-single"
+name        = "Single agent · 128K · lowest latency"
+model       = "qwen4-35b-a3b-xebit4.3"
+description = """One slot, no prefill slicing: every request gets the whole card.
+Best time-to-first-token for one interactive agent; a second chat waits."""
+env = { MAX_SEQ = "131072", MAX_CONCURRENT = "1", MTP_K = "3", PREFILL_SLICE = "0" }
+
+[[preset]]
+id          = "xe-long"
+name        = "Long context · 256K · INT8 KV"
+model       = "qwen4-35b-a3b-xebit4.3"
+description = """One slot with a 256K window. KV cache in INT8 (half the VRAM of
+BF16) so the longer window fits next to the weights on 24 GB."""
+env = { MAX_SEQ = "262144", MAX_CONCURRENT = "1", MTP_K = "3", PREFILL_SLICE = "0", KV_QUANT = "int8" }
+
+[[preset]]
+id          = "xe-lowram"
+name        = "Low host RAM · 4-bit n-gram table"
+model       = "qwen4-35b-a3b-xebit4.3-lm4"
+description = """Same as Agents but with the 9.5 GiB LM4 n-gram table instead of the
+19.4 GiB INT8 one. For WSL setups with < 32 GB RAM."""
+env = { MAX_SEQ = "131072", MAX_CONCURRENT = "4", MTP_K = "3", PREFILL_SLICE = "2" }

@@ -1,0 +1,26 @@
+# engines/llama-cpp/gpu-profiles/intel-arc-pro-b60/_default.toml
+# CURATED presets (do not edit; see _custom.toml for your own).
+
+[profile]
+name          = "Intel Arc Pro B60"
+vendor        = "intel"
+archs         = ["bmg-g21"]
+pci_ids       = ["8086:e211"]
+vram_gib      = 24
+bandwidth_gbs = 456
+default_preset = "llama-agent"
+
+[[preset]]
+id          = "llama-agent"
+name        = "llama.cpp · 64K · MTP 2"
+model       = "qwen4-35b-a3b-ud-iq4_xs"
+description = """Fallback engine. UD-IQ4_XS + Q8_0 engram in RAM, q8_0 KV, MTP depth 2.
+Measured here: ~44 tok/s decode, 1.0-1.7K tok/s prefill."""
+env = { CTX = "65536", PARALLEL = "1", MTP = "1", MTP_DEPTH = "2" }
+
+[[preset]]
+id          = "llama-2slots"
+name        = "llama.cpp · 2 slots · 32K each"
+model       = "qwen4-35b-a3b-ud-iq4_xs"
+description = "Two parallel slots for an agent plus one subagent."
+env = { CTX = "32768", PARALLEL = "2", MTP = "1", MTP_DEPTH = "2" }

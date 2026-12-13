@@ -1,0 +1,21 @@
+# engines/xe-serve/deps.toml — system dependencies, per GPU vendor/arch/platform.
+# The CLI shows the entries that match the selected GPU and runs
+# helpers/deps.sh check|install <id>. `sudo = true` entries are installed in
+# the terminal (the UI suspends so sudo can ask for your password).
+
+[[dep]]
+id        = "build-tools"
+name      = "Build tools (cmake, g++, git)"
+vendors   = ["*"]
+archs     = ["*"]
+platforms = ["wsl", "linux"]
+sudo      = true
+
+[[dep]]
+id        = "intel-gpu-runtime"
+name      = "Intel GPU compute runtime (Level Zero, OpenCL) + render group"
+vendors   = ["intel"]
+archs     = ["bmg-g21", "bmg-g31"]
+platforms = ["wsl", "linux"]
+sudo      = true
+notes     = "No oneAPI needed: xe-serve ships its own kernels."

@@ -1,0 +1,23 @@
+[model]
+id          = "qwen4-35b-a3b-xebit4.3-lm4"
+name        = "Qwen4-35B-A3B · XeBit4.3 + 4-bit n-gram table"
+description = """Same checkpoint with the 9.5 GiB LM4 n-gram table: for hosts with
+< 32 GiB RAM. Shares the checkpoint folder with the INT8 variant."""
+size_gib    = 25.7
+min_vram_gib = 20
+min_ram_gib  = 16
+
+[[source]]
+repo    = "SergiioB/Qwen4-35B-A3B-XeBit4.3"
+dest    = "Qwen4-35B-A3B-XeBit4.3"
+include = ["*"]
+
+[[source]]
+repo    = "SergiioB/Qwen4-35B-A3B-PLE"
+dest    = "Qwen4-35B-A3B-PLE"
+include = ["ngram_lm4_row128.bin"]
+
+[env]
+MODEL_DIR = "{models}/Qwen4-35B-A3B-XeBit4.3"
+PLE_DIR   = "{models}/Qwen4-35B-A3B-PLE"
+PLE_FILE  = "ngram_lm4_row128.bin"

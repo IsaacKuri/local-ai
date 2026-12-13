@@ -1,0 +1,40 @@
+# engines/strata/engine.toml — SCAFFOLD. Metadata and support matrix only;
+# install/serve are not implemented yet (helpers/engine.sh says so).
+# Strata ships release AppImages instead of a source build.
+
+[engine]
+id          = "strata"
+name        = "Strata"
+summary     = "Scaffold only — not installable yet"
+homepage    = "https://github.com/Niko1221/Strata"
+helper      = "helpers/engine.sh"
+deps_helper = "helpers/deps.sh"
+metrics     = "none"
+health      = "/health"
+default_port = 18752
+priority    = 0
+default_src = "{data}/engines/strata/src"
+scaffold    = true          # the CLI lists it but disables install/start
+
+[source]
+github      = "Niko1221/Strata"
+prereleases = false
+build_time  = "download only (AppImage)"
+
+[[support]]
+vendor = "intel"
+archs  = ["*"]
+status = "experimental"
+notes  = "Strata's Intel path uses an older engine and is untested on WSL2 (see Strata docs/INTEL_ARC.md)."
+
+[[support]]
+vendor = "nvidia"
+archs  = ["*"]
+status = "experimental"
+notes  = "Not integrated yet."
+
+[[support]]
+vendor = "*"
+archs  = ["*"]
+status = "unsupported"
+notes  = "Not integrated yet."

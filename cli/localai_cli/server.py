@@ -5,8 +5,8 @@ A server started from the GUI is *bound* to it:
   * PR_SET_PDEATHSIG makes the kernel send SIGTERM to it if the GUI process
     dies for any reason (crash, kill -9, terminal closed);
   * the app also stops it on normal quit and on SIGHUP/SIGTERM.
-Servers started outside the GUI (tmux via the engine scripts) are detected by
-their port and can be stopped through the script's `stop` command.
+Servers started outside the GUI (tmux via engines/<id>/helpers/engine.sh start)
+are detected by their port and can be stopped through the helper's `stop`.
 
 GUI-started servers sit behind a WakeProxy (see idle.py): clients use the
 engine's normal port, the engine itself listens on PORT+1. That lets the GUI
@@ -25,7 +25,7 @@ from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import Engine, Preset
+from .config import Context, Engine, Preset
 from .idle import WakeProxy
 
 PR_SET_PDEATHSIG = 1
@@ -82,8 +82,8 @@ class ServerState:
 
 
 class ServerManager:
-    def __init__(self, engines: dict[str, Engine]):
-        self.engines = engines
+    def __init__(self, ctx: Context):
+        self.ctx = ctx
         self.state = ServerState()
         self.proc: subprocess.Popen | None = None
         self.lines: deque[str] = deque(maxlen=5000)
@@ -94,12 +94,31 @@ class ServerManager:
         # set by the app: blocking call that loads the model again (main-thread start)
         self.wake_cb = lambda: "not available"
 
+    @property
+    def engines(self) -> dict[str, Engine]:
+        return self.ctx.engines
+
     # ---------------------------------------------------------------- info --
-    def engine_paths(self, engine: Engine, env: dict[str, str] | None = None) -> dict[str, str]:
-        key = (engine.key, tuple(sorted((env or {}).items())))
+    def engine_paths(self, engine: Engine, preset: Preset | None = None) -> dict[str, str]:
+        """`engine.sh info` (KEY=VALUE) under a preset's env; cached."""
+        gpu = self.ctx.gpu
+        key = (engine.id, preset.id if preset else "", tuple(sorted(preset.env.items())) if preset else (),
+               gpu.id if gpu else "", str(self.ctx.cfg.models_dir))
         if key not in self._paths_cache:
-            self._paths_cache[key] = engine.paths(env or {})
+            info: dict[str, str] = {}
+            try:
+                out = engine.run(["info"], self.ctx.env_for(engine, preset), timeout=15).stdout
+                for line in out.splitlines():
+                    if "=" in line:
+                        k, v = line.split("=", 1)
+                        info[k.strip()] = v.strip()
+            except Exception:
+                pass
+            self._paths_cache[key] = info
         return self._paths_cache[key]
+
+    def clear_cache(self) -> None:
+        self._paths_cache.clear()
 
     def scan_external(self) -> None:
         """If no GUI-owned server runs, look for one started elsewhere (tmux)."""
@@ -162,7 +181,9 @@ class ServerManager:
         if self.state.phase == "external":
             return f"{self.state.engine.name} is running outside the GUI (pid {self.state.pid}); stop it first"
         engine = self.engines[preset.engine]
-        p = self.engine_paths(engine, preset.env)
+        if engine.scaffold:
+            return f"{engine.name} is a scaffold module and cannot run yet"
+        p = self.engine_paths(engine, preset)
         public = int(p.get("PORT", 0) or 0)
         if not public:
             return "the engine script reports no PORT"
@@ -181,12 +202,12 @@ class ServerManager:
             if err:
                 return err
             self.proxy = proxy
-        log_file = Path(p.get("LOG_FILE") or (engine.script.parent / "logs" / "server.log"))
+        log_file = Path(p.get("LOG_FILE") or (engine.log_dir / "server.log"))
         log_file.parent.mkdir(parents=True, exist_ok=True)
-        env = {**os.environ, **preset.env, "PORT": str(backend), "PYTHONUNBUFFERED": "1"}
+        env = {**self.ctx.env_for(engine, preset), "PORT": str(backend)}
         reloads = self.state.reloads + 1 if reload else 0
         self.proc = subprocess.Popen(
-            [str(engine.script), "serve"], cwd=engine.script.parent, env=env,
+            [str(engine.helper), "serve"], cwd=engine.dir, env=env,
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             start_new_session=True, preexec_fn=_bind_to_parent, bufsize=1, text=True, errors="replace")
         self.state = ServerState(engine=engine, preset=preset, port=backend, public_port=public, host=host,
@@ -200,7 +221,9 @@ class ServerManager:
         """Copy server output to the ring buffer and logs/server.log."""
         with open(log_file, "a" if append else "w", buffering=1) as fh:
             why = "reloaded on request after idle unload" if append else "started"
-            head = f"=== {why} by local-ai CLI {time.strftime('%F %T')} preset={preset.id} env={preset.env}\n"
+            gpu = self.ctx.gpu.label if self.ctx.gpu else "no GPU registered"
+            head = (f"=== {why} by ik-local-ai-cli {time.strftime('%F %T')} preset={preset.id} "
+                    f"model={preset.model or '-'} gpu={gpu} env={preset.env}\n")
             fh.write(head)
             self.lines.append(head.rstrip())
             assert proc.stdout is not None
@@ -255,9 +278,7 @@ class ServerManager:
             self.state = ServerState(phase="stopped", exit_code=rc, engine=st.engine, preset=st.preset)
             return "Server stopped"
         if st.phase == "external" and st.engine:
-            env = dict(st.preset.env) if st.preset else {}
-            subprocess.run([str(st.engine.script), "stop"], env={**os.environ, **env},
-                           capture_output=True, text=True, timeout=60)
+            st.engine.run(["stop"], self.ctx.env_for(st.engine, st.preset), timeout=60)
             self.state = ServerState()
             return "External server stopped"
         self.close_proxy()              # e.g. after a crash the proxy may still hold the port

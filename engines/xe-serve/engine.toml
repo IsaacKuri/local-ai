@@ -1,0 +1,41 @@
+# engines/xe-serve/engine.toml — module metadata read by the CLI.
+# Contract for every engine module: engines/README.md
+
+[engine]
+id          = "xe-serve"
+name        = "xe-serve"
+summary     = "Native Level Zero engine with prebuilt Xe2 kernels (Intel Arc Battlemage)"
+homepage    = "https://github.com/SergiioB/xe-serve"
+helper      = "helpers/engine.sh"     # install <ref> | version | info | serve | start | stop | status | check | uninstall
+deps_helper = "helpers/deps.sh"       # check|install|remove <dep-id>, ids from deps.toml
+metrics     = "xe-serve"              # /metrics parser in the CLI: xe-serve | llama.cpp | none
+health      = "/health"
+default_port = 18742
+priority    = 10                      # higher = preferred when several engines fit the GPU
+default_src = "{data}/engines/xe-serve/src"   # where install clones + builds ({data} = ~/.local/share/ik-local-ai)
+
+[source]
+github      = "SergiioB/xe-serve"     # releases = versions you can install / roll back to
+prereleases = false                   # true = also offer -rc releases
+build_time  = "3-6 min"
+
+# GPU support matrix: first entry matching vendor + arch wins ("*" = any).
+# status: supported | experimental | unsupported. The CLI warns before
+# installing or starting an engine that is not "supported" on the selected GPU.
+[[support]]
+vendor = "intel"
+archs  = ["bmg-g21", "bmg-g31"]
+status = "supported"
+notes  = "Prebuilt 0-spill Xe2 kernels for Battlemage G21 (B570/B580/B50/B60) and G31 (B70)."
+
+[[support]]
+vendor = "intel"
+archs  = ["*"]
+status = "unsupported"
+notes  = "Kernels are Xe2-only: Alchemist (A-series) and integrated GPUs cannot run them."
+
+[[support]]
+vendor = "*"
+archs  = ["*"]
+status = "unsupported"
+notes  = "Intel Level Zero only."

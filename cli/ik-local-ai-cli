@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# cli/ik-local-ai-cli — start the ik-local-ai terminal UI, or run headless.
+# Installed as ~/.local/bin/ik-local-ai-cli by ../install.sh, so it works from
+# any directory. Flags are passed through:  ik-local-ai-cli --help
+set -euo pipefail
+CLI_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+PY="$CLI_DIR/.venv/bin/python"
+if [[ ! -x "$PY" ]]; then
+  echo "The CLI environment is not installed. Run: $(dirname "$CLI_DIR")/install.sh" >&2
+  exit 1
+fi
+export PYTHONPATH="$CLI_DIR${PYTHONPATH:+:$PYTHONPATH}"
+exec "$PY" -m localai_cli "$@"

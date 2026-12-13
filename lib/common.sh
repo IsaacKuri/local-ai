@@ -1,9 +1,50 @@
-# lib/common.sh — helpers shared by the engine scripts (qwen4/*/*.sh).
-# Sourced, not executed. Expects SESSION, HOST and PORT to be set by the caller.
+# lib/common.sh — helpers shared by install.sh and the engine modules
+# (engines/*/helpers/*.sh). Sourced, not executed. The server helpers below
+# expect SESSION, HOST and PORT to be set by the caller.
+
+IK_CONFIG_DIR="${IK_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/ik-local-ai}"
+IK_DATA_DIR="${IK_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/ik-local-ai}"
+IK_CONFIG_FILE="$IK_CONFIG_DIR/config.toml"
+IK_GPUS_FILE="$IK_CONFIG_DIR/gpus.toml"
 
 log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33mWARN:\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
+
+# ik_conf <key> [default]  read a top-level `key = "value"` from config.toml
+# ik_conf <key> <default> <section>  same, inside [section]
+ik_conf() {
+  local key="$1" def="${2:-}" sec="${3:-}" val=""
+  if [[ -f "$IK_CONFIG_FILE" ]]; then
+    val="$(awk -v k="$key" -v s="$sec" '
+      /^\[/ { cur = $0; gsub(/^\[|\]$/, "", cur); next }
+      cur == s && $0 ~ "^"k"[ \t]*=" { sub(/^[^=]*=[ \t]*/, ""); gsub(/^"|"[ \t]*(#.*)?$/, ""); print; exit }
+    ' "$IK_CONFIG_FILE")"
+  fi
+  echo "${val:-$def}"
+}
+
+# Directory where models live (chosen in install.sh). Never /mnt/c (9P is slow).
+ik_models_dir() { echo "${MODELS_DIR:-$(ik_conf models_dir "$HOME/models")}"; }
+
+# ik_engine_src <engine-id> <default>  where the engine's source/build lives
+ik_engine_src() { echo "${ENGINE_SRC:-$(ik_conf src "$2" "engines.$1")}"; }
+
+is_wsl() { grep -qi microsoft /proc/version 2>/dev/null; }
+
+# ik_gpu <field>  field (vendor, arch, pci, name, ...) of the selected GPU in
+# gpus.toml. The CLI exports GPU_VENDOR/GPU_ARCH/GPU_PCI; this is the fallback
+# when an engine helper runs on its own.
+ik_gpu() {
+  [[ -f "$IK_GPUS_FILE" ]] || return 0
+  awk -v f="$1" '
+    /^selected[ \t]*=/ { sub(/^[^=]*=[ \t]*/, ""); gsub(/"/, ""); sel = $0; next }
+    /^\[\[gpu\]\]/ { if (match_sel && val != "") { print val; exit } id = ""; val = ""; match_sel = 0; next }
+    /^id[ \t]*=/ { v = $0; sub(/^[^=]*=[ \t]*/, "", v); gsub(/"/, "", v); match_sel = (v == sel) }
+    $0 ~ "^"f"[ \t]*=" { v = $0; sub(/^[^=]*=[ \t]*/, "", v); gsub(/"/, "", v); val = v }
+    END { if (match_sel && val != "") print val }
+  ' "$IK_GPUS_FILE"
+}
 
 # confirm "question"  -> 0 if yes. YES=1 (or -y/--yes on the command line) skips the prompt.
 confirm() {

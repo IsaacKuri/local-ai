@@ -1,4 +1,4 @@
-"""Model storage: where each engine keeps its models and how much they use."""
+"""Model storage: what every model manifest and engine build occupies."""
 from __future__ import annotations
 
 import os
@@ -7,23 +7,28 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .config import Engine
+from . import models as mdl
+from .config import Context
+from .models import fmt_size as human  # noqa: F401  (re-exported for the UI)
 
 
 @dataclass
 class StorageItem:
     engine: str
-    kind: str            # "model" | "engine"
+    kind: str                 # "model" | "engine"
+    label: str
     path: Path
-    size: int | None     # bytes, None = not present
-    link_target: Path | None = None
+    size: int | None          # bytes, None = not present
+    note: str = ""
     files: list[tuple[str, int]] = field(default_factory=list)
+    link_target: Path | None = None
 
 
 @dataclass
 class StorageReport:
     items: list[StorageItem]
-    roots: list[Path]
+    root: Path
+    unique_model_bytes: int
     disks: dict[str, tuple[int, int, int]]   # mountpoint -> (total, used, free)
 
 
@@ -37,21 +42,6 @@ def dir_size(p: Path) -> int | None:
         return None
 
 
-def big_files(p: Path, min_bytes: int = 1 << 20) -> list[tuple[str, int]]:
-    files = []
-    if p.is_dir():
-        for root, _, names in os.walk(p, followlinks=True):
-            for n in names:
-                fp = Path(root) / n
-                try:
-                    sz = fp.stat().st_size
-                except OSError:
-                    continue
-                if sz >= min_bytes:
-                    files.append((str(fp.relative_to(p)), sz))
-    return sorted(files)
-
-
 def mount_of(p: Path) -> str:
     p = p.resolve() if p.exists() else p
     while not os.path.ismount(p) and p != p.parent:
@@ -59,37 +49,39 @@ def mount_of(p: Path) -> str:
     return str(p)
 
 
-def collect(engines: dict[str, Engine], paths_for) -> StorageReport:
-    """paths_for(engine) -> dict from the engine script's `paths` command."""
+def collect(ctx: Context) -> StorageReport:
+    md = ctx.cfg.models_dir
     items: list[StorageItem] = []
-    model_dirs: list[Path] = []
-    for key, eng in engines.items():
-        info = paths_for(eng)
-        for d in filter(None, info.get("MODEL_DIRS", "").split(":")):
-            p = Path(d)
-            model_dirs.append(p)
-            items.append(StorageItem(engine=key, kind="model", path=p, size=dir_size(p),
-                                     link_target=p.resolve() if p.is_symlink() else None,
-                                     files=big_files(p)))
-        if info.get("ENGINE_DIR"):
-            p = Path(info["ENGINE_DIR"])
-            items.append(StorageItem(engine=key, kind="engine", path=p, size=dir_size(p)))
-    # Root folder(s): the common parent of the model dirs (normally ~/models)
-    roots = sorted({d.parent for d in model_dirs})
+    seen: set[Path] = set()
+    unique = 0
+    for eng in ctx.engines.values():
+        for m in eng.models.values():
+            st = mdl.status(m, md)
+            files = mdl._local_files(m, md)
+            rel = []
+            for f in files:
+                try:
+                    sz = f.stat().st_size
+                except OSError:
+                    continue
+                rel.append((str(f.relative_to(md)) if md in f.parents else str(f), sz))
+                rp = f.resolve()
+                if rp not in seen:
+                    seen.add(rp)
+                    unique += sz
+            d0 = m.dirs(md)[0]
+            items.append(StorageItem(engine=eng.id, kind="model", label=m.name, path=d0,
+                                     size=st.size if files else None, note=st.note,
+                                     files=sorted(f for f in rel if f[1] >= 1 << 20),
+                                     link_target=d0.resolve() if d0.is_symlink() else None))
+        if not eng.scaffold:
+            src = eng.src_dir(ctx.cfg)
+            items.append(StorageItem(engine=eng.id, kind="engine", label=f"{eng.name} source + build",
+                                     path=src, size=dir_size(src), note="" if src.exists() else "not installed"))
     disks = {}
-    for p in roots + [i.link_target for i in items if i.link_target]:
-        m = mount_of(p)
+    for p in [md] + [i.link_target for i in items if i.link_target]:
+        m = mount_of(p if p.exists() else p.parent)
         if m not in disks:
             u = shutil.disk_usage(m)
             disks[m] = (u.total, u.used, u.free)
-    return StorageReport(items=items, roots=roots, disks=disks)
-
-
-def human(n: float | None) -> str:
-    if n is None:
-        return "—"
-    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
-        if abs(n) < 1024 or unit == "TiB":
-            return f"{n:.1f} {unit}" if unit != "B" else f"{int(n)} B"
-        n /= 1024
-    return str(n)
+    return StorageReport(items=items, root=md, unique_model_bytes=unique, disks=disks)

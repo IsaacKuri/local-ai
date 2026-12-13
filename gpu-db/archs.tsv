@@ -1,0 +1,18 @@
+# gpu-db/archs.tsv — architectures the installer offers per vendor. Tab separated.
+# Engines declare support per vendor + arch (engines/*/engine.toml [[support]]),
+# and their build helpers receive the arch as GPU_ARCH.
+#
+# vendor	arch	family	description
+intel	bmg-g21	xe2-battlemage	Battlemage G21 (Arc B570/B580, Pro B50/B60)
+intel	bmg-g31	xe2-battlemage	Battlemage G31 (Arc Pro B70)
+intel	acm-g10	xe-hpg-alchemist	Alchemist G10 (Arc A770/A750)
+intel	acm-g11	xe-hpg-alchemist	Alchemist G11 (Arc A380/A310)
+intel	xe-lpg	xe-lpg	Integrated Xe-LPG (Core Ultra iGPU)
+nvidia	sm_120	blackwell	Blackwell (RTX 50xx, RTX PRO 6000)
+nvidia	sm_89	ada	Ada Lovelace (RTX 40xx)
+nvidia	sm_86	ampere	Ampere (RTX 30xx, A-series)
+nvidia	sm_75	turing	Turing (RTX 20xx, GTX 16xx)
+amd	gfx1201	rdna4	RDNA4 (RX 9070 / XT)
+amd	gfx1200	rdna4	RDNA4 (RX 9060 / XT)
+amd	gfx1100	rdna3	RDNA3 (RX 7900 XT/XTX)
+amd	gfx1030	rdna2	RDNA2 (RX 6800/6900)

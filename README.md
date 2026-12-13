@@ -1,14 +1,17 @@
 # local-ai
 
-Scripts and a terminal UI for running local LLMs on Intel Arc GPUs under WSL2.
-The current target is **Qwen4-35B-A3B** on an **Intel Arc Pro B60 (24 GB)**, with two engines:
+`ik-local-ai-cli` is a terminal UI and headless runner for local LLM inference engines.
+It detects your GPUs and builds each engine for the right architecture. It installs
+engines, their dependencies and models from one place, and keeps engines up to date
+(with changelogs and rollback).
 
-| Engine | Folder | Measured on a B60 (WSL2) |
+Engines are **modules** in [`engines/`](engines/README.md), one folder each:
+
+| Engine | Status on Intel Arc Pro B60 (WSL2) | Measured |
 |---|---|---|
-| [xe-serve](https://github.com/SergiioB/xe-serve) (native Level Zero) | `qwen4/xe-serve/` | ~185 tok/s decode, ~4,800 tok/s prompt processing |
-| [llama.cpp](https://github.com/ggml-org/llama.cpp) SYCL | `qwen4/llama-cpp/` | ~44 tok/s decode, 1,000–1,750 tok/s prompt processing |
-
-xe-serve is the recommended engine; llama.cpp is kept as a fallback.
+| [xe-serve](https://github.com/SergiioB/xe-serve) (native Level Zero) | supported, recommended | ~104 tok/s one stream, ~149 tok/s with 4 chats, ~4,800 tok/s prompt processing (Qwen4-35B-A3B) |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) (SYCL / CUDA / HIP) | supported on Battlemage; experimental elsewhere | ~44 tok/s decode, 1,000–1,750 tok/s prompt processing |
+| [Strata](https://github.com/Niko1221/Strata) | scaffold (not installable yet) | — |
 
 > **Made with AI.** This repository (scripts, terminal UI, presets and documentation)
 > was created with the help of an AI coding assistant, working interactively with
@@ -21,72 +24,80 @@ xe-serve is the recommended engine; llama.cpp is kept as a fallback.
 
 ```bash
 git clone https://github.com/IsaacKuri/local-ai && cd local-ai
-./install-deps.sh base      # sudo: Intel GPU runtime, build tools, GPU groups
-./install-deps.sh cli       # terminal UI (Python venv in cli/.venv)
-# PowerShell: wsl --shutdown   (applies group membership + .wslconfig)
-
-cd qwen4/xe-serve
-./xe-serve.sh install       # build xe-serve (no sudo)
-./xe-serve.sh download      # ~36 GB of model files
-cd ../..
-local-ai                    # terminal UI: pick a preset, Start, watch the graphs
+./install.sh            # interactive: GPUs, models folder, packages, the ik-local-ai-cli command
+ik-local-ai-cli         # from any directory
 ```
 
-Before you start, read [`wsl-settings.MD`](wsl-settings.MD). It covers the required `.wslconfig`
-memory setting, GPU access in WSL, and the WSL-specific driver fixes.
+In the UI, go to **Engines** and, for the engine you want:
+1. **Dependencies:** installs the GPU runtime and compilers for *your* GPU. Steps that need sudo run in the terminal.
+2. **Install engine:** shows the release notes; you accept, and it builds for your GPU's architecture.
+3. **Models:** downloads a model; resumable, and checked by sha256.
+
+Then go to **Server & presets** and Start.
+
+Headless, for scripts and services:
+
+```bash
+ik-local-ai-cli --list presets
+ik-local-ai-cli --headless --preset xe-agents --idle 30m
+ik-local-ai-cli --headless --engine xe-serve --model qwen4-35b-a3b-xebit4.3
+```
+
+On WSL, read [`wsl-settings.MD`](wsl-settings.MD) first. It covers the `.wslconfig`
+memory setting, GPU access and the WSL-specific driver fixes.
 
 ## Layout
 
 ```
-install-deps.sh               system dependencies: base | oneapi | cli | all | status | remove-*
-lib/common.sh                 helpers shared by the engine scripts
-qwen4/xe-serve/xe-serve.sh    install, download, serve/start/stop/status, bench, models, uninstall
-qwen4/llama-cpp/llama-cpp-server.sh   build, download, serve/start/stop/status, bench, models, uninstall
-cli/                          terminal UI (Textual): presets, live graphs, storage, logs
-cli/profiles/                 per-card presets (intel-arc-pro-b60.toml, _template.toml)
-wsl-settings.MD               WSL configuration and troubleshooting notes
+install.sh                interactive installer for the core CLI (pure bash)
+lib/                      common.sh, tui.sh (arrow-key menus), gpu.sh (detection), deps.sh (shared deps)
+gpu-db/                   known GPUs (PCI id -> arch) and architectures per vendor
+cli/                      ik-local-ai-cli: terminal UI + headless (Python, Textual)
+engines/<engine>/         engine.toml, deps.toml, helpers/, gpu-profiles/, models/
+wsl-settings.MD           WSL configuration and troubleshooting
 ```
 
-Every engine script prints its commands when run without arguments. All of them
-support `stop`, `status`, `models [list|verify|move|rm]` and `uninstall [--models]`.
+Your configuration lives outside the repo:
 
-## Terminal UI
+| Path | What |
+|---|---|
+| `~/.config/ik-local-ai/config.toml` | models folder; per-engine source folders |
+| `~/.config/ik-local-ai/gpus.toml` | which GPU is which (vendor, PCI id, architecture); the selected GPU |
+| `~/.config/ik-local-ai/settings.json` | UI settings (auto-unload, last preset) |
+| `~/.local/share/ik-local-ai/engines/<id>/state.json` | installed release, previous release, GPU it was built for |
 
-`local-ai` (or `cli/local-ai-cli.sh`) is navigated with arrow keys and Enter:
-- **Start/stop servers.** A server started here is bound to the UI and stops when the UI exits.
-- **Card presets.** The UI detects the GPU and loads the matching profile.
-- **Live graphs.** Throughput, VRAM, RAM and GPU utilisation.
-- **Model storage.** Sizes and locations of the model files.
-- **Logs.** A separate live log view.
+`./install.sh gpus` detects GPUs again. `./install.sh status` shows everything,
+and `./install.sh uninstall` removes the CLI.
 
-See [`cli/README.md`](cli/README.md).
+## GPUs and engine support
 
-## Adding hardware
-
-Copy `cli/profiles/_template.toml`, then set the card's PCI id, VRAM and presets.
-Engines are registered in `cli/engines.toml`.
+- **GPU registry:** the installer detects GPUs (through Windows on WSL, `lspci` on Linux) and maps PCI ids to architectures using `gpu-db/`. When a card isn't in the database, it asks you to confirm the architecture. You choose which GPUs to use and which is the default.
+- **Engine support:** each engine declares a support matrix per vendor/architecture. The CLI warns before installing dependencies, building or starting an engine that isn't `supported` on the selected GPU.
+- **Dependencies:** they're tracked per vendor, architecture and platform. For example, llama.cpp needs oneAPI on Intel, the CUDA toolkit on NVIDIA and ROCm on AMD.
+- **Presets:** each card has `_default.toml` presets (curated; these will move to their own repository) and an optional `_custom.toml` of your own, which is git-ignored and never overwritten.
 
 ## Contributing: secret scanning
 
 Every commit is scanned for tokens, keys and credentials with
 [gitleaks](https://github.com/gitleaks/gitleaks), run through
-[pre-commit](https://pre-commit.com). Install the hook once per clone, without sudo:
+[pre-commit](https://pre-commit.com). `./install.sh` offers the hook; or:
 
 ```bash
-./install-deps.sh dev      # .venv-dev + pre-commit + gitleaks hook
-./install-deps.sh status   # check that the hook shows "installed"
+./install.sh dev       # .venv-dev + pre-commit + gitleaks hook
+./install.sh status    # "Git hooks installed"
 ```
 
 - **Configuration:**
   - `.pre-commit-config.yaml`: the pinned gitleaks hook.
   - `.gitleaks.toml`: the default rules plus rules for `*_TOKEN=`-style assignments and Bearer headers.
-- **Backstop:** a local hook can be skipped. `.github/workflows/gitleaks.yml` scans the full history on every push and pull request.
+- **Backstop:** a local hook can be skipped. `.github/workflows/gitleaks.yml` scans the full history on every push and pull request, and GitHub push protection is on.
 - **Rules for AI agents:** see [`AGENTS.md`](AGENTS.md). Never use `--no-verify`.
 - **False positives:** put a `# gitleaks:allow` comment on that line rather than weakening the config.
 
 ## License
 
-[MIT](LICENSE). The engines and models these scripts download have their own licenses:
+[MIT](LICENSE). The engines and models the CLI downloads have their own licenses:
 - xe-serve: Apache-2.0
 - llama.cpp: MIT
+- Strata: see its repository
 - Qwen4 weights: Apache-2.0

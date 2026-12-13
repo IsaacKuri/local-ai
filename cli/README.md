@@ -1,13 +1,32 @@
-# local-ai CLI (terminal UI)
+# ik-local-ai-cli
 
-A terminal UI for the engines in this repo: start/stop servers with card-specific
-presets, watch live throughput and memory graphs, check model storage, and
-follow server logs.
+Terminal UI and headless runner for the engine modules in [`../engines/`](../engines/README.md).
+It installs engines and their dependencies, models and updates, runs presets for the
+selected GPU, and shows live throughput and memory graphs and logs.
 
 ```bash
-./install-deps.sh cli          # once: creates cli/.venv (Textual), links ~/.local/bin/local-ai
-local-ai                       # or: cli/local-ai-cli.sh
+../install.sh                  # once: config, GPU registry, cli/.venv, ~/.local/bin/ik-local-ai-cli
+ik-local-ai-cli                # terminal UI, from any directory
+ik-local-ai-cli --help         # headless and listing flags
 ```
+
+## Command line
+
+| Command | What it does |
+|---|---|
+| `ik-local-ai-cli` | Terminal UI |
+| `ik-local-ai-cli --preset xe-single` | UI with that preset selected |
+| `ik-local-ai-cli --headless --preset <id>` | Serve a preset in the foreground; Ctrl+C / SIGTERM stops it |
+| `ik-local-ai-cli --headless --engine <id> [--model <id>]` | The engine's default preset for the GPU (or the one using that model) |
+| `--gpu <id>` | Use another registered GPU than the selected one |
+| `--idle off\|15\|30m\|2h\|1h30m` | Headless auto-unload (default: the UI setting) |
+| `--force` | Run an engine that isn't `supported` on the GPU |
+| `--quiet` | Headless: don't mirror the engine log to stdout |
+| `--list presets\|engines\|models\|gpus` | Print and exit |
+
+Headless refuses to start when the engine isn't supported on the GPU (unless
+`--force`), isn't installed, or the preset's model isn't downloaded. It exits
+with code 2 and says how to fix it.
 
 ## Navigation
 
@@ -15,10 +34,13 @@ local-ai                       # or: cli/local-ai-cli.sh
 |---|---|
 | `↑` / `↓` | Move in the menu or list. The view follows the menu highlight. |
 | `Enter` / `→` | Enter the highlighted view, or run the highlighted action |
-| `Esc` / `←` | Back to the menu |
-| `l` | Logs (a separate full-screen view): `←/→` switch engine log, `f` follow/pause, `e` errors only, `c` clear, `Esc` back |
-| `r` | Rescan storage |
-| `q` / `Ctrl+C` | Quit. This also stops a server the GUI started. |
+| `Esc` / `←` | Back (closes a dialog, or returns to the menu) |
+| `l` | Logs (full screen): `←/→` switch log (server / install / models per engine), `f` follow, `e` errors only, `c` clear |
+| `r` | Rescan (storage, engines) |
+| `q` / `Ctrl+C` | Quit. This also stops a server the UI started, and cancels running jobs. |
+
+Dialogs work the same way: arrows to choose, Enter to confirm, Esc to cancel,
+PgUp/PgDn to scroll long text such as release notes.
 
 ## Views
 
@@ -44,24 +66,36 @@ local-ai                       # or: cli/local-ai-cli.sh
   free slot, which happens with more concurrent requests than the preset's slots. On WSL, VRAM and GPU % are the
   real numbers from Windows performance counters, streamed by one long-lived
   `powershell.exe` (`Get-Counter`).
-- **Server & presets:** Start / Stop / Restart, *Unload model now*, the *Auto-unload when
-  idle* setting, and the presets of the detected card. Highlight a preset to see its
-  settings; press Enter to select it.
-- **Model storage:** the models root folder, disk free space, size per model
-  folder (including folders moved with `models move`), engine checkout sizes and
-  per-file sizes.
-- **Logs:** live tail of `qwen4/<engine>/logs/server.log`, with errors in red and warnings in yellow.
+- **Server & presets:** Start / Stop / Restart, *Unload model now*, the *Auto-unload
+  when idle* setting, a GPU switch (with more than one registered GPU), and the presets
+  for the selected GPU from every engine, grouped by engine with its support status.
+  - **Preset details:** the model and whether it's downloaded, anything blocking a start, the settings, the endpoint and the equivalent `--headless` command.
+  - **Custom presets** are marked ✎.
+- **Engines:** for each engine module:
+  - **Support** on the selected GPU (✓ supported / ⚠ experimental / ✖ unsupported, with the engine's notes).
+  - **Dependencies:** what this GPU and platform need, with live checks. Installing runs in the terminal; the UI steps aside so sudo can prompt.
+  - **Install / Update:** the release notes for everything you'd gain, then *Accept*. Builds run as background jobs with progress here and in the install log.
+  - **Versions & rollback:** every release, marked installed / newer / older. A rollback shows the notes you'd **lose**. Only the active build is kept, so switching rebuilds.
+  - **Models:** download (resumable), verify (size + sha256), delete (files shared with another downloaded model are kept).
+  - **Customize presets:** creates `_custom.toml` from a copy of the default preset and opens `$EDITOR`.
+  - **Uninstall engine:** removes the source, build and logs. Models stay.
+
+  Updates are checked against GitHub at startup (cached for an hour); *Check for
+  updates now* forces it. Anything not `supported` on the GPU asks first.
+- **Models & storage:** the models folder, disk space, each model manifest's size and
+  files, and engine source/build sizes.
+- **Logs:** live tails of each engine's `server.log`, `install.log` and `models.log`.
 
 ## Server lifetime
 
-A server started from the GUI is **bound** to it:
+A server started from the UI (or `--headless`) is **bound** to it:
 - It runs in its own process group, so Stop and Quit terminate the whole process tree.
-- `PR_SET_PDEATHSIG` makes the kernel stop it if the GUI dies in any way, including
+- `PR_SET_PDEATHSIG` makes the kernel stop it if the UI dies in any way, including
   a crash, `kill -9`, or the terminal being closed.
 
-A server started outside the GUI (`./xe-serve.sh start` in tmux) is detected by
-its port and shown as *running (outside GUI)*. Stop works on it too, but quitting
-the GUI leaves it running.
+A server started outside (an engine helper's `start` in tmux) is detected by its
+port and shown as *running (outside GUI)*. Stop works on it too, but quitting
+leaves it running. The helpers refuse to `stop`/`start` over a server the UI manages.
 
 ## Auto-unload when idle
 
@@ -70,7 +104,7 @@ its VRAM (about 18 GiB for the Agents preset) and host RAM.
 
 - **Wait time:** the default is **30 min**. Choose *Off*, 15 min, 30 min, 60 min,
   2 hours or *Custom* (`45`, `90m`, `1h30m`, up to 7 days) under Server & presets →
-  *Auto-unload when idle*. The setting is saved in `~/.config/local-ai/settings.json`.
+  *Auto-unload when idle*. The setting is saved in `~/.config/ik-local-ai/settings.json`.
 - **Same endpoint after unload:** the UI keeps the engine's normal port open
   (`127.0.0.1:18742` for xe-serve) through a small proxy, and runs the engine on the
   next port (18743).
@@ -80,34 +114,28 @@ its VRAM (about 18 GiB for the Agents preset) and host RAM.
 - **What counts as use:** any request moving data. Polls of `/health` and `/metrics`
   don't count and don't wake the model; while unloaded they get a `503` with
   `{"status": "unloaded"}`.
-- **Scope:** only servers started from this UI, and only while the UI is open.
-  Servers started with `./xe-serve.sh start` are not affected.
-
-## Card profiles and presets
-
-- `profiles/*.toml` holds one file per card, matched by PCI id against the detected GPU.
-  - On WSL the GPU is detected through Windows (`Win32_VideoController`); on native Linux through `lspci`.
-  - `intel-arc-pro-b60.toml` ships 4 xe-serve presets (agents, single, 256K INT8 KV, low RAM)
-    and 2 llama.cpp presets.
-- To add a card, copy `profiles/_template.toml`. Files starting with `_` are ignored.
-- A preset is `engine` + `env`. The env vars are passed to the engine script's
-  `serve` command, so any setting the script documents can be used.
-- `engines.toml` registers the engines. Each engine is a repo folder whose script
-  implements `serve`, `stop` and `paths`, and has a metrics parser (`xe-serve`, `llama.cpp`).
+- **Scope:** servers started from this UI or with `--headless`, while that process
+  runs (`--idle` overrides the setting in headless mode). Servers started with an
+  engine helper's `start` command are not affected.
 
 ## Layout
 
 ```
 cli/
-├── local-ai-cli.sh        launcher (uses cli/.venv)
+├── ik-local-ai-cli        launcher (uses cli/.venv; linked into ~/.local/bin)
 ├── requirements.txt       textual, textual-plotext
-├── engines.toml           engine registry
-├── profiles/              card profiles (+ _template.toml)
 └── localai_cli/
+    ├── __main__.py        flags: UI, --headless, --list
     ├── app.py             Textual UI (views, navigation)
-    ├── config.py          engines/profiles loading, GPU detection
+    ├── engines_ui.py      Engines view: deps, install/update/rollback, models, custom presets
+    ├── screens.py         log view, confirm / pick dialogs, idle picker
+    ├── config.py          user config, GPU registry, engine modules, profiles, manifests
+    ├── updates.py         GitHub releases, changelogs, install state
+    ├── models.py          manifest status, download, verify, delete
+    ├── jobs.py            background jobs (builds, downloads) with logs + progress
+    ├── headless.py        --headless runner and --list
     ├── server.py          bound start/stop, unload, external server detection
     ├── idle.py            auto-unload settings + wake-on-request proxy
     ├── stats.py           /metrics, /proc, Windows GPU counters
-    └── storage.py         model folder sizes
+    └── storage.py         model and engine storage
 ```

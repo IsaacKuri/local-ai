@@ -1,0 +1,19 @@
+# GGUF + engram table. The engram file needs post-processing (re-stamped as
+# shard 2 by Unsloth's set_split.py), so download/verify are delegated to the
+# engine helper (method = "helper": helpers/engine.sh download | models verify).
+
+[model]
+id          = "qwen4-35b-a3b-ud-iq4_xs"
+name        = "Qwen4-35B-A3B · UD-IQ4_XS GGUF + Q8_0 engram"
+description = """Unsloth's pick for 24 GB cards (~21 GB on the GPU) with the Q8_0
+engram table in host RAM (~22 GB)."""
+size_gib    = 40
+min_vram_gib = 22
+min_ram_gib  = 32
+method      = "helper"
+paths       = ["{models}/Qwen4-35B-A3B-GGUF/UD-IQ4_XS"]   # what it occupies (storage view, delete)
+
+[env]
+MODEL_DIR = "{models}/Qwen4-35B-A3B-GGUF"
+QUANT     = "UD-IQ4_XS"
+ENGRAM    = "Q8_0"

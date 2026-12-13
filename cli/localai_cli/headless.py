@@ -1,0 +1,220 @@
+"""Headless mode: run one preset in the foreground, no UI.
+
+    ik-local-ai-cli --headless --preset xe-agents [--idle 30m] [--gpu gpu0]
+    ik-local-ai-cli --headless --engine xe-serve [--model qwen4-35b-a3b-xebit4.3]
+
+Same behaviour as the UI: the server is bound to this process (Ctrl+C or
+SIGTERM stops it), clients use the engine's normal port through the wake proxy,
+and the model is unloaded after the idle time and reloaded on the next request.
+Engine output is mirrored to stdout (--quiet to silence it).
+"""
+from __future__ import annotations
+
+import signal
+import sys
+import threading
+import time
+import urllib.request
+
+from . import models as mdl
+from . import updates
+from .config import SUPPORTED, Context, Engine, Preset
+from .idle import Settings, fmt_minutes, parse_minutes
+from .server import ServerManager
+from .stats import METRIC_NAMES, parse_prometheus
+
+
+def say(msg: str) -> None:
+    print(f"[ik-local-ai {time.strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+def resolve(ctx: Context, preset_id: str | None, engine_id: str | None, model_id: str | None
+            ) -> tuple[Engine, Preset] | str:
+    if preset_id:
+        found = ctx.find_preset(preset_id)
+        if not found:
+            ids = ", ".join(p.id for _, _, p in ctx.presets()) or "none for this GPU"
+            return f"unknown preset '{preset_id}' (available: {ids})"
+        eng, prof, p = found
+        if ctx.gpu and prof.score(ctx.gpu) == 0:
+            say(f"warning: preset '{p.id}' is from the '{prof.name}' profile, not for {ctx.gpu.label}")
+        return eng, p
+    if engine_id:
+        eng = ctx.engines.get(engine_id)
+        if not eng:
+            return f"unknown engine '{engine_id}' (available: {', '.join(ctx.engines)})"
+        prof = eng.profile_for(ctx.gpu)
+        if not prof:
+            return f"{eng.name} has no GPU profile for {ctx.gpu.label if ctx.gpu else 'this machine'}"
+        cands = [p for p in prof.presets if not model_id or p.model == model_id]
+        if not cands:
+            return f"no {eng.name} preset uses model '{model_id}' (models: {', '.join(eng.models)})"
+        default = prof.preset(prof.default_preset)
+        return eng, (default if default in cands else cands[0])
+    return "give --preset <id>, or --engine <id> [--model <id>]  (see --list presets)"
+
+
+def preflight(ctx: Context, eng: Engine, p: Preset, force: bool) -> str | None:
+    sup = eng.support_for(ctx.gpu)
+    if sup.status != SUPPORTED:
+        msg = f"{eng.name} is {sup.status} on {ctx.gpu.label if ctx.gpu else 'this machine'}: {sup.notes}"
+        if not force:
+            return msg + "  (--force to run anyway)"
+        say("warning: " + msg)
+    if not updates.installed_version(ctx, eng):
+        return f"{eng.name} is not installed (install it from the UI: Engines -> {eng.name})"
+    if other := updates.built_for_other_gpu(ctx, eng):
+        say("warning: " + other)
+    m = eng.models.get(p.model)
+    if p.model and not m:
+        return f"preset '{p.id}' uses unknown model '{p.model}'"
+    if m and not mdl.status(m, ctx.cfg.models_dir).present:
+        return f"model '{m.name}' is not downloaded (UI: Engines -> {eng.name} -> Models)"
+    return None
+
+
+def run(args) -> int:
+    ctx = Context()
+    for w in ctx.warnings:
+        say("warning: " + w)
+    if args.gpu:
+        if not any(g.id == args.gpu for g in ctx.gpus):
+            say(f"unknown GPU '{args.gpu}' (registered: {', '.join(g.id for g in ctx.gpus) or 'none'})")
+            return 2
+        ctx.gpu = next(g for g in ctx.gpus if g.id == args.gpu)
+    got = resolve(ctx, args.preset, args.engine, args.model)
+    if isinstance(got, str):
+        say(got)
+        return 2
+    eng, preset = got
+    if err := preflight(ctx, eng, preset, args.force):
+        say(err)
+        return 2
+    idle = Settings.load().idle_unload_minutes
+    if args.idle is not None:
+        v = parse_minutes(args.idle)
+        if v is None:
+            say(f"invalid --idle '{args.idle}' (examples: off, 15, 30m, 2h, 1h30m)")
+            return 2
+        idle = v
+
+    mgr = ServerManager(ctx)
+    wake_req = threading.Event()
+    stopping = threading.Event()
+
+    def wake_blocking() -> str | None:          # proxy thread: ask the main loop to start, then wait
+        deadline = time.time() + 900
+        while time.time() < deadline and not stopping.is_set():
+            ph = mgr.state.phase
+            if ph == "ready":
+                return None
+            if ph == "unloaded":
+                wake_req.set()
+            elif ph == "crashed":
+                return f"the engine exited with code {mgr.state.exit_code} while loading"
+            elif ph == "stopped":
+                return "the server was stopped"
+            time.sleep(0.25)
+        return "shutting down" if stopping.is_set() else "timed out waiting for the model to load"
+
+    mgr.wake_cb = wake_blocking
+
+    def on_signal(signum, frame) -> None:
+        stopping.set()
+    signal.signal(signal.SIGINT, on_signal)
+    signal.signal(signal.SIGTERM, on_signal)
+    signal.signal(signal.SIGHUP, on_signal)
+
+    say(f"GPU {ctx.gpu.label if ctx.gpu else '-'} · engine {eng.name} · preset {preset.id} ({preset.name})")
+    say(f"auto-unload: {'off' if not idle else 'after ' + fmt_minutes(idle) + ' without requests'}")
+    err = mgr.start(preset)                     # main thread (PR_SET_PDEATHSIG)
+    if err:
+        say(f"cannot start: {err}")
+        mgr.shutdown()
+        return 1
+    say(f"loading… clients use {mgr.state.url}  (engine log: {mgr.state.log_file})")
+
+    names = METRIC_NAMES.get(eng.metrics, {})
+    log_pos, last_phase, last_metrics = 0, "", 0.0
+    rc = 0
+    try:
+        while not stopping.is_set():
+            mgr.poll()
+            st = mgr.state
+            # mirror the engine log
+            if not args.quiet and st.log_file and st.log_file.exists():
+                size = st.log_file.stat().st_size
+                if size < log_pos:
+                    log_pos = 0
+                if size > log_pos:
+                    with open(st.log_file, errors="replace") as fh:
+                        fh.seek(log_pos)
+                        sys.stdout.write(fh.read())
+                        log_pos = fh.tell()
+                    sys.stdout.flush()
+            if st.phase != last_phase:
+                last_phase = st.phase
+                if st.phase == "ready":
+                    say(f"ready: {st.url}  (engine pid {st.pid} on port {st.port})")
+                elif st.phase == "crashed":
+                    say(f"engine exited with code {st.exit_code}; see {st.log_file}")
+                    rc = 1
+                    break
+                elif st.phase == "unloaded":
+                    say("model unloaded (idle); VRAM freed. The next request loads it again.")
+            # activity: proxy bytes touch the timer; long prefills move no bytes, so read the gauge
+            if st.phase == "ready" and names and time.time() - last_metrics > 2:
+                last_metrics = time.time()
+                try:
+                    with urllib.request.urlopen(f"http://{st.host}:{st.port}/metrics", timeout=1.5) as r:
+                        raw = parse_prometheus(r.read().decode())
+                    if raw.get(names.get("running", ""), 0) or raw.get(names.get("waiting", ""), 0):
+                        mgr.touch()
+                except Exception:
+                    pass
+            if idle and st.phase == "ready" and mgr.idle_seconds() >= idle * 60:
+                say(f"no requests for {fmt_minutes(idle)}: unloading")
+                mgr.unload()
+            if wake_req.is_set():
+                wake_req.clear()
+                if mgr.state.phase == "unloaded":
+                    say("request received: loading the model again")
+                    if err := mgr.start(preset):
+                        say(f"reload failed: {err}")
+            time.sleep(0.5)
+    finally:
+        say("stopping…")
+        stopping.set()
+        mgr.shutdown()
+        say("stopped")
+    return rc
+
+
+def list_items(what: str) -> int:
+    ctx = Context()
+    for w in ctx.warnings:
+        print(f"warning: {w}", file=sys.stderr)
+    if what == "gpus":
+        for g in ctx.gpus:
+            mark = "*" if ctx.gpu and g.id == ctx.gpu.id else " "
+            print(f"{mark} {g.id:<6} {g.vendor:<7} {g.arch:<9} {g.pci:<10} {g.name}")
+        if not ctx.gpus:
+            print("no GPUs registered: run ./install.sh gpus")
+    elif what == "engines":
+        for e in ctx.engines.values():
+            sup = e.support_for(ctx.gpu)
+            ver = updates.installed_version(ctx, e) or ("scaffold" if e.scaffold else "not installed")
+            print(f"{e.id:<10} {sup.status:<12} {ver:<24} {e.summary}")
+    elif what == "models":
+        for e in ctx.engines.values():
+            for m in e.models.values():
+                st = mdl.status(m, ctx.cfg.models_dir)
+                print(f"{e.id:<10} {m.id:<30} {'present' if st.present else 'missing':<8} "
+                      f"{mdl.fmt_size(st.size):>10}  {m.name}")
+    else:
+        for eng, prof, p in ctx.presets():
+            default = "*" if p.id == prof.default_preset else " "
+            print(f"{default} {p.id:<14} {eng.id:<10} {p.origin:<8} {p.model:<30} {p.name}")
+        if not ctx.presets():
+            print(f"no presets for {ctx.gpu.label if ctx.gpu else 'this machine'}")
+    return 0

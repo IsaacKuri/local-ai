@@ -1,0 +1,49 @@
+# engines/llama-cpp/engine.toml — module metadata read by the CLI (contract: engines/README.md)
+
+[engine]
+id          = "llama-cpp"
+name        = "llama.cpp"
+summary     = "General-purpose GGUF engine: SYCL on Intel, CUDA on NVIDIA, HIP on AMD"
+homepage    = "https://github.com/ggml-org/llama.cpp"
+helper      = "helpers/engine.sh"
+deps_helper = "helpers/deps.sh"
+metrics     = "llama.cpp"
+health      = "/health"
+default_port = 8080
+priority    = 5
+default_src = "{data}/engines/llama-cpp/src"
+
+[source]
+github      = "ggml-org/llama.cpp"
+prereleases = true          # every llama.cpp build (bNNNNN) is published as a prerelease
+build_time  = "10-25 min (SYCL), 5-15 min (CUDA)"
+
+[[support]]
+vendor = "intel"
+archs  = ["bmg-g21", "bmg-g31"]
+status = "supported"
+notes  = "SYCL backend, tested on Arc Pro B60 under WSL2 (~44 tok/s decode, 1.0-1.7K tok/s prefill)."
+
+[[support]]
+vendor = "intel"
+archs  = ["acm-g10", "acm-g11"]
+status = "experimental"
+notes  = "SYCL works on Alchemist upstream; no preset tuned or tested here."
+
+[[support]]
+vendor = "nvidia"
+archs  = ["*"]
+status = "experimental"
+notes  = "CUDA backend builds per arch (sm_XX); not tested by this project yet."
+
+[[support]]
+vendor = "amd"
+archs  = ["*"]
+status = "experimental"
+notes  = "HIP backend; ROCm must be installed with AMD's installer. Not tested here."
+
+[[support]]
+vendor = "*"
+archs  = ["*"]
+status = "unsupported"
+notes  = "Integrated or unknown GPU."

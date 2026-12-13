@@ -1,0 +1,26 @@
+# Model manifest (format: engines/README.md). Files download into the models
+# folder chosen in install.sh ({models}, default ~/models).
+
+[model]
+id          = "qwen4-35b-a3b-xebit4.3"
+name        = "Qwen4-35B-A3B · XeBit4.3 + INT8 n-gram table"
+description = """Upstream pick for 10-24 GB cards: 16.2 GiB checkpoint + 19.4 GiB INT8
+PLE n-gram table held in host RAM (needs >= 32 GiB RAM)."""
+size_gib    = 35.6
+min_vram_gib = 20
+min_ram_gib  = 32
+
+[[source]]
+repo    = "SergiioB/Qwen4-35B-A3B-XeBit4.3"   # Hugging Face
+dest    = "Qwen4-35B-A3B-XeBit4.3"
+include = ["*"]
+
+[[source]]
+repo    = "SergiioB/Qwen4-35B-A3B-PLE"
+dest    = "Qwen4-35B-A3B-PLE"
+include = ["ngram_int8_row128.bin"]
+
+[env]     # passed to helpers/engine.sh serve
+MODEL_DIR = "{models}/Qwen4-35B-A3B-XeBit4.3"
+PLE_DIR   = "{models}/Qwen4-35B-A3B-PLE"
+PLE_FILE  = "ngram_int8_row128.bin"

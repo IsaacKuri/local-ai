@@ -22,7 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "local-ai"
+from .config import CONFIG_DIR
+
 SETTINGS_FILE = CONFIG_DIR / "settings.json"
 
 DEFAULT_IDLE_MINUTES = 30
@@ -61,20 +62,23 @@ def parse_minutes(text: str) -> int | None:
 @dataclass
 class Settings:
     idle_unload_minutes: int = DEFAULT_IDLE_MINUTES
+    last_preset: str = ""
 
     @classmethod
     def load(cls) -> "Settings":
         try:
             data = json.loads(SETTINGS_FILE.read_text())
             m = int(data.get("idle_unload_minutes", DEFAULT_IDLE_MINUTES))
-            return cls(idle_unload_minutes=m if 0 <= m <= MAX_IDLE_MINUTES else DEFAULT_IDLE_MINUTES)
+            return cls(idle_unload_minutes=m if 0 <= m <= MAX_IDLE_MINUTES else DEFAULT_IDLE_MINUTES,
+                       last_preset=str(data.get("last_preset", "")))
         except (OSError, ValueError, TypeError):
             return cls()
 
     def save(self) -> None:
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         tmp = SETTINGS_FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"idle_unload_minutes": self.idle_unload_minutes}, indent=2) + "\n")
+        tmp.write_text(json.dumps({"idle_unload_minutes": self.idle_unload_minutes,
+                                   "last_preset": self.last_preset}, indent=2) + "\n")
         tmp.replace(SETTINGS_FILE)
 
 

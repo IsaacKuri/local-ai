@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# qwen4/xe-serve/xe-serve.sh — run Qwen4-35B-A3B on an Intel Arc Pro B60 (24 GB)
-# with xe-serve: a dedicated Intel Arc Battlemage engine written directly on
-# Level Zero, with prebuilt Xe2 kernels. No oneAPI, SYCL, Python or PyTorch needed.
+# engines/xe-serve/helpers/engine.sh — xe-serve engine module helper.
+# xe-serve is a dedicated Intel Arc Battlemage engine written directly on Level
+# Zero, with prebuilt Xe2 kernels. No oneAPI, SYCL, Python or PyTorch needed.
 #
-# System dependencies first (sudo):  ../../install-deps.sh base
+# Normally driven by ik-local-ai-cli (which passes ENGINE_SRC, MODELS_DIR,
+# GPU_VENDOR/GPU_ARCH, the preset and the model env). Also usable on its own.
 #
-# Usage:  ./xe-serve.sh <command>
-#   install          clone/update xe-serve into ~/src/xe-serve and build it (no sudo)
-#   download         download the XeBit4.3 checkpoint + INT8 PLE table (~36 GB, resumable)
+# Usage:  ./engine.sh <command>
+#   install [ref]    clone/fetch xe-serve, check out <ref> (release tag, branch or
+#                    commit; default: main) and build it (no sudo)
+#   version          installed version (git describe), exit 1 if not installed
+#   info             ports/paths as KEY=VALUE (used by the CLI)
 #   check            list the Level Zero devices xe-serve sees
 #   serve            run the server in the foreground
 #   start            run the server in a detached tmux session
@@ -15,17 +18,14 @@
 #   restart          stop + start
 #   status           is it running, pid, health
 #   bench            quick end-to-end speed test through the running server
-#   paths            print ports/paths as KEY=VALUE (used by the CLI GUI)
+#   download         download the XeBit4.3 checkpoint + PLE table (resumable)
 #   models [list]    model files, sizes, free disk space
 #   models verify    check every file against Hugging Face (size + sha256)
-#   models move DIR  move the models to DIR (e.g. another disk), leave a symlink
-#   models rm        delete the downloaded models                     (asks first)
-#   uninstall        stop the server, delete the xe-serve checkout/build, the
-#                    ~/.local/bin link, cache and logs; add --models to delete
-#                    the models too                               (asks; -y skips)
+#   uninstall        stop the server and delete the xe-serve checkout/build,
+#                    ~/.local/bin link, cache and logs (models are kept)  (asks; -y skips)
 #
 # Every setting below can be overridden from the environment, e.g.
-#   MAX_SEQ=65536 MTP_K=2 ./xe-serve.sh start
+#   MAX_SEQ=65536 MTP_K=2 ./engine.sh start
 #
 # Sources (Dec 2026):
 #   xe-serve README (1x B60 recipe) .. https://github.com/SergiioB/xe-serve
@@ -37,21 +37,25 @@ set -euo pipefail
 
 # ---------------------------------------------------------------- settings --
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SESSION="${SESSION:-qwen4-xe-serve}"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-# shellcheck source=../../lib/common.sh
+MODULE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+REPO_ROOT="$(cd "$MODULE_DIR/../.." && pwd)"
+# shellcheck source=../../../lib/common.sh
 source "$REPO_ROOT/lib/common.sh"
+SESSION="${SESSION:-ik-xe-serve}"
+LOG_DIR="${LOG_DIR:-$MODULE_DIR/logs}"
 
-XS_DIR="${XS_DIR:-$HOME/src/xe-serve}"            # engine checkout (outside this repo)
-XS_REF="${XS_REF:-main}"
-XS_BIN="${XS_BIN:-$XS_DIR/build/xe-serve}"        # resolved after install, see find_bin
+XS_DIR="${XS_DIR:-$(ik_engine_src xe-serve "$IK_DATA_DIR/engines/xe-serve/src")}"   # checkout + build
+XS_BIN="${XS_BIN:-$XS_DIR/build/xe-serve}"
+GPU_VENDOR="${GPU_VENDOR:-$(ik_gpu vendor)}"
+GPU_ARCH="${GPU_ARCH:-$(ik_gpu arch)}"
 
 # XeBit4.3 is the upstream pick for 10-24 GB cards (16.2 GiB); XeBit4.9 (18.7 GiB)
 # is meant for 24-32 GB cards and leaves little KV room on a B60.
 TIER="${TIER:-XeBit4.3}"
-MODEL_DIR="${MODEL_DIR:-$HOME/models/Qwen4-35B-A3B-$TIER}"   # keep on ext4, NOT /mnt/c
-PLE_DIR="${PLE_DIR:-$HOME/models/Qwen4-35B-A3B-PLE}"
-# INT8 table (19.4 GiB, full precision) needs >= 32 GiB host RAM; WSL has 50 GB.
+MODELS_ROOT="$(ik_models_dir)"
+MODEL_DIR="${MODEL_DIR:-$MODELS_ROOT/Qwen4-35B-A3B-$TIER}"   # keep on ext4, NOT /mnt/c
+PLE_DIR="${PLE_DIR:-$MODELS_ROOT/Qwen4-35B-A3B-PLE}"
+# INT8 table (19.4 GiB, full precision) needs >= 32 GiB host RAM.
 # ngram_lm4_row128.bin (9.5 GiB) is the half-RAM option.
 PLE_FILE="${PLE_FILE:-ngram_int8_row128.bin}"
 
@@ -70,28 +74,42 @@ EXTRA_ARGS="${EXTRA_ARGS:-}"       # anything else, passed through verbatim
 export ZE_ENABLE_ALT_DRIVERS="${ZE_ENABLE_ALT_DRIVERS:-libze_intel_gpu.so.1}"
 
 find_bin() {
-  for b in "$XS_BIN" "$HOME/.local/bin/xe-serve" "$XS_DIR/build/xe-serve" "$XS_DIR/xe-serve"; do
+  for b in "$XS_BIN" "$XS_DIR/build/xe-serve" "$XS_DIR/xe-serve"; do
     [[ -x "$b" ]] && { echo "$b"; return; }
   done
-  die "xe-serve binary not found; run: $0 install"
+  die "xe-serve binary not found in $XS_DIR; install the engine first ($0 install)"
 }
 
 # ---------------------------------------------------------------- commands --
 cmd_install() {
+  local ref="${1:-${XS_REF:-main}}"
   command -v cmake >/dev/null && command -v g++ >/dev/null \
-    || die "needs cmake + g++ + Level Zero: $REPO_ROOT/install-deps.sh base"
+    || die "needs cmake + g++ + Level Zero (dependencies: build-tools, intel-gpu-runtime)"
+  case "$GPU_VENDOR:$GPU_ARCH" in
+    intel:bmg-g21|intel:bmg-g31|:) ;;
+    *) warn "selected GPU is $GPU_VENDOR/$GPU_ARCH: xe-serve kernels are for Battlemage (bmg-g21/g31) only" ;;
+  esac
   if [[ ! -d "$XS_DIR/.git" ]]; then
     log "Cloning xe-serve into $XS_DIR"
+    mkdir -p "$(dirname "$XS_DIR")"
     git clone --filter=blob:none https://github.com/SergiioB/xe-serve.git "$XS_DIR"
   fi
-  git -C "$XS_DIR" fetch --quiet origin
-  git -C "$XS_DIR" checkout --quiet "$XS_REF"
-  git -C "$XS_DIR" pull --quiet --ff-only 2>/dev/null || true
-  log "xe-serve at $(git -C "$XS_DIR" log -1 --format='%h %cs %s')"
+  git -C "$XS_DIR" fetch --quiet --tags --force origin
+  if git -C "$XS_DIR" show-ref --verify --quiet "refs/remotes/origin/$ref"; then
+    git -C "$XS_DIR" checkout --quiet -B "$ref" "origin/$ref"        # branch: track it
+  else
+    git -C "$XS_DIR" -c advice.detachedHead=false checkout --quiet "$ref"   # tag / commit
+  fi
+  log "xe-serve at $(git -C "$XS_DIR" describe --tags --always) ($(git -C "$XS_DIR" log -1 --format='%h %cs %s'))"
   # Upstream installer: downloads the SHA-256-verified Xe2 kernel pack, builds,
   # and symlinks ~/.local/bin/xe-serve. Installs into $HOME only, no sudo.
   (cd "$XS_DIR" && ./install.sh --install-bin)
   log "Installed: $(find_bin)"
+}
+
+cmd_version() {
+  [[ -d "$XS_DIR/.git" && -x "$XS_BIN" ]] || { echo "not installed" >&2; return 1; }
+  git -C "$XS_DIR" describe --tags --always
 }
 
 fetch() {  # fetch <hf-repo> <file> <dest-dir>   (resumable)
@@ -129,8 +147,8 @@ server_args() {
 }
 
 cmd_serve() {
-  [[ -f "$MODEL_DIR/config.json" ]] || die "model missing; run: $0 download"
-  [[ -f "$PLE_DIR/$PLE_FILE" ]]     || die "PLE table missing; run: $0 download"
+  [[ -f "$MODEL_DIR/config.json" ]] || die "model missing: $MODEL_DIR (download it from the CLI: Engines -> xe-serve -> Models)"
+  [[ -f "$PLE_DIR/$PLE_FILE" ]]     || die "PLE table missing: $PLE_DIR/$PLE_FILE (download the model from the CLI)"
   local bin; bin="$(find_bin)"
   mapfile -t args < <(server_args)
   log "$bin ${args[*]}"
@@ -139,13 +157,13 @@ cmd_serve() {
 
 cmd_start() {
   [[ -n "$(gui_pids)" ]] && { gui_owned_note "$(gui_pids)"; exit 1; }
-  server_running && die "already running on port $PORT (./xe-serve.sh status / stop)"
-  local vars; vars="$(env | grep -E '^(TIER|MODEL_DIR|PLE_DIR|PLE_FILE|HOST|PORT|MAX_SEQ|MAX_CONCURRENT|MTP_K|PREFILL_SLICE|KV_QUANT|EXTRA_ARGS|XS_DIR|XS_BIN)=' \
+  server_running && die "already running on port $PORT (./engine.sh status / stop)"
+  local vars; vars="$(env | grep -E '^(TIER|MODEL_DIR|PLE_DIR|PLE_FILE|HOST|PORT|MAX_SEQ|MAX_CONCURRENT|MTP_K|PREFILL_SLICE|KV_QUANT|EXTRA_ARGS|XS_DIR|XS_BIN|MODELS_DIR|GPU_VENDOR|GPU_ARCH)=' \
                       | sed "s/'/'\\\\''/g; s/^\([^=]*\)=\(.*\)$/export \1='\2';/" | tr '\n' ' ' || true)"
-  mkdir -p "$SCRIPT_DIR/logs"
+  mkdir -p "$LOG_DIR"
   tmux new-session -d -s "$SESSION" \
-    "$vars \"$SCRIPT_DIR/xe-serve.sh\" serve 2>&1 | tee \"$SCRIPT_DIR/logs/server.log\""
-  log "Started in tmux session '$SESSION' -> http://$HOST:$PORT/v1  (log: $SCRIPT_DIR/logs/server.log)"
+    "$vars \"$SCRIPT_DIR/engine.sh\" serve 2>&1 | tee \"$LOG_DIR/server.log\""
+  log "Started in tmux session '$SESSION' -> http://$HOST:$PORT/v1  (log: $LOG_DIR/server.log)"
 }
 
 cmd_stop()    { stop_server; }
@@ -187,17 +205,19 @@ for name, prompt, n in [("code", code, 600), ("code", code, 600), ("4K-prompt", 
 PY
 }
 
-cmd_paths() {
+cmd_info() {
   printf '%s\n' "PORT=$PORT" "HOST=$HOST" "SESSION=$SESSION" "ENGINE_DIR=$XS_DIR" \
-    "MODEL_DIRS=$MODEL_DIR:$PLE_DIR" "LOG_FILE=$SCRIPT_DIR/logs/server.log" "MODEL=Qwen4-35B-A3B $TIER"
+    "BIN=$([[ -x "$XS_BIN" ]] && echo "$XS_BIN")" \
+    "MODEL_DIRS=$MODEL_DIR:$PLE_DIR" "LOG_FILE=$LOG_DIR/server.log" "MODEL=Qwen4-35B-A3B $TIER"
 }
+cmd_paths() { cmd_info; }   # old name
 
 # ------------------------------------------------------- storage / removal --
 cmd_models() {
   local sub="${1:-list}"; shift || true
   case "$sub" in
     list)
-      log "Models for qwen4/xe-serve (tier: $TIER, PLE table: $PLE_FILE)"
+      log "Models for xe-serve (tier: $TIER, PLE table: $PLE_FILE)"
       storage_report "$MODEL_DIR" "$PLE_DIR"
       local d
       for d in "$MODEL_DIR" "$PLE_DIR"; do
@@ -208,46 +228,31 @@ cmd_models() {
     verify)
       TIER="$TIER" MODEL_DIR="$MODEL_DIR" PLE_DIR="$PLE_DIR" PLE_FILE="$PLE_FILE" \
         python3 "$SCRIPT_DIR/verify-download.py" --sha ;;
-    move) server_running && die "stop the server first"; move_dirs "${1:-}" "$MODEL_DIR" "$PLE_DIR" ;;
-    rm|remove|delete)
-      server_running && die "stop the server first"
-      local present=()
-      for d in "$MODEL_DIR" "$PLE_DIR"; do [[ -e "$d" ]] && present+=("$d"); done
-      (( ${#present[@]} )) || { log "Nothing to delete"; return; }
-      storage_report "${present[@]}"
-      if confirm "Delete ${present[*]}?"; then
-        for d in "${present[@]}"; do rm_model_dir "$d"; done
-      else log "Kept"; fi ;;
-    *) die "usage: $0 models [list|verify|move <dir>|rm]" ;;
+    *) die "usage: $0 models [list|verify]  (download/delete: ik-local-ai-cli -> Engines)" ;;
   esac
 }
 
 cmd_uninstall() {
-  local with_models=0 a
-  for a in "$@"; do [[ "$a" == --models ]] && with_models=1; done
   local link="$HOME/.local/bin/xe-serve"
-  echo "This removes the qwen4/xe-serve engine:"
+  echo "This removes the xe-serve engine build:"
   echo "  - stops the server (tmux '$SESSION' / port $PORT)"
   echo "  - deletes the xe-serve checkout + build: $XS_DIR"
   echo "  - deletes $link (if it points into $XS_DIR), ~/.cache/xe-serve, ~/.local/share/xe-serve"
-  echo "  - deletes logs: $SCRIPT_DIR/logs"
-  if (( with_models )); then echo "  - deletes models: $MODEL_DIR $PLE_DIR"
-  else echo "  - keeps models: $MODEL_DIR $PLE_DIR  (add --models, or: $0 models rm)"; fi
-  echo "System packages stay; shared with other engines (see $REPO_ROOT/install-deps.sh)."
-  echo "Also remove the Hermes provider if you added one: hermes config unset providers.qwen4-xe-server"
+  echo "  - deletes logs: $LOG_DIR"
+  echo "Models stay in $MODELS_ROOT (delete them from the CLI: Engines -> xe-serve -> Models)."
+  echo "System packages stay; they may be shared with other engines."
   confirm "Continue?" || die "aborted"
-  stop_server
+  stop_server || true
   if [[ -L "$link" && "$(readlink -f "$link")" == "$XS_DIR"/* ]]; then rm -f "$link" && log "Removed $link"; fi
-  safe_rm "$XS_DIR" "$HOME/.cache/xe-serve" "$HOME/.local/share/xe-serve" "$SCRIPT_DIR/logs"
-  if (( with_models )); then rm_model_dir "$MODEL_DIR"; rm_model_dir "$PLE_DIR"; fi
-  log "qwen4/xe-serve uninstalled. Reinstall with: $0 install && $0 download"
+  safe_rm "$XS_DIR" "$HOME/.cache/xe-serve" "$HOME/.local/share/xe-serve" "$LOG_DIR"
+  log "xe-serve uninstalled."
 }
 
 # -y / --yes anywhere on the command line answers every confirmation
 _args=(); for a in "$@"; do case "$a" in -y|--yes) YES=1 ;; *) _args+=("$a") ;; esac; done
 set -- "${_args[@]}"
 case "${1:-}" in
-  install|download|check|serve|start|stop|restart|status|bench|paths|models|uninstall)
+  install|version|info|download|check|serve|start|stop|restart|status|bench|paths|models|uninstall)
      c="$1"; shift; "cmd_$c" "$@" ;;
-  *) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac
