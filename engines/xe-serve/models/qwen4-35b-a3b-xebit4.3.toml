@@ -4,11 +4,19 @@
 [model]
 id          = "qwen4-35b-a3b-xebit4.3"
 name        = "Qwen4-35B-A3B · XeBit4.3 + INT8 n-gram table"
+family      = "Qwen4-35B-A3B"          # base model: model provider ids start with it
+arch        = "qwen4moe"
+params      = "35B-A3B"
+quant       = "XeBit4.3"
+bits        = 4.3
+format      = "safetensors"
+capabilities = ["tools", "reasoning"]  # vision is detected from `vision`
 description = """Upstream pick for 10-24 GB cards: 16.2 GiB checkpoint + 19.4 GiB INT8
 PLE n-gram table held in host RAM (needs >= 32 GiB RAM)."""
 size_gib    = 35.6
 min_vram_gib = 20
 min_ram_gib  = 32
+vision       = ["{models}/Qwen4-35B-A3B-XeBit4.3/qwen4_vision.safetensors"]   # image input (Qwen4 ViT)
 
 [[source]]
 repo    = "SergiioB/Qwen4-35B-A3B-XeBit4.3"   # Hugging Face

@@ -42,7 +42,7 @@ Notes:
 |---|---|---|
 | `ONEAPI_DEVICE_SELECTOR` | `level_zero:<B60 idx>` | Pins the dGPU and skips the iGPU. In WSL the B60 is listed only as `Intel(R) Graphics [0xe211]` and the iGPU as `[0x7d67]`, so the script matches on the PCI id. |
 | `ZE_ENABLE_ALT_DRIVERS` | `libze_intel_gpu.so.1` | **Required in WSL.** Ubuntu's `intel-opencl-icd` also installs `libze-intel-gpu-legacy1` (the Alchemist driver). When the Level Zero loader loads it, `sycl-ls` and llama.cpp segfault. This loads only the current driver. |
-| `SYCL_CACHE_PERSISTENT` | `0` | `1` crashes on Battlemage (intel/llvm#21972). Many guides set it anyway. |
+| `SYCL_CACHE_PERSISTENT` | `0` | `1` crashes on Battlemage [ref: intel-llvm-21972]. Many guides set it anyway. |
 | `ZES_ENABLE_SYSMAN` | `1` | Lets llama.cpp query free VRAM |
 | `GGML_SYCL_MMID_SCHED` | `3` | Runs the MoE experts on the grouped XMX path, the biggest prefill gain |
 | `GGML_SYCL_SPARSE_FA` | `1` | Sparse flash attention; large decode gain past 32K context |
@@ -80,9 +80,8 @@ engines/llama-cpp/helpers/engine.sh start     # tmux "ik-llama-cpp", 127.0.0.1:8
 - **WSL memory setting:** to undo it, delete `C:\Users\<you>\.wslconfig` and run `wsl --shutdown`.
 
 ## Sources
-- WSL config reference: https://learn.microsoft.com/windows/wsl/wsl-config
-- Level Zero over `/dev/dxg`, no Intel Vulkan driver in WSL: https://github.com/microsoft/WSL/issues/12634
-- llama.cpp SYCL env vars: https://github.com/ggml-org/llama.cpp/blob/master/docs/backend/SYCL.md
-- B70 recipe (MMID_SCHED, sparse FA, `-fa` pitfall): https://github.com/kairo-local/b70-qwen4
-- `SYCL_CACHE_PERSISTENT=0` fix: https://github.com/intel/compute-runtime/issues/1078
-- Engram in RAM: https://unsloth.ai/docs/models/qwen4
+In [REFERENCES.MD](REFERENCES.MD), with the date each was referenced:
+[wsl-config](REFERENCES.MD#wsl-config), [wsl-12634](REFERENCES.MD#wsl-12634),
+[llama-cpp-sycl](REFERENCES.MD#llama-cpp-sycl), [b70-qwen4](REFERENCES.MD#b70-qwen4),
+[compute-runtime-1078](REFERENCES.MD#compute-runtime-1078),
+[intel-llvm-21972](REFERENCES.MD#intel-llvm-21972), [unsloth-qwen4](REFERENCES.MD#unsloth-qwen4).

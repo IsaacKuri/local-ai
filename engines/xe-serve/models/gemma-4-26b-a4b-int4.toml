@@ -1,0 +1,32 @@
+# Model manifest (format: engines/README.md). Files download into the models
+# folder chosen in install.sh ({models}, default ~/models).
+
+[model]
+id          = "gemma-4-26b-a4b-int4"
+name        = "Gemma-4-26B-A4B · INT4 G16 (GPTQ)"
+family      = "Gemma-4-26B-A4B"        # base model: model provider ids start with it
+arch        = "gemma4"
+params      = "26B-A4B"
+quant       = "INT4-G16"
+bits        = 4.0
+format      = "safetensors"
+capabilities = ["tools", "reasoning"]  # xe-serve serves Gemma-4 as text only (no vision tower)
+thinking    = "off-by-default"         # reasons only when a request asks for it
+# response_format (json_schema / json_object) on xe-serve 0.14: the grammar lets the model emit
+# whitespace first, and Gemma-4 keeps emitting it until max_tokens. Refused until that is fixed.
+features_off = ["json_schema", "json_object"]
+description = """Google Gemma-4 26B MoE (4B active, 128 experts), quantized by the xe-serve
+author for Xe2 (HF-INT4 group 16, GPTQ). 14.7 GiB, fully resident on a 24 GB
+card; one request at a time (xe-serve batches slots on Qwen4 only)."""
+size_gib    = 14.7
+min_vram_gib = 16
+min_ram_gib  = 16
+
+[[source]]
+repo    = "SergiioB/gemma-4-26B-A4B-it-HF-INT4-G16-GPTQ"   # Hugging Face (Gemma license)
+dest    = "gemma-4-26B-A4B-it-HF-INT4-G16-GPTQ"
+include = ["*"]
+
+[env]     # passed to helpers/engine.sh serve
+MODEL_DIR = "{models}/gemma-4-26B-A4B-it-HF-INT4-G16-GPTQ"
+MAX_ALLOC_MB = "2048"     # 1.38 GiB embedding table > the 1 GiB WSL default (see helpers/engine.sh)

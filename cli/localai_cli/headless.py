@@ -1,11 +1,13 @@
-"""Headless mode: run one preset in the foreground, no UI.
+"""Headless mode: no UI, runs in the foreground.
 
+    ik-local-ai-cli --headless                       model provider only (loads on request)
     ik-local-ai-cli --headless --preset xe-agents [--idle 30m] [--gpu gpu0]
     ik-local-ai-cli --headless --engine xe-serve [--model qwen4-35b-a3b-xebit4.3]
 
-Same behaviour as the UI: the server is bound to this process (Ctrl+C or
-SIGTERM stops it), clients use the engine's normal port through the wake proxy,
-and the model is unloaded after the idle time and reloaded on the next request.
+Same behaviour as the UI: servers are bound to this process (Ctrl+C or SIGTERM
+stops them), the model provider routes requests to the preset they name (see
+provider.py), the engine's own port stays available through the wake proxy, and
+the model is unloaded after the idle time and reloaded on the next request.
 Engine output is mirrored to stdout (--quiet to silence it).
 """
 from __future__ import annotations
@@ -20,7 +22,8 @@ from . import models as mdl
 from . import updates
 from .config import SUPPORTED, Context, Engine, Preset
 from .idle import Settings, fmt_minutes, parse_minutes
-from .server import ServerManager
+from .provider import Controller, MainThreadQueue, catalog, make_router, pick_default
+from .server import ServerManager, port_pid
 from .stats import METRIC_NAMES, parse_prometheus
 
 
@@ -82,15 +85,18 @@ def run(args) -> int:
             say(f"unknown GPU '{args.gpu}' (registered: {', '.join(g.id for g in ctx.gpus) or 'none'})")
             return 2
         ctx.gpu = next(g for g in ctx.gpus if g.id == args.gpu)
-    got = resolve(ctx, args.preset, args.engine, args.model)
-    if isinstance(got, str):
-        say(got)
-        return 2
-    eng, preset = got
-    if err := preflight(ctx, eng, preset, args.force):
-        say(err)
-        return 2
-    idle = Settings.load().idle_unload_minutes
+    preset: Preset | None = None
+    if args.preset or args.engine:
+        got = resolve(ctx, args.preset, args.engine, args.model)
+        if isinstance(got, str):
+            say(got)
+            return 2
+        eng, preset = got
+        if err := preflight(ctx, eng, preset, args.force):
+            say(err)
+            return 2
+    settings = Settings.load()
+    idle = settings.idle_unload_minutes
     if args.idle is not None:
         v = parse_minutes(args.idle)
         if v is None:
@@ -99,25 +105,10 @@ def run(args) -> int:
         idle = v
 
     mgr = ServerManager(ctx)
-    wake_req = threading.Event()
     stopping = threading.Event()
-
-    def wake_blocking() -> str | None:          # proxy thread: ask the main loop to start, then wait
-        deadline = time.time() + 900
-        while time.time() < deadline and not stopping.is_set():
-            ph = mgr.state.phase
-            if ph == "ready":
-                return None
-            if ph == "unloaded":
-                wake_req.set()
-            elif ph == "crashed":
-                return f"the engine exited with code {mgr.state.exit_code} while loading"
-            elif ph == "stopped":
-                return "the server was stopped"
-            time.sleep(0.25)
-        return "shutting down" if stopping.is_set() else "timed out waiting for the model to load"
-
-    mgr.wake_cb = wake_blocking
+    mainq = MainThreadQueue()
+    ctl = Controller(ctx, mgr, start_on_main=lambda p: mainq.call(mgr.start, p), say=say, quitting=stopping.is_set)
+    mgr.wake_cb = lambda: ctl.ensure(mgr.state.preset.id) if mgr.state.preset else "no model selected"
 
     def on_signal(signum, frame) -> None:
         stopping.set()
@@ -125,23 +116,54 @@ def run(args) -> int:
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGHUP, on_signal)
 
-    say(f"GPU {ctx.gpu.label if ctx.gpu else '-'} · engine {eng.name} · preset {preset.id} ({preset.name})")
+    say(f"GPU {ctx.gpu.label if ctx.gpu else '-'}"
+        + (f" · engine {ctx.engines[preset.engine].name} · preset {preset.id} ({preset.name})" if preset else ""))
     say(f"auto-unload: {'off' if not idle else 'after ' + fmt_minutes(idle) + ' without requests'}")
-    err = mgr.start(preset)                     # main thread (PR_SET_PDEATHSIG)
-    if err:
-        say(f"cannot start: {err}")
-        mgr.shutdown()
-        return 1
-    say(f"loading… clients use {mgr.state.url}  (engine log: {mgr.state.log_file})")
 
-    names = METRIC_NAMES.get(eng.metrics, {})
-    log_pos, last_phase, last_metrics = 0, "", 0.0
+    router = None
+    port = ctx.cfg.provider_port
+    if port:
+        other = port_pid(port)
+        if other:
+            say(f"provider port {port} is used by pid {other}: not serving the provider from this process")
+        else:
+            def default_id() -> str | None:
+                if mgr.state.preset:
+                    return mgr.state.preset.id
+                return pick_default(router_entries(), settings.last_preset)
+            router, invalidate = make_router(ctx, mgr, ctl.ensure, default_id, mgr.touch, unload=ctl.unload,
+                                             idle_minutes=lambda: idle or 0)
+            router_entries = router.entries
+            if err := router.start():
+                say(f"provider not available: {err}")
+                router = None
+            else:
+                ids = [e.id for e in router.entries()]
+                say(f"model provider: {router.url}  models: {', '.join(ids) or 'none ready yet'}")
+    if not preset and not router:
+        say("nothing to serve: no --preset/--engine and the provider is off or its port is busy")
+        return 2
+
+    if preset:
+        err = mgr.start(preset)                 # main thread (PR_SET_PDEATHSIG)
+        if err:
+            say(f"cannot start: {err}")
+            mgr.shutdown()
+            if router:
+                router.stop()
+            return 1
+        say(f"loading… clients use {mgr.state.url}  (engine log: {mgr.state.log_file})")
+
+    log_pos, log_path, last_phase, last_metrics = 0, None, "", 0.0
     rc = 0
     try:
         while not stopping.is_set():
+            mainq.run_pending()
             mgr.poll()
             st = mgr.state
             # mirror the engine log
+            if st.log_file != log_path:
+                log_path, log_pos = st.log_file, 0
             if not args.quiet and st.log_file and st.log_file.exists():
                 size = st.log_file.stat().st_size
                 if size < log_pos:
@@ -154,15 +176,18 @@ def run(args) -> int:
                     sys.stdout.flush()
             if st.phase != last_phase:
                 last_phase = st.phase
+                name = st.preset.id if st.preset else "-"
                 if st.phase == "ready":
-                    say(f"ready: {st.url}  (engine pid {st.pid} on port {st.port})")
+                    say(f"ready: {name} on {st.url}  (engine pid {st.pid} on port {st.port})")
                 elif st.phase == "crashed":
-                    say(f"engine exited with code {st.exit_code}; see {st.log_file}")
-                    rc = 1
-                    break
+                    say(f"engine exited with code {st.exit_code} ({name}); see {st.log_file}")
+                    if not router:
+                        rc = 1
+                        break
                 elif st.phase == "unloaded":
-                    say("model unloaded (idle); VRAM freed. The next request loads it again.")
+                    say(f"{name} unloaded (idle); VRAM freed. The next request loads it again.")
             # activity: proxy bytes touch the timer; long prefills move no bytes, so read the gauge
+            names = METRIC_NAMES.get(st.engine.metrics, {}) if st.engine else {}
             if st.phase == "ready" and names and time.time() - last_metrics > 2:
                 last_metrics = time.time()
                 try:
@@ -172,19 +197,18 @@ def run(args) -> int:
                         mgr.touch()
                 except Exception:
                     pass
+            if router and (router.inflight or router.waiting):
+                mgr.touch()
             if idle and st.phase == "ready" and mgr.idle_seconds() >= idle * 60:
-                say(f"no requests for {fmt_minutes(idle)}: unloading")
+                say(f"no requests for {fmt_minutes(idle)}: unloading {st.preset.id if st.preset else ''}")
                 mgr.unload()
-            if wake_req.is_set():
-                wake_req.clear()
-                if mgr.state.phase == "unloaded":
-                    say("request received: loading the model again")
-                    if err := mgr.start(preset):
-                        say(f"reload failed: {err}")
-            time.sleep(0.5)
+            time.sleep(0.2)
     finally:
         say("stopping…")
         stopping.set()
+        mainq.run_pending()
+        if router:
+            router.stop()
         mgr.shutdown()
         say("stopped")
     return rc
@@ -211,6 +235,15 @@ def list_items(what: str) -> int:
                 st = mdl.status(m, ctx.cfg.models_dir)
                 print(f"{e.id:<10} {m.id:<30} {'present' if st.present else 'missing':<8} "
                       f"{mdl.fmt_size(st.size):>10}  {m.name}")
+    elif what == "provider":
+        entries = catalog(ctx)
+        print(f"endpoint: http://127.0.0.1:{ctx.cfg.provider_port}/v1" if ctx.cfg.provider_port else "provider: off")
+        for e in entries:
+            ctxlen = f"{e.context_length // 1024}K" if e.context_length else "-"
+            print(f"  {e.id:<28} {e.engine.id:<10} ctx {ctxlen:<5} slots {e.slots or '-':<2} "
+                  f"{'text+image' if e.vision else 'text only ':<10}  {e.display_name}")
+        if not entries:
+            print("  no models ready: install an engine and download a model (Engines view)")
     else:
         for eng, prof, p in ctx.presets():
             default = "*" if p.id == prof.default_preset else " "

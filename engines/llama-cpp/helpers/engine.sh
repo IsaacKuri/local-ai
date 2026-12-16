@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # engines/llama-cpp/helpers/engine.sh — llama.cpp engine module helper.
 # Builds llama.cpp for the selected GPU's vendor/arch and runs llama-server:
-#   intel  -> SYCL backend (oneAPI), tuned for Battlemage (tested: Arc Pro B60, WSL2)
+#   intel  -> SYCL backend (oneAPI)
 #   nvidia -> CUDA backend (CMAKE_CUDA_ARCHITECTURES from the arch, e.g. sm_89 -> 89)
 #   amd    -> HIP backend (AMDGPU_TARGETS = arch, e.g. gfx1100)
 #
 # Normally driven by ik-local-ai-cli (which passes ENGINE_SRC, MODELS_DIR,
-# GPU_VENDOR/GPU_ARCH, the preset and the model env). Also usable on its own.
+# GPU_VENDOR/GPU_ARCH/GPU_PCI/GPU_NAME, the preset and the model env). Also usable
+# on its own. Card-specific values come from presets, never from this file.
 #
 # Usage:  ./engine.sh <command>
 #   install [ref]    clone/fetch llama.cpp, check out <ref> (release tag like b13209,
@@ -30,15 +31,9 @@
 # Every setting below can be overridden from the environment, e.g.
 #   CTX=131072 ./engine.sh serve
 #
-# Sources for the tuning choices (Dec 2026):
-#   Unsloth Qwen4 guide ........ https://unsloth.ai/docs/models/qwen4
-#   Engram table README ........ https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/main/engram/README.md
-#   llama.cpp SYCL docs ........ https://github.com/ggml-org/llama.cpp/blob/master/docs/backend/SYCL.md
-#   llama.cpp build docs ....... https://github.com/ggml-org/llama.cpp/blob/master/docs/build.md
-#   B70 SYCL recipe ............ https://github.com/kairo-local/b70-qwen4
-#   SYCL vs Vulkan prefill ..... https://github.com/ggml-org/llama.cpp/issues/34375
-#   Dual-B60 MTP results ....... https://gist.github.com/jaredgibb/a4dffd517297c05236a90db4c9a911b0
-#   SYCL_CACHE_PERSISTENT crash  https://github.com/intel/compute-runtime/issues/1078
+# Sources for the tuning choices are in REFERENCES.MD: unsloth-qwen4,
+# unsloth-qwen4-gguf, llama-cpp-sycl, llama-cpp-build, b70-qwen4,
+# llama-cpp-34375, mtp-multi-gpu, compute-runtime-1078.
 set -euo pipefail
 
 # ---------------------------------------------------------------- settings --
@@ -52,6 +47,8 @@ LOG_DIR="${LOG_DIR:-$MODULE_DIR/logs}"
 
 GPU_VENDOR="${GPU_VENDOR:-$(ik_gpu vendor)}"; GPU_VENDOR="${GPU_VENDOR:-intel}"
 GPU_ARCH="${GPU_ARCH:-$(ik_gpu arch)}"
+GPU_PCI="${GPU_PCI:-$(ik_gpu pci)}"     # vendor:device of the selected card
+GPU_NAME="${GPU_NAME:-$(ik_gpu name)}"
 case "$GPU_VENDOR" in
   intel)  BACKEND=sycl ;;
   nvidia) BACKEND=cuda ;;
@@ -68,8 +65,7 @@ SYCL_ARCH="${SYCL_ARCH-auto}"
 
 HF_REPO="${HF_REPO:-unsloth/Qwen4-35B-A3B-GGUF}"
 MODEL_DIR="${MODEL_DIR:-$(ik_models_dir)/Qwen4-35B-A3B-GGUF}"   # keep on ext4, NOT /mnt/c
-# UD-IQ4_XS: Unsloth's pick for 24 GB cards (~21 GB on the GPU).
-# UD-Q3_K_XL: ~3 GB less VRAM, for 128K+ context.
+# Default quant; manifests/presets set QUANT per model and card.
 QUANT="${QUANT:-UD-IQ4_XS}"
 # Engram (20.5B-value n-gram table) lives in system RAM. Q8_0 is ~6% lower KLD
 # than the IQ4_NL table bundled with the quant; costs ~22 GB RAM instead of 11.5.
@@ -77,19 +73,25 @@ ENGRAM="${ENGRAM:-Q8_0}"
 
 HOST="${HOST:-127.0.0.1}"            # never expose an unauthenticated API on 0.0.0.0
 PORT="${PORT:-8080}"
-CTX="${CTX:-65536}"                  # per-slot context; raise if VRAM allows
+CTX="${CTX:-65536}"                  # per-slot context; presets set it per card
 PARALLEL="${PARALLEL:-1}"            # 1 agent = whole cache in one slot; 2 for subagents
 BATCH="${BATCH:-4096}"
-UBATCH="${UBATCH:-2048}"             # 4096 was best for prefill on B70; try if VRAM allows
+UBATCH="${UBATCH:-2048}"             # larger = faster prefill, more VRAM
 KV_TYPE="${KV_TYPE:-q8_0}"           # halves KV vs f16, perplexity unchanged in tests
 MTP="${MTP:-1}"                      # built-in multi-token-prediction draft head
 MTP_DEPTH="${MTP_DEPTH:-2}"          # depth 2 = Unsloth default; 3+ was slower
 REASONING="${REASONING:-on}"         # on = thinking (coding/agents); off = quick replies
 SPARSE_FA="${SPARSE_FA:-1}"          # big decode gain past ~32K context
 THREADS="${THREADS:-8}"              # flat from 8-32 threads in tests
+# Vision: the multimodal projector (Qwen4 ViT, ~0.9 GB) lets the server accept
+# images. Used when the file exists; VISION=0 turns it off (frees its VRAM).
+VISION="${VISION:-1}"
+MMPROJ="${MMPROJ:-mmproj-F16.gguf}"  # F16: BF16 has no fast path on every backend
+MMPROJ_OFFLOAD="${MMPROJ_OFFLOAD:-1}"  # 0 = keep the projector on the CPU (slower image encode)
 
 # ----------------------------------------------------------------- helpers --
 model_file() { echo "$MODEL_DIR/$QUANT/Qwen4-35B-A3B-$QUANT-00001-of-00002.gguf"; }
+mmproj_file() { echo "$MODEL_DIR/mmproj/$MMPROJ"; }   # own folder: deleted with the model
 
 load_oneapi() {
   [[ -f /opt/intel/oneapi/setvars.sh ]] || die "oneAPI not installed (dependency 'oneapi': ik-local-ai-cli -> Engines -> llama-cpp)"
@@ -97,18 +99,21 @@ load_oneapi() {
   set +u; source /opt/intel/oneapi/setvars.sh --force >/dev/null; set -u
   # Ubuntu's intel-opencl-icd pulls in libze-intel-gpu-legacy1 (Alchemist /
   # Gen12 driver). Under WSL the Level Zero loader loads it too and sycl-ls /
-  # llama.cpp segfault. Load only the current driver (handles Xe2 B60 + Xe-LPG iGPU).
+  # llama.cpp segfault. Load only the current driver.
   export ZE_ENABLE_ALT_DRIVERS="${ZE_ENABLE_ALT_DRIVERS:-libze_intel_gpu.so.1}"
 }
 
-# Pick the Level Zero index of the Arc B60. The Core Ultra iGPU also
-# enumerates (as 0x7d67), and in WSL the B60 shows up only by PCI id
-# ("Intel(R) Graphics [0xe211]"); Battlemage ids are 0xe2xx.
+# Level Zero index of the selected card (multi-GPU / iGPU safe). WSL names
+# devices by PCI id ("Intel(R) Graphics [0xe211]"), Linux by model name.
 detect_device() {
-  local idx
-  idx="$(sycl-ls --ignore-device-selectors 2>/dev/null | grep 'level_zero:gpu' \
-          | grep -iE 'B60|B70|\[0xe2[0-9a-f]{2}\]' \
-          | sed -n 's/.*\[level_zero:\([0-9]\+\)\].*/\1/p' | head -1 || true)"
+  local devs idx="" pat
+  devs="$(sycl-ls --ignore-device-selectors 2>/dev/null | grep 'level_zero:gpu' || true)"
+  for pat in "${GPU_PCI:+\[0x${GPU_PCI#*:}\]}" "${GPU_NAME:+${GPU_NAME//[()]/.}}"; do
+    [[ -n "$pat" ]] || continue
+    idx="$(grep -iE -- "$pat" <<<"$devs" | sed -n 's/.*\[level_zero:\([0-9]\+\)\].*/\1/p' | head -1)"
+    [[ -n "$idx" ]] && break
+  done
+  [[ -n "$idx" ]] || warn "selected GPU (${GPU_PCI:-?} ${GPU_NAME:-}) not found by sycl-ls; using device 0"
   echo "${idx:-0}"
 }
 
@@ -116,7 +121,7 @@ runtime_env() {
   [[ "$BACKEND" == sycl ]] || return 0      # CUDA/HIP/Vulkan need no extra environment
   load_oneapi
   export ONEAPI_DEVICE_SELECTOR="${ONEAPI_DEVICE_SELECTOR:-level_zero:$(detect_device)}"
-  export SYCL_CACHE_PERSISTENT=0       # =1 crashes on Battlemage (intel/llvm#21972)
+  export SYCL_CACHE_PERSISTENT=0       # =1 crashes on some Intel GPUs [ref: intel-llvm-21972]
   export ZES_ENABLE_SYSMAN=1           # lets llama.cpp query free VRAM
   export GGML_SYCL_MMID_SCHED=3        # MoE experts down the grouped XMX path: biggest prefill gain
   export GGML_SYCL_SPARSE_FA="$SPARSE_FA"
@@ -138,7 +143,7 @@ cmd_check() {
   load_oneapi
   log "sycl-ls"
   sycl-ls || true
-  log "B60 Level Zero index: $(detect_device)"
+  log "Selected GPU ${GPU_PCI:-?} -> Level Zero index $(detect_device)"
   if [[ -x "$BUILD_DIR/bin/llama-ls-sycl-device" ]]; then
     runtime_env
     log "llama-ls-sycl-device (ONEAPI_DEVICE_SELECTOR=$ONEAPI_DEVICE_SELECTOR)"
@@ -229,6 +234,7 @@ cmd_download() {
     mv -f "$src" "$table"
     touch "$table.engram-$ENGRAM"
   fi
+  [[ -f "$(mmproj_file)" ]] || fetch "$MMPROJ" "$(mmproj_file)"   # vision projector
   log "Model ready: $main_shard"
   du -sh "$MODEL_DIR/$QUANT"
 }
@@ -244,6 +250,10 @@ server_args() {
     --host "$HOST" --port "$PORT"
   )
   [[ "$PARALLEL" -gt 1 ]] && a+=(--no-kv-unified)
+  if [[ "$VISION" != 0 && -f "$(mmproj_file)" ]]; then
+    a+=(--mmproj "$(mmproj_file)")
+    [[ "$MMPROJ_OFFLOAD" == 0 ]] && a+=(--no-mmproj-offload)
+  fi
   if [[ "$MTP" == 1 ]]; then
     a+=(--spec-type draft-mtp --spec-draft-n-max "$MTP_DEPTH"
         --cache-type-k-draft "$KV_TYPE" --cache-type-v-draft "$KV_TYPE")
@@ -262,7 +272,8 @@ cmd_serve() {
   [[ -x "$BUILD_DIR/bin/llama-server" ]] || die "llama-server not built in $BUILD_DIR; install the engine first"
   runtime_env
   mapfile -t args < <(server_args)
-  log "backend=$BACKEND ${ONEAPI_DEVICE_SELECTOR:+ONEAPI_DEVICE_SELECTOR=$ONEAPI_DEVICE_SELECTOR}  CTX=$CTX  PARALLEL=$PARALLEL  MTP=$MTP"
+  log "backend=$BACKEND ${ONEAPI_DEVICE_SELECTOR:+ONEAPI_DEVICE_SELECTOR=$ONEAPI_DEVICE_SELECTOR}  CTX=$CTX  PARALLEL=$PARALLEL  MTP=$MTP  vision=$([[ "$VISION" != 0 && -f "$(mmproj_file)" ]] && echo on || echo off)"
+  [[ "$VISION" != 0 && ! -f "$(mmproj_file)" ]] && warn "no vision projector ($(mmproj_file)): images are rejected. Download the model again to add it."
   log "llama-server ${args[*]}"
   exec "$BUILD_DIR/bin/llama-server" "${args[@]}" "$@"
 }
@@ -270,7 +281,7 @@ cmd_serve() {
 cmd_start() {
   [[ -n "$(gui_pids)" ]] && { gui_owned_note "$(gui_pids)"; exit 1; }
   server_running && die "already running on port $PORT (./engine.sh status / stop)"
-  local vars; vars="$(env | grep -E '^(CTX|PARALLEL|BATCH|UBATCH|KV_TYPE|MTP|MTP_DEPTH|REASONING|SPARSE_FA|QUANT|ENGRAM|PORT|HOST|THREADS|MODEL_DIR|LLAMA_DIR|BUILD_DIR|MODELS_DIR|GPU_VENDOR|GPU_ARCH)=' | sed 's/^/export /; s/$/;/' | tr '\n' ' ' || true)"
+  local vars; vars="$(env | grep -E '^(CTX|PARALLEL|BATCH|UBATCH|KV_TYPE|MTP|MTP_DEPTH|REASONING|SPARSE_FA|QUANT|ENGRAM|VISION|MMPROJ|MMPROJ_OFFLOAD|PORT|HOST|THREADS|MODEL_DIR|LLAMA_DIR|BUILD_DIR|MODELS_DIR|GPU_VENDOR|GPU_ARCH|GPU_PCI|GPU_NAME)=' | sed 's/^/export /; s/$/;/' | tr '\n' ' ' || true)"
   mkdir -p "$LOG_DIR"
   tmux new-session -d -s "$SESSION" \
     "$vars \"$SCRIPT_DIR/engine.sh\" serve 2>&1 | tee \"$LOG_DIR/server.log\""
@@ -316,13 +327,13 @@ cmd_models() {
       # Shard 1 must match Hugging Face byte for byte (size + sha256). Shard 2
       # is the engram table re-stamped by set_split.py (3 header ints changed),
       # so it is checked by size against the engram file it came from.
-      python3 - "$HF_REPO" "$MODEL_DIR" "$QUANT" "$ENGRAM" <<'PY'
+      MMPROJ="$MMPROJ" python3 - "$HF_REPO" "$MODEL_DIR" "$QUANT" "$ENGRAM" <<'PY'
 import hashlib, json, os, sys, urllib.request
 repo, d, quant, engram = sys.argv[1:]
 def tree(path):
     return {f["path"]: f for f in json.load(urllib.request.urlopen(
         f"https://huggingface.co/api/models/{repo}/tree/main/{path}"))}
-q, e = tree(quant), tree("engram")
+q, e, top = tree(quant), tree("engram"), tree("")
 s1 = f"{quant}/Qwen4-35B-A3B-{quant}-00001-of-00002.gguf"
 s2 = f"{quant}/Qwen4-35B-A3B-{quant}-00002-of-00002.gguf"
 bad = 0
@@ -337,6 +348,12 @@ for rel, ref, use_sha in ((s1, q[s1], True), (s2, e[f"engram/Qwen4-35B-A3B-engra
         st = "OK+sha256" if h.hexdigest() == ref["lfs"]["oid"] else "SHA-MISMATCH"
     bad += not st.startswith("OK")
     print(f"{st:14s} {os.path.getsize(p)/2**30:6.2f} GiB  {rel}")
+mm = os.environ.get("MMPROJ", "mmproj-F16.gguf"); p = os.path.join(d, "mmproj", mm)
+if mm in top and os.path.exists(p):
+    st = "OK" if os.path.getsize(p) == top[mm]["size"] else "SIZE-MISMATCH"; bad += st != "OK"
+    print(f"{st:14s} {os.path.getsize(p)/2**30:6.2f} GiB  {mm} (vision)")
+else:
+    print(f"absent         {mm} (vision: images are rejected without it)")
 print("ALL GOOD" if not bad else f"{bad} PROBLEM(S)"); sys.exit(1 if bad else 0)
 PY
       ;;

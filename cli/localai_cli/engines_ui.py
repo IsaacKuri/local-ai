@@ -20,7 +20,7 @@ from textual import work
 from . import models as mdl
 from . import updates
 from .updates import EngineState
-from .config import EXPERIMENTAL, SUPPORTED, DepSpec, Engine, Preset
+from .config import EXPERIMENTAL, SUPPORTED, DepSpec, Engine
 from .screens import ConfirmScreen, PickScreen
 
 SUPPORT_STYLE = {SUPPORTED: ("✓ supported", "green"), EXPERIMENTAL: ("⚠ experimental", "yellow"),
@@ -221,7 +221,8 @@ class EnginesMixin:
         elif act == "custom":
             prof = eng.profile_for(self.ctx.gpu)
             if not prof:
-                t.append("No GPU profile matches the selected GPU. Copy\n"
+                t.append("No GPU profile matches the selected GPU. Add the card header\n"
+                         "gpu-db/cards/<card>.toml (from _template.toml), then copy\n"
                          "engines/_template.gpu-profile.toml to\n"
                          f"engines/{eng.id}/gpu-profiles/<card>/_default.toml to add one.", style="yellow")
             else:
@@ -246,7 +247,7 @@ class EnginesMixin:
             self.refresh_engines(releases=True, force=True)
             return
         if oid == "eng-act:gpus":
-            self.run_in_terminal(f"Detect GPUs", [[str(self.repo_root / "install.sh"), "gpus"]], after=self.reload_context)
+            self.run_in_terminal("Detect GPUs", [[str(self.repo_root / "install.sh"), "gpus"]], after=self.reload_context)
             return
         _, eid, act = oid.split(":", 2)
         eng = self.ctx.engines[eid]

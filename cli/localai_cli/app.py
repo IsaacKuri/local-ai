@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import signal
+import threading
 import time
 from pathlib import Path
 
@@ -28,7 +29,8 @@ from .engines_ui import SUPPORT_STYLE, EngineInfo, EnginesMixin
 from .idle import Settings, fmt_minutes
 from .jobs import JobRunner
 from .screens import MODAL_CSS, ConfirmScreen, IdleScreen, LogScreen
-from .server import ServerManager
+from .provider import Controller, make_router
+from .server import ServerManager, port_pid
 from .stats import HISTORY, StatsCollector
 from .storage import collect, human
 
@@ -161,8 +163,10 @@ class LocalAIApp(EnginesMixin, App):
         self.ctx = Context()
         self.manager = ServerManager(self.ctx)
         self.manager.wake_cb = self._wake_blocking
+        self._ui_thread = threading.get_ident()   # the app runs on the thread that built it
         self.jobs = JobRunner()
-        self.jobs.on_change = lambda job: self.call_from_thread(self._job_changed, job)
+        # job callbacks come from the UI thread (job start) and from the job's own thread (job end)
+        self.jobs.on_change = lambda job: self._on_ui(self._job_changed, job)
         self.settings = Settings.load()
         self._unloading = False
         self.stats = StatsCollector(self.manager, self.ctx.vram_gib)
@@ -174,6 +178,16 @@ class LocalAIApp(EnginesMixin, App):
         self._engines_built_for: tuple | None = None
         self.engine_info: dict[str, EngineInfo] = {}
         self._told_updates = False
+        # model provider (provider.py): one endpoint, loads the requested preset
+        self.router = None
+        self.provider_note = ""
+        self.provider_models: list = []
+        self._provider_scan_at = 0.0
+        self._invalidate_catalog = lambda: None
+        self.ctl = Controller(self.ctx, self.manager,
+                              start_on_main=lambda p: self._on_ui(self._provider_start, p),
+                              say=lambda m: self._on_ui(self.notify, m, timeout=8),
+                              quitting=lambda: self._quitting)
 
     # ------------------------------------------------------------ lifecycle --
     def on_mount(self) -> None:
@@ -182,6 +196,7 @@ class LocalAIApp(EnginesMixin, App):
             signal.signal(sig, self._on_signal)
         self._pick_default_preset(getattr(self.args, "preset", None))
         self.stats.start()
+        self._start_provider()
         self.set_interval(1.0, self.tick)
         self.refresh_engines(releases=True)
         for w in self.ctx.warnings:
@@ -189,13 +204,61 @@ class LocalAIApp(EnginesMixin, App):
         if not self.ctx.cfg.exists:
             self.notify("No ~/.config/ik-local-ai/config.toml: run ./install.sh first", severity="warning", timeout=15)
 
+    def _start_provider(self) -> None:
+        port = self.ctx.cfg.provider_port
+        if not port:
+            self.provider_note = "off ([provider] port = 0 in config.toml)"
+            return
+        other = port_pid(port)
+        if other:
+            self.provider_note = (f"port {port} is served by another ik-local-ai-cli (pid {other}), e.g. the "
+                                  "background service: systemctl --user stop ik-local-ai")
+            self.notify(f"Model provider: {self.provider_note}", severity="warning", timeout=12)
+            return
+        self.router, self._invalidate_catalog = make_router(
+            self.ctx, self.manager, self.ctl.ensure, default_id=lambda: self.selected.id if self.selected else None,
+            on_activity=self.manager.touch, unload=self.ctl.unload,
+            idle_minutes=lambda: self.settings.idle_unload_minutes)
+        if err := self.router.start():
+            self.provider_note = err
+            self.router = None
+            self.notify(f"Model provider not available: {err}", severity="error", timeout=12)
+
+    def _provider_start(self, p: Preset) -> str | None:
+        """Main thread: load a preset because a provider request asked for it."""
+        err = self.manager.start(p)
+        if err:
+            self.notify(f"Provider could not load {p.name}: {err}", severity="error", timeout=10)
+            return err
+        self.selected = p
+        self.settings.last_preset = p.id
+        try:
+            self.settings.save()
+        except OSError:
+            pass
+        self.stats.reset_rates()
+        self._menu_built_for = None
+        self.notify(f"Provider request: loading {p.name}…", timeout=8)
+        self.tick()
+        return None
+
+    @work(thread=True, exclusive=True, group="provider")
+    def _scan_provider(self) -> None:
+        if self.router:
+            models = self.router.entries()
+            self.call_from_thread(setattr, self, "provider_models", models)
+
     def _on_signal(self, signum, frame) -> None:   # terminal closed / killed: stop our server
+        if self.router:
+            self.router.stop()
         self.jobs.cancel_all()
         self.manager.shutdown()
         self.stats.stop()
         os._exit(0)
 
     def on_unmount(self) -> None:
+        if self.router:
+            self.router.stop()
         self.jobs.cancel_all()
         self.manager.shutdown()
         self.stats.stop()
@@ -225,6 +288,8 @@ class LocalAIApp(EnginesMixin, App):
         """Re-read config, GPU registry and engine modules (after edits / installer)."""
         self.ctx.reload()
         self.manager.clear_cache()
+        self._invalidate_catalog()
+        self._provider_scan_at = 0.0
         self.stats.vram_total_gib = self.ctx.vram_gib
         self._pick_default_preset()
         self._menu_built_for = self._engines_built_for = None
@@ -233,6 +298,12 @@ class LocalAIApp(EnginesMixin, App):
             self.notify(w, severity="warning", timeout=10)
         self.refresh_engines(releases=False)
 
+    def _on_ui(self, fn, *args, **kwargs):
+        """Run fn on the UI thread from any thread. call_from_thread raises when already on it."""
+        if threading.get_ident() == self._ui_thread:
+            return fn(*args, **kwargs)
+        return self.call_from_thread(fn, *args, **kwargs)
+
     def _job_changed(self, job) -> None:
         self._engines_built_for = None
         if job.status == "ok":
@@ -240,6 +311,8 @@ class LocalAIApp(EnginesMixin, App):
         elif job.status in ("failed", "cancelled"):
             self.notify(f"{job.engine}: {job.title} {job.status}: {job.message}", severity="error", timeout=15)
         if job.status != "running":
+            self._invalidate_catalog()
+            self._provider_scan_at = 0.0
             self.storage = None
             self.manager.clear_cache()
             self.refresh_engines(releases=False)
@@ -394,9 +467,10 @@ class LocalAIApp(EnginesMixin, App):
         st = self.manager.state
         if not st.owned:
             return
-        snap, proxy = self.stats.snap, self.manager.proxy
+        snap, proxy, router = self.stats.snap, self.manager.proxy, self.router
         if st.phase in ("starting", "ready") and (snap.running > 0 or snap.waiting > 0 or snap.activity != "idle"
-                                                 or (proxy and proxy.waiting)):
+                                                 or (proxy and proxy.waiting)
+                                                 or (router and (router.inflight or router.waiting))):
             self.manager.touch()
         m = self.settings.idle_unload_minutes
         if m and st.phase == "ready" and not self._unloading and self.manager.idle_seconds() >= m * 60:
@@ -449,6 +523,9 @@ class LocalAIApp(EnginesMixin, App):
     # ---------------------------------------------------------------- tick --
     def tick(self) -> None:
         self._check_idle()
+        if self.router and time.time() - self._provider_scan_at > 15:
+            self._provider_scan_at = time.time()
+            self._scan_provider()
         if not isinstance(self.screen, MainScreen):
             return
         scr = self.screen
@@ -462,7 +539,14 @@ class LocalAIApp(EnginesMixin, App):
             (f"{st.engine.name}\n" if st.engine else ""),
             (f"{st.url}\n" if st.url else "", "underline"),
             ("\nGPU\n", "bold"), f"{gpu.name if gpu else 'none'}\n", (f"{gpu.vendor}/{gpu.arch}\n" if gpu else "", "dim"),
-            ("\nPreset\n", "bold"), (f"{self.selected.name}" if self.selected else "—", "dim"))
+            ("\nPreset\n", "bold"), (f"{self.selected.name}" if self.selected else "—", "dim"),
+            ("\n\nModel provider\n", "bold"),
+            (f"{self.router.url}\n" if self.router else "", "underline"),
+            (f"{len(self.provider_models)} models" if self.router else "not served here", "dim"))
+        r = self.router
+        if r and (r.waiting or r.swapping):
+            side.append(f"\n{r.waiting} request(s) waiting for a model" + (" · switching" if r.swapping else ""),
+                        style="yellow")
         for j in self.jobs.active():
             pct = f" {j.progress * 100:.0f}%" if j.progress is not None else ""
             side.append(f"\n\n⚙ {j.engine}: {j.title}{pct}", style="yellow")
@@ -606,7 +690,8 @@ class LocalAIApp(EnginesMixin, App):
         presets = self.ctx.presets()
         key = (self.ctx.gpu.id if self.ctx.gpu else None, self.selected.id if self.selected else None,
                running, unloaded, st.phase == "ready" and st.owned, len(presets), self.settings.idle_unload_minutes,
-               tuple((e, bool(i.version)) for e, i in self.engine_info.items()), len(self.ctx.gpus))
+               tuple((e, bool(i.version)) for e, i in self.engine_info.items()), len(self.ctx.gpus),
+               len(self.provider_models), bool(self.router))
         if key != self._menu_built_for:
             self._menu_built_for = key
             hl = menu.highlighted
@@ -624,6 +709,9 @@ class LocalAIApp(EnginesMixin, App):
                        id="act:unload", disabled=not (st.phase == "ready" and st.owned)),
                 Option(Text.assemble(("⏲  Auto-unload when idle: ", "bold"),
                                      fmt_minutes(self.settings.idle_unload_minutes)), id="act:idle"),
+                Option(Text.assemble(("⇄  Model provider: ", "bold"),
+                                     f"{len(self.provider_models)} models" if self.router else "not served here"),
+                       id="act:provider"),
             ]
             if len(self.ctx.gpus) > 1:
                 opts.append(Option(Text(f"⌖  GPU: {self.ctx.gpu.label}  (Enter to switch)"), id="act:gpu"))
@@ -663,6 +751,10 @@ class LocalAIApp(EnginesMixin, App):
             p = found[2] if found else p
         st = self.manager.state
         t = Text()
+        if oid == "act:provider":
+            self._provider_detail(t, st)
+            scr.query_one("#server-detail", Static).update(t)
+            return
         if oid in ("act:idle", "act:unload"):
             m = self.settings.idle_unload_minutes
             t.append("Auto-unload when idle\n", style="bold")
@@ -716,6 +808,36 @@ class LocalAIApp(EnginesMixin, App):
             t.append("\n  running a different preset — choose Restart to apply the selection", style="yellow")
         scr.query_one("#server-detail", Static).update(t)
 
+    def _provider_detail(self, t: Text, st) -> None:
+        r = self.router
+        t.append("Model provider\n", style="bold")
+        if not r:
+            t.append(f"  not served by this window: {self.provider_note}\n", style="yellow")
+            return
+        t.append(f"{r.url}\n", style="bold underline")
+        t.append(f"requests {r.requests} · switches {r.switches} · running {r.inflight} · waiting {r.waiting}\n",
+                 style="dim")
+        if r.last_error:
+            t.append(f"  last error: {r.last_error}\n", style="red")
+        t.append("\nModels (ready presets)\n", style="bold")
+        loaded = st.preset.id if st.owned and st.preset else None
+        for e in self.provider_models:
+            mark, style = ("●", "green") if e.preset.id == loaded and st.phase == "ready" else \
+                          ("◐", "yellow") if e.preset.id == loaded else ("○", "")
+            t.append(f"{mark} {e.id}\n", style=style or "bold")
+            t.append(f"  {e.preset.name}\n", style="dim")
+            t.append(f"  {e.base_model or e.model_name} · {e.engine.name}")
+            t.append(" · text+image" if e.vision else " · text only", style="" if e.vision else "yellow")
+            if e.support != "supported":
+                t.append(f"  ({e.support})", style="yellow")
+            t.append("\n")
+        if not self.provider_models:
+            t.append("  none yet: Engines → install an engine and download a model\n", style="yellow")
+        t.append("\nClients send \"model\": \"<id>\" to the endpoint. A request for a model that isn't "
+                 "loaded waits for running requests to finish, then the loaded model is swapped (one model "
+                 "fits the GPU at a time). Only installed engines with downloaded models are listed. "
+                 "Enter: rescan.", style="dim")
+
     @on(OptionList.OptionHighlighted, "#server-menu")
     def _menu_highlight(self, ev) -> None:
         if isinstance(self.screen, MainScreen):
@@ -739,6 +861,10 @@ class LocalAIApp(EnginesMixin, App):
             self.restart_server()
         elif oid == "act:gpu":
             self.switch_gpu()
+        elif oid == "act:provider":
+            self._invalidate_catalog()
+            self._provider_scan_at = 0.0
+            self.notify("Rescanning the models the provider offers…")
         elif oid.startswith("preset:"):
             found = self.ctx.find_preset(oid.split(":", 1)[1])
             if found:

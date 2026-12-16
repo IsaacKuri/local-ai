@@ -1,13 +1,7 @@
 # engines/llama-cpp/gpu-profiles/intel-arc-pro-b60/_default.toml
 # CURATED presets (do not edit; see _custom.toml for your own).
 
-[profile]
-name          = "Intel Arc Pro B60"
-vendor        = "intel"
-archs         = ["bmg-g21"]
-pci_ids       = ["8086:e211"]
-vram_gib      = 24
-bandwidth_gbs = 456
+[profile]   # card facts: gpu-db/cards/intel-arc-pro-b60.toml
 default_preset = "llama-agent"
 
 [[preset]]

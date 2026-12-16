@@ -1,10 +1,11 @@
 # gpu-db/known-gpus.tsv — exact PCI ids -> architecture. Tab separated.
 # Used by install.sh (lib/gpu.sh) and the CLI to fill ~/.config/ik-local-ai/gpus.toml.
-# Ids not listed here fall back to the family rules in lib/gpu.sh and the user
+# Ids not listed here fall back to gpu-db/pci-families.tsv and the user
 # confirms the architecture in the installer. Add a line when you verify a card
 # (Windows: Device Manager -> Hardware Ids, VEN_xxxx&DEV_xxxx; Linux: lspci -nn).
+# card = gpu-db/cards/<card>.toml (and engines/*/gpu-profiles/<card>/), or "-".
 #
-# vendor_id	device_id	vendor	arch	family	kind	vram_gib	name	profile
+# vendor_id	device_id	vendor	arch	family	kind	vram_gib	name	card
 8086	e211	intel	bmg-g21	xe2-battlemage	discrete	24	Intel Arc Pro B60	intel-arc-pro-b60
 8086	e212	intel	bmg-g21	xe2-battlemage	discrete	16	Intel Arc Pro B50	-
 8086	e20b	intel	bmg-g21	xe2-battlemage	discrete	12	Intel Arc B580	-

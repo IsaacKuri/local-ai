@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # engines/xe-serve/helpers/engine.sh — xe-serve engine module helper.
-# xe-serve is a dedicated Intel Arc Battlemage engine written directly on Level
-# Zero, with prebuilt Xe2 kernels. No oneAPI, SYCL, Python or PyTorch needed.
+# xe-serve: an Intel Arc Battlemage (Xe2) engine written directly on Level Zero,
+# with prebuilt kernels. No oneAPI, SYCL, Python or PyTorch needed.
 #
 # Normally driven by ik-local-ai-cli (which passes ENGINE_SRC, MODELS_DIR,
-# GPU_VENDOR/GPU_ARCH, the preset and the model env). Also usable on its own.
+# GPU_VENDOR/GPU_ARCH/GPU_PCI, the preset and the model env). Also usable on its
+# own. Card-specific values come from presets, never from this file.
 #
 # Usage:  ./engine.sh <command>
 #   install [ref]    clone/fetch xe-serve, check out <ref> (release tag, branch or
@@ -13,6 +14,7 @@
 #   info             ports/paths as KEY=VALUE (used by the CLI)
 #   check            list the Level Zero devices xe-serve sees
 #   serve            run the server in the foreground
+#   args             print the xe-serve command line serve would run
 #   start            run the server in a detached tmux session
 #   stop             stop the server (tmux session or anything on $PORT)
 #   restart          stop + start
@@ -26,13 +28,15 @@
 #
 # Every setting below can be overridden from the environment, e.g.
 #   MAX_SEQ=65536 MTP_K=2 ./engine.sh start
+#   MODEL_DIR=~/models/Inkling-2-Mini DSPARK=5 MAX_SEQ=65536 ./engine.sh start
 #
-# Sources (Dec 2026):
-#   xe-serve README (1x B60 recipe) .. https://github.com/SergiioB/xe-serve
-#   B60 measurements ................. https://github.com/SergiioB/xe-serve/blob/main/docs/BENCHMARKS.md
-#   CLI flags ........................ https://github.com/SergiioB/xe-serve/blob/main/docs/CLI-REFERENCE.md
-#   Checkpoint (XeBit4.3, 10-24 GB) .. https://huggingface.co/SergiioB/Qwen4-35B-A3B-XeBit4.3
-#   PLE n-gram table + 1207 MTP ...... https://huggingface.co/SergiioB/Qwen4-35B-A3B-PLE
+# The model family comes from MODEL_DIR/config.json (model_type). Qwen4 gets the
+# n-gram (PLE) table, MTP, prefill slicing and multi-slot batching; the other
+# families xe-serve runs (Gemma-4, Inkling-2, ...) are served one request at a
+# time with their own drafter (SUFFIX_DRAFT, DSPARK, DFLASH).
+#
+# Sources are in REFERENCES.MD: xe-serve, xe-serve-benchmarks, xe-serve-cli,
+# xebit-qwen4, qwen4-ple, and our measurements m-gemma4 and m-inkling2-*.
 set -euo pipefail
 
 # ---------------------------------------------------------------- settings --
@@ -48,9 +52,11 @@ XS_DIR="${XS_DIR:-$(ik_engine_src xe-serve "$IK_DATA_DIR/engines/xe-serve/src")}
 XS_BIN="${XS_BIN:-$XS_DIR/build/xe-serve}"
 GPU_VENDOR="${GPU_VENDOR:-$(ik_gpu vendor)}"
 GPU_ARCH="${GPU_ARCH:-$(ik_gpu arch)}"
+GPU_PCI="${GPU_PCI:-$(ik_gpu pci)}"     # vendor:device of the selected card
+# Device index; empty = the one whose PCI id matches GPU_PCI (multi-GPU / iGPU safe)
+DEVICE="${DEVICE:-}"
 
-# XeBit4.3 is the upstream pick for 10-24 GB cards (16.2 GiB); XeBit4.9 (18.7 GiB)
-# is meant for 24-32 GB cards and leaves little KV room on a B60.
+# Default Qwen4 checkpoint; manifests set TIER per model.
 TIER="${TIER:-XeBit4.3}"
 MODELS_ROOT="$(ik_models_dir)"
 MODEL_DIR="${MODEL_DIR:-$MODELS_ROOT/Qwen4-35B-A3B-$TIER}"   # keep on ext4, NOT /mnt/c
@@ -61,17 +67,48 @@ PLE_FILE="${PLE_FILE:-ngram_int8_row128.bin}"
 
 HOST="${HOST:-127.0.0.1}"          # never expose an unauthenticated API on 0.0.0.0
 PORT="${PORT:-18742}"              # uncommon: below ephemeral ranges, outside Hyper-V exclusions
-MAX_SEQ="${MAX_SEQ:-131072}"       # upstream B60 recipe
-MAX_CONCURRENT="${MAX_CONCURRENT:-4}"   # agent + subagents share the card; 1 = single stream
-MTP_K="${MTP_K:-3}"                # native MTP draft depth (upstream B60 recipe)
-PREFILL_SLICE="${PREFILL_SLICE:-2}"     # interleave decode between prefill slices (smooth concurrency)
-KV_QUANT="${KV_QUANT:-}"           # empty = engine default; int8 / k8v4 for longer context
+MAX_SEQ="${MAX_SEQ:-131072}"       # presets set it per card
+# Qwen4 only (defaults below apply to Qwen4; other families reject or ignore them):
+MAX_CONCURRENT="${MAX_CONCURRENT:-}"    # Qwen4 default 4: agent + subagents share the card; 1 = single stream
+MTP_K="${MTP_K:-}"                 # Qwen4 default 3: native MTP draft depth
+PREFILL_SLICE="${PREFILL_SLICE:-}"      # Qwen4 default 2: interleave decode between prefill slices
+KV_QUANT="${KV_QUANT:-}"           # empty = engine default; int8 / k8v4 for longer context (Qwen4)
+# Other families:
+KV_DTYPE="${KV_DTYPE:-}"           # Gemma-4 KV layout: bf16 | bf16-shared | int8-shared
+SUFFIX_DRAFT="${SUFFIX_DRAFT:-}"   # exact n-gram suffix drafting depth (Gemma-4: 4, upstream recipe)
+DSPARK="${DSPARK:-}"               # Inkling-2 built-in DSpark drafter depth (upstream recipe: 5)
+DFLASH="${DFLASH:-}"               # DFlash drafter directory (dense Gemma-4 12B)
+DFLASH_K="${DFLASH_K:-}"
 EXTRA_ARGS="${EXTRA_ARGS:-}"       # anything else, passed through verbatim
+# Largest single GPU buffer, in MiB. Under WSL the driver reports 1024 MiB, and
+# xe-serve refuses a bigger tensor before trying (Gemma-4 26B's embedding table is
+# 1.38 GiB). The compute runtime's OverrideMaxMemAllocSizeMb debug key raises it;
+# keep it below 4096 (the stateful-addressing limit). Empty = driver default.
+MAX_ALLOC_MB="${MAX_ALLOC_MB:-}"
+if [[ -n "$MAX_ALLOC_MB" ]]; then
+  export NEOReadDebugKeys=1 OverrideMaxMemAllocSizeMb="$MAX_ALLOC_MB"
+fi
 
 # ----------------------------------------------------------------- helpers --
 # WSL: Ubuntu's intel-opencl-icd also installs the legacy (Alchemist) Level
 # Zero driver, which crashes the loader under WSL. Load only the current driver.
 export ZE_ENABLE_ALT_DRIVERS="${ZE_ENABLE_ALT_DRIVERS:-libze_intel_gpu.so.1}"
+
+# model_type from config.json: qwen4_moe, gemma4, inkling2_loop, ...
+model_type() {
+  python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("model_type",""))' \
+    "$MODEL_DIR/config.json" 2>/dev/null || true
+}
+# Qwen4 (also when the model isn't downloaded yet: the default MODEL_DIR is Qwen4)
+is_qwen4() { local t; t="$(model_type)"; [[ "$t" == qwen4* || -z "$t" ]]; }
+
+# DEVICE, or the --list-devices index whose pci= matches GPU_PCI ("[0] ... | pci=0xe211 | ...").
+device_index() {
+  [[ -n "$DEVICE" ]] && { echo "$DEVICE"; return; }
+  [[ -n "$GPU_PCI" ]] || return 0
+  "$(find_bin)" --list-devices 2>/dev/null \
+    | sed -n "s/^ *\[\([0-9]\+\)\].*pci=0x${GPU_PCI#*:}\b.*/\1/Ip" | head -1
+}
 
 find_bin() {
   for b in "$XS_BIN" "$XS_DIR/build/xe-serve" "$XS_DIR/xe-serve"; do
@@ -133,32 +170,46 @@ cmd_download() {
 cmd_check() { "$(find_bin)" --list-devices; free -g; }
 
 server_args() {
-  local -a a=(
-    serve --model "$MODEL_DIR"
-    --ngram-table "$PLE_DIR/$PLE_FILE"
-    --max-seq "$MAX_SEQ" --max-concurrent "$MAX_CONCURRENT"
-    --mtp-k "$MTP_K" --prefill-layer-slice "$PREFILL_SLICE"
-    --host "$HOST" --port "$PORT"
-  )
+  local -a a=(serve --model "$MODEL_DIR" --max-seq "$MAX_SEQ" --host "$HOST" --port "$PORT")
+  if is_qwen4; then
+    a+=(--ngram-table "$PLE_DIR/$PLE_FILE"
+        --max-concurrent "${MAX_CONCURRENT:-4}" --mtp-k "${MTP_K:-3}"
+        --prefill-layer-slice "${PREFILL_SLICE:-2}")
+  else
+    [[ -n "$MAX_CONCURRENT" ]] && a+=(--max-concurrent "$MAX_CONCURRENT")
+    [[ -n "$MTP_K" ]] && a+=(--mtp-k "$MTP_K")
+    [[ -n "$PREFILL_SLICE" && "$PREFILL_SLICE" != 0 ]] && a+=(--prefill-layer-slice "$PREFILL_SLICE")
+  fi
   [[ -n "$KV_QUANT" ]] && a+=(--kv-quant "$KV_QUANT")
+  [[ -n "$KV_DTYPE" ]] && a+=(--kv-dtype "$KV_DTYPE")
+  [[ -n "$SUFFIX_DRAFT" && "$SUFFIX_DRAFT" != 0 ]] && a+=(--suffix-draft "$SUFFIX_DRAFT")
+  [[ -n "$DSPARK" && "$DSPARK" != 0 ]] && a+=(--dspark "$DSPARK")
+  [[ -n "$DFLASH" ]] && a+=(--dflash "$DFLASH")
+  [[ -n "$DFLASH_K" ]] && a+=(--dflash-k "$DFLASH_K")
   # shellcheck disable=SC2206
   [[ -n "$EXTRA_ARGS" ]] && a+=($EXTRA_ARGS)
+  local dev; dev="$(device_index)"
+  [[ -n "$dev" ]] && a+=(--device "$dev")
   printf '%s\n' "${a[@]}"
 }
 
 cmd_serve() {
   [[ -f "$MODEL_DIR/config.json" ]] || die "model missing: $MODEL_DIR (download it from the CLI: Engines -> xe-serve -> Models)"
-  [[ -f "$PLE_DIR/$PLE_FILE" ]]     || die "PLE table missing: $PLE_DIR/$PLE_FILE (download the model from the CLI)"
+  if is_qwen4; then
+    [[ -f "$PLE_DIR/$PLE_FILE" ]] || die "PLE table missing: $PLE_DIR/$PLE_FILE (download the model from the CLI)"
+  fi
   local bin; bin="$(find_bin)"
   mapfile -t args < <(server_args)
   log "$bin ${args[*]}"
   exec "$bin" "${args[@]}" "$@"
 }
 
+cmd_args() { echo "$(find_bin) $(server_args | tr '\n' ' ')"; }
+
 cmd_start() {
   [[ -n "$(gui_pids)" ]] && { gui_owned_note "$(gui_pids)"; exit 1; }
   server_running && die "already running on port $PORT (./engine.sh status / stop)"
-  local vars; vars="$(env | grep -E '^(TIER|MODEL_DIR|PLE_DIR|PLE_FILE|HOST|PORT|MAX_SEQ|MAX_CONCURRENT|MTP_K|PREFILL_SLICE|KV_QUANT|EXTRA_ARGS|XS_DIR|XS_BIN|MODELS_DIR|GPU_VENDOR|GPU_ARCH)=' \
+  local vars; vars="$(env | grep -E '^(TIER|MODEL_DIR|PLE_DIR|PLE_FILE|HOST|PORT|MAX_SEQ|MAX_CONCURRENT|MTP_K|PREFILL_SLICE|KV_QUANT|KV_DTYPE|SUFFIX_DRAFT|DSPARK|DFLASH|DFLASH_K|MAX_ALLOC_MB|EXTRA_ARGS|XS_DIR|XS_BIN|MODELS_DIR|GPU_VENDOR|GPU_ARCH|GPU_PCI|DEVICE)=' \
                       | sed "s/'/'\\\\''/g; s/^\([^=]*\)=\(.*\)$/export \1='\2';/" | tr '\n' ' ' || true)"
   mkdir -p "$LOG_DIR"
   tmux new-session -d -s "$SESSION" \
@@ -208,7 +259,8 @@ PY
 cmd_info() {
   printf '%s\n' "PORT=$PORT" "HOST=$HOST" "SESSION=$SESSION" "ENGINE_DIR=$XS_DIR" \
     "BIN=$([[ -x "$XS_BIN" ]] && echo "$XS_BIN")" \
-    "MODEL_DIRS=$MODEL_DIR:$PLE_DIR" "LOG_FILE=$LOG_DIR/server.log" "MODEL=Qwen4-35B-A3B $TIER"
+    "MODEL_DIRS=$MODEL_DIR$(is_qwen4 && echo ":$PLE_DIR")" "LOG_FILE=$LOG_DIR/server.log" \
+    "MODEL=$(basename "$MODEL_DIR")"
 }
 cmd_paths() { cmd_info; }   # old name
 
@@ -252,7 +304,7 @@ cmd_uninstall() {
 _args=(); for a in "$@"; do case "$a" in -y|--yes) YES=1 ;; *) _args+=("$a") ;; esac; done
 set -- "${_args[@]}"
 case "${1:-}" in
-  install|version|info|download|check|serve|start|stop|restart|status|bench|paths|models|uninstall)
+  install|version|info|download|check|serve|args|start|stop|restart|status|bench|paths|models|uninstall)
      c="$1"; shift; "cmd_$c" "$@" ;;
-  *) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

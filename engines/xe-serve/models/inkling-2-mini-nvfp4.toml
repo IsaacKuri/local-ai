@@ -1,0 +1,31 @@
+# Model manifest (format: engines/README.md). Files download into the models
+# folder chosen in install.sh ({models}, default ~/models).
+
+[model]
+id          = "inkling-2-mini-nvfp4"
+name        = "Inkling-2-Mini · native NVFP4/MXFP8 + DSpark"
+family      = "Inkling-2-Mini"         # base model: model provider ids start with it
+arch        = "inkling2_loop"
+params      = "26B"
+quant       = "NVFP4/MXFP8"
+bits        = 4.5
+format      = "safetensors"
+capabilities = ["reasoning"]   # no native tools in xe-serve: the provider does tool calling through the prompt
+thinking    = "always"         # reasons on every request: effort / thinking switches have no effect (xe-serve 0.14)
+features_off = ["json_schema", "json_object"]   # response_format came back as whitespace + "{}"
+description = """Thinking Machines Inkling-2-Mini, the official checkpoint as published
+(NVFP4 experts in layers 0-19, MXFP8 in 20-23, BF16 dense) plus its built-in
+DSpark drafter (mtp.safetensors). xe-serve runs it natively, no conversion.
+18.8 GiB; one request at a time. Tools work through the provider (prompt-based
+tool calling), since xe-serve has no Inkling-2 tool renderer yet."""
+size_gib    = 18.8
+min_vram_gib = 22
+min_ram_gib  = 16
+
+[[source]]
+repo    = "thinkingmachines/Inkling-2-Mini"   # Hugging Face (Apache-2.0)
+dest    = "Inkling-2-Mini"
+include = ["*"]
+
+[env]     # passed to helpers/engine.sh serve
+MODEL_DIR = "{models}/Inkling-2-Mini"

@@ -16,13 +16,14 @@ ik-local-ai-cli --help         # headless and listing flags
 |---|---|
 | `ik-local-ai-cli` | Terminal UI |
 | `ik-local-ai-cli --preset xe-single` | UI with that preset selected |
-| `ik-local-ai-cli --headless --preset <id>` | Serve a preset in the foreground; Ctrl+C / SIGTERM stops it |
+| `ik-local-ai-cli --headless` | Model provider only: loads models when requests ask for them |
+| `ik-local-ai-cli --headless --preset <id>` | Serve a preset in the foreground (plus the provider); Ctrl+C / SIGTERM stops it |
 | `ik-local-ai-cli --headless --engine <id> [--model <id>]` | The engine's default preset for the GPU (or the one using that model) |
 | `--gpu <id>` | Use another registered GPU than the selected one |
 | `--idle off\|15\|30m\|2h\|1h30m` | Headless auto-unload (default: the UI setting) |
 | `--force` | Run an engine that isn't `supported` on the GPU |
 | `--quiet` | Headless: don't mirror the engine log to stdout |
-| `--list presets\|engines\|models\|gpus` | Print and exit |
+| `--list presets\|engines\|models\|gpus\|provider` | Print and exit (`provider` = what `/v1/models` offers) |
 
 Headless refuses to start when the engine isn't supported on the GPU (unless
 `--force`), isn't installed, or the preset's model isn't downloaded. It exits
@@ -86,6 +87,119 @@ PgUp/PgDn to scroll long text such as release notes.
   files, and engine source/build sizes.
 - **Logs:** live tails of each engine's `server.log`, `install.log` and `models.log`.
 
+## Model provider
+
+While the UI or `--headless` runs, `ik-local-ai-cli` is also a local **model provider** on
+`127.0.0.1:18740` (`[provider] port` in `~/.config/ik-local-ai/config.toml`; `0` turns it off).
+It speaks the three APIs local tools usually expect, so agents written for **OpenAI**,
+**Ollama** or **LM Studio** work without changes:
+
+| API | Base URL | Endpoints |
+|---|---|---|
+| OpenAI (+ Anthropic Messages) | `http://127.0.0.1:18740/v1` | `GET /models`, `GET /models/{id}`, `POST /chat/completions`, `/completions`, `/responses`, `/messages`, `/messages/count_tokens`; `POST /tokenize`, `/detokenize` (no `/v1`) |
+| Ollama | `http://127.0.0.1:18740` | `GET /api/tags`, `/api/ps`, `/api/version`; `POST /api/show`, `/api/chat`, `/api/generate`, `/api/pull` |
+| LM Studio | `http://127.0.0.1:18740` | `GET /api/v1/models`; `POST /api/v1/models/load`, `/api/v1/models/unload`, `/api/v1/chat`; `GET /api/v0/models[/{id}]`; `POST /api/v0/chat/completions`, `/completions` |
+| Provider | `http://127.0.0.1:18740` | `GET /health`, `/status`, `/` (never load a model) |
+
+**Models.** Every **preset** for the selected GPU whose engine is installed (and not
+`unsupported` on the GPU) and whose model is downloaded is one model. The id is the base model
+plus the preset (`qwen4-35b-a3b-xe-agents`). The Ollama name puts the preset in the tag
+(`qwen4-35b-a3b:xe-agents`), and the display name reads `Qwen4-35B-A3B · Agents · 4 slots · 128K
+(xe-serve)`. Any of these works in `"model"`, as do the bare preset id (`xe-agents`),
+`ik-local-ai/<id>`, `<id>:latest` and a model manifest id. With no `"model"`, the loaded preset
+answers. Responses report the name the client asked for, not the engine's own name or file path.
+
+**Loading and switching.** A request for a model that isn't loaded waits while the provider
+loads it. Only one model fits the GPU, so a **switch** waits for the requests running on the
+current model to finish (including clients of the engine's own port, read from its `/metrics`).
+Other callers wait in line, first come first served. Explicit control: Ollama `keep_alive: 0`
+(unload) or an empty prompt (load), and LM Studio `/api/v1/models/load|unload`. Auto-unload
+when idle applies as before, and the next request loads the model again.
+
+**Capabilities, so agents know what each model can do:**
+
+- **`/v1/models`:** `context_length` and `capabilities`, with these keys:
+  - `vision`, `tools`, `reasoning`, `reasoning_efforts`
+  - `structured_outputs`, `json_mode`, `logprobs`, `embeddings`, `parallel_requests`
+  - Also `supported_parameters` (OpenRouter style) and `architecture.input_modalities` (`image`
+    when the vision weights are on disk).
+- **Ollama `/api/show`:**
+  - `capabilities` (`completion`, `tools`, `thinking`, `vision`)
+  - `details` (family, parameter size, quantization)
+  - `model_info.<arch>.context_length`, and `parameters` with `num_ctx`
+- **LM Studio `/api/v1/models`:**
+  - `capabilities` (`vision`, `trained_for_tool_use`, `reasoning.allowed_options`)
+  - `max_context_length`
+  - `loaded_instances` for the loaded model, with its context and parallel slots
+- **Where the data comes from:** the model manifest (`tools`, `reasoning`, `vision` files) and the
+  engine's `engine.toml` `[provider] features`.
+
+**Request adaptation:**
+
+- **Reasoning effort:** `reasoning_effort` / `reasoning.effort` (`minimal` … `max`, `off`/`none`,
+  `on`) is mapped onto the levels the engine accepts. Example: llama.cpp rejects `medium` for
+  Qwen4, so it becomes `high`. The engine's live list comes from `/v1/capabilities` (xe-serve) or
+  `/props` (llama.cpp) once the model is loaded.
+- **Ollama `think`:**
+  - `false` turns thinking off.
+  - `true` / a level turns it on.
+  - Thinking comes back in `message.thinking`.
+- **Ollama tool calls:** arguments come back as objects. `role: tool` results with `tool_name` are
+  matched to their calls.
+- **Tools on every model:** models whose engine has no native tool calling (Inkling-2 on xe-serve)
+  get it from the provider (`capabilities.tool_mode: "prompt"`; native ones say `"native"`):
+  - the tool list goes into the system prompt, and the model is asked to answer with
+    `<tool_call>{"name": …, "arguments": {…}}</tool_call>` blocks;
+  - those blocks come back as normal `tool_calls` (finish reason `tool_calls`), streamed or not,
+    on `/v1/chat/completions`, Ollama `/api/chat` and LM Studio `/api/v0/chat/completions`;
+  - earlier tool calls and `tool` results in the history are rewritten as text, so the engine only
+    sees plain chat. `tool_choice` (`none` / `required` / a named function) and
+    `parallel_tool_calls: false` are honoured;
+  - while streaming, text that could be the start of a call is held back until it is clear;
+  - `/v1/responses` and `/v1/messages` with tools return a 400 for these models (use chat completions).
+- **Ollama images:** `images` (base64) become image parts.
+- **Ollama `format`:** `json` / a schema becomes `response_format`.
+- **Ollama `options`:** `temperature`, `top_p`, `top_k`, `seed`, `stop`, `num_predict`, penalties,
+  and on llama.cpp also `min_p` and `repeat_penalty`.
+- **Anthropic `thinking: {type: disabled}`:** works on both engines.
+- **LM Studio `/api/v1/chat`:**
+  - `input` text / image parts, `system_prompt`, `reasoning`, `max_output_tokens`
+  - stateful `previous_response_id` (the last 256 chats, in memory)
+  - streaming as LM Studio's named SSE events (`chat.start` … `chat.end`)
+
+**Refused up front, before any model switch:**
+
+- Images for a model without vision (`image_input_not_supported`).
+- Tools for a model whose manifest sets `tool_mode = "off"`.
+- Embeddings (`/v1/embeddings`, `/api/embed`): the presets are chat models.
+- A `context_length` above the preset's (LM Studio): the error lists presets that fit.
+- Model management (`/api/create|copy|delete|push|blobs`, `/api/v1/models/download`): models are
+  managed here (Engines → Models). `/api/pull` succeeds for models that are already downloaded.
+- LM Studio `integrations` (MCP). Unknown models get `404 model_not_found` with the list of
+  available ids.
+
+**Security:**
+
+- The provider binds to 127.0.0.1 only and needs no API key; any key sent is ignored.
+- Browsers can call it only from local pages (`http://localhost`, `127.0.0.1`, `app://`, `file://`).
+  Requests with another `Origin` get `403`, like Ollama's default `OLLAMA_ORIGINS`.
+
+**In the background without the UI:** `./install.sh service install` adds a systemd user
+service that runs `ik-local-ai-cli --headless`, starting with WSL (`./install.sh service
+remove` to undo). While it runs, the UI shows its servers as *running outside the GUI*
+and doesn't serve the provider itself. Stop the service (`systemctl --user stop
+ik-local-ai`) to manage servers from the UI.
+
+**Hermes:**
+
+- **Setup:** `hermes config set providers.ik-local-ai.base_url http://127.0.0.1:18740/v1`,
+  `...model qwen4-35b-a3b-xe-agents`, `...discover_models true`.
+- **Detection:** Hermes sees the LM Studio API and reads it for context lengths and reasoning
+  options.
+- **Images:** Hermes doesn't take vision from any listing for a custom provider. Set
+  `providers.ik-local-ai.models.<id>.supports_vision true` so images go to the model directly
+  instead of through a separate vision model.
+
 ## Server lifetime
 
 A server started from the UI (or `--headless`) is **bound** to it:
@@ -134,6 +248,11 @@ cli/
     ├── models.py          manifest status, download, verify, delete
     ├── jobs.py            background jobs (builds, downloads) with logs + progress
     ├── headless.py        --headless runner and --list
+    ├── provider.py        model provider: catalog + capabilities, routing, on-demand load/switch
+    ├── api_ollama.py      Ollama API on the provider (/api/*)
+    ├── api_lmstudio.py    LM Studio API on the provider (/api/v1/*, /api/v0/*)
+    ├── api_common.py      one generation through the engine's OpenAI stream (shared by both)
+    ├── httpio.py          small async HTTP/1.1 server + engine client helpers
     ├── server.py          bound start/stop, unload, external server detection
     ├── idle.py            auto-unload settings + wake-on-request proxy
     ├── stats.py           /metrics, /proc, Windows GPU counters

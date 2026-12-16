@@ -7,6 +7,7 @@ Layout (see engines/README.md):
   engines/<id>/deps.toml                system dependencies per vendor/arch/platform
   engines/<id>/models/*.toml            model manifests
   engines/<id>/gpu-profiles/<card>/_default.toml + _custom.toml   presets
+  gpu-db/cards/<card>.toml              card header, required by each gpu-profiles/<card>/
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ from pathlib import Path
 CLI_DIR = Path(__file__).resolve().parent.parent
 REPO_ROOT = CLI_DIR.parent
 ENGINES_DIR = REPO_ROOT / "engines"
+CARDS_DIR = REPO_ROOT / "gpu-db" / "cards"
 GPU_DB_DIR = REPO_ROOT / "gpu-db"
 CONFIG_DIR = Path(os.environ.get("IK_CONFIG_DIR") or
                   Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "ik-local-ai")
@@ -49,19 +51,27 @@ def _read_toml(p: Path) -> dict:
 
 
 # ================================================================ user config ==
+DEFAULT_PROVIDER_PORT = 18740
+
+
 @dataclass
 class UserConfig:
     models_dir: Path
     engine_src: dict[str, str] = field(default_factory=dict)
     exists: bool = False
+    provider_port: int = DEFAULT_PROVIDER_PORT     # 0 = provider off
 
 
 def load_user_config() -> UserConfig:
     data = _read_toml(CONFIG_FILE)
     md = os.environ.get("MODELS_DIR") or data.get("models_dir") or str(Path.home() / "models")
     src = {k: v.get("src", "") for k, v in (data.get("engines") or {}).items() if isinstance(v, dict)}
+    prov = data.get("provider") or {}
+    port = int(prov.get("port", DEFAULT_PROVIDER_PORT) or 0) if prov.get("enabled", True) else 0
+    if os.environ.get("IK_PROVIDER_PORT", "").isdigit():
+        port = int(os.environ["IK_PROVIDER_PORT"])
     return UserConfig(models_dir=Path(os.path.expanduser(md)), engine_src={k: v for k, v in src.items() if v},
-                      exists=CONFIG_FILE.is_file())
+                      exists=CONFIG_FILE.is_file(), provider_port=port)
 
 
 # =============================================================== GPU registry ==
@@ -162,6 +172,30 @@ class ModelManifest:
     sources: list[ModelSource] = field(default_factory=list)
     env_raw: dict[str, str] = field(default_factory=dict)
     paths_raw: list[str] = field(default_factory=list)
+    family: str = ""                      # base model, e.g. "Qwen4-35B-A3B" (model provider ids/names)
+    vision_raw: list[str] = field(default_factory=list)  # files that enable image input
+    # model card for the provider's Ollama / LM Studio style listings
+    arch: str = ""                        # architecture, e.g. "qwen4moe"
+    params: str = ""                      # parameter label, e.g. "35B-A3B"
+    quant: str = ""                       # quantization label, e.g. "XeBit4.3"
+    bits: float = 0                       # bits per weight
+    format: str = ""                      # gguf | safetensors
+    publisher: str = ""
+    capabilities: list[str] = field(default_factory=list)  # tools, reasoning (vision comes from `vision`)
+    features_off: list[str] = field(default_factory=list)  # engine [provider] features this model lacks
+    thinking: str = ""                    # "always" = the model reasons on every request (can't be turned off)
+    tool_mode: str = ""                   # "" = native when capabilities has "tools", else "prompt"; or "off"
+
+    @property
+    def base_model(self) -> str:
+        return self.family or self.name.split(" · ")[0].strip()
+
+    def vision_files(self, models_dir: Path) -> list[Path]:
+        return [Path(p.replace("{models}", str(models_dir))) for p in self.vision_raw]
+
+    def has_vision(self, models_dir: Path) -> bool:
+        files = self.vision_files(models_dir)
+        return bool(files) and all(f.is_file() for f in files)
 
     def env(self, models_dir: Path) -> dict[str, str]:
         return {k: v.replace("{models}", str(models_dir)) for k, v in self.env_raw.items()}
@@ -185,17 +219,51 @@ class Preset:
 
 
 @dataclass
-class GpuProfile:
-    engine: str
-    dir: Path
+class Card:
+    """gpu-db/cards/<id>.toml: facts about one GPU model (required by its gpu-profiles)."""
+    id: str
     name: str
     vendor: str = ""
     archs: list[str] = field(default_factory=list)
     pci_ids: list[str] = field(default_factory=list)
     vram_gib: float = 0
     bandwidth_gbs: float = 0
+    verified: bool = False
+    env: dict[str, str] = field(default_factory=dict)
+
+
+def load_cards(warnings: list[str]) -> dict[str, Card]:
+    cards = {}
+    for f in sorted(CARDS_DIR.glob("*.toml")):
+        if f.name.startswith("_"):
+            continue
+        try:
+            c = _read_toml(f).get("card", {})
+            cards[f.stem] = Card(
+                id=f.stem, name=c.get("name", f.stem), vendor=c.get("vendor", ""), archs=list(c.get("archs", [])),
+                pci_ids=[i.lower() for i in c.get("pci_ids", [])], vram_gib=float(c.get("vram_gib", 0)),
+                bandwidth_gbs=float(c.get("bandwidth_gbs", 0)), verified=bool(c.get("verified", False)),
+                env={k: str(v) for k, v in _read_toml(f).get("env", {}).items()})
+        except (tomllib.TOMLDecodeError, ValueError, TypeError) as exc:
+            warnings.append(f"gpu-db/cards/{f.name}: {exc}")
+    return cards
+
+
+@dataclass
+class GpuProfile:
+    engine: str
+    dir: Path
+    card: Card
     default_preset: str = ""
     presets: list[Preset] = field(default_factory=list)
+
+    # card facts, read through so callers don't care where they live
+    name = property(lambda self: self.card.name)
+    vendor = property(lambda self: self.card.vendor)
+    archs = property(lambda self: self.card.archs)
+    pci_ids = property(lambda self: self.card.pci_ids)
+    vram_gib = property(lambda self: self.card.vram_gib)
+    bandwidth_gbs = property(lambda self: self.card.bandwidth_gbs)
 
     @property
     def custom_file(self) -> Path:
@@ -204,6 +272,8 @@ class GpuProfile:
     def score(self, gpu: Gpu | None) -> int:
         if gpu is None:
             return 0
+        if gpu.profile and gpu.profile == self.card.id:
+            return 3
         if gpu.pci and gpu.pci.lower() in self.pci_ids:
             return 2
         if self.vendor == gpu.vendor and gpu.arch in self.archs:
@@ -232,6 +302,15 @@ class Engine:
     github: str = ""
     prereleases: bool = False
     build_time: str = ""
+    context_env: str = ""                 # preset/model env var holding the per-request context length
+    context_default: int = 0
+    slots_env: str = ""                   # env var holding the number of parallel slots
+    # model provider: what the engine's HTTP server can do (engine.toml [provider])
+    features: list[str] = field(default_factory=list)           # chat, completions, responses, messages, ...
+    reasoning_efforts: list[str] = field(default_factory=list)  # accepted reasoning_effort values, low -> high
+    live_caps: str = ""                   # GET path with runtime capabilities (refines reasoning_efforts)
+    live_efforts: str = ""                # dotted key of the effort list in that JSON
+    live_default: str = ""                # dotted key of the default effort (when it is "off", "on" picks a level)
     support: list[Support] = field(default_factory=list)
     deps: list[DepSpec] = field(default_factory=list)
     models: dict[str, ModelManifest] = field(default_factory=dict)
@@ -269,9 +348,13 @@ class Engine:
                               capture_output=True, text=True, timeout=timeout)
 
 
-def _load_profiles(engine_id: str, d: Path, warnings: list[str]) -> list[GpuProfile]:
+def _load_profiles(engine_id: str, d: Path, cards: dict[str, Card], warnings: list[str]) -> list[GpuProfile]:
     profiles = []
     for pdir in sorted(p for p in (d / "gpu-profiles").glob("*") if p.is_dir()):
+        card = cards.get(pdir.name)
+        if card is None:
+            warnings.append(f"{engine_id}/gpu-profiles/{pdir.name}: no card header gpu-db/cards/{pdir.name}.toml (skipped)")
+            continue
         try:
             base = _read_toml(pdir / "_default.toml")
             custom = _read_toml(pdir / "_custom.toml")
@@ -292,9 +375,7 @@ def _load_profiles(engine_id: str, d: Path, warnings: list[str]) -> list[GpuProf
                     description=str(p.get("description", "")).strip(), model=p.get("model", ""),
                     env={k: str(v) for k, v in p.get("env", {}).items()}, origin=origin, profile_dir=pdir)
         profiles.append(GpuProfile(
-            engine=engine_id, dir=pdir, name=meta.get("name", pdir.name), vendor=meta.get("vendor", ""),
-            archs=list(meta.get("archs", [])), pci_ids=[i.lower() for i in meta.get("pci_ids", [])],
-            vram_gib=float(meta.get("vram_gib", 0)), bandwidth_gbs=float(meta.get("bandwidth_gbs", 0)),
+            engine=engine_id, dir=pdir, card=card,
             default_preset=meta.get("default_preset", next(iter(presets), "")), presets=list(presets.values())))
     return profiles
 
@@ -312,7 +393,14 @@ def _load_models(engine_id: str, d: Path, warnings: list[str]) -> dict[str, Mode
                 method=m.get("method", "hf"),
                 sources=[ModelSource(s["repo"], s["dest"], list(s.get("include", ["*"]))) for s in data.get("source", [])],
                 env_raw={k: str(v) for k, v in data.get("env", {}).items()},
-                paths_raw=list(m.get("paths", [])))
+                paths_raw=list(m.get("paths", [])), family=str(m.get("family", "")),
+                vision_raw=list(m.get("vision", [])),
+                arch=str(m.get("arch", "")), params=str(m.get("params", "")), quant=str(m.get("quant", "")),
+                bits=float(m.get("bits", 0) or 0), format=str(m.get("format", "")),
+                publisher=str(m.get("publisher", "") or (data.get("source") or [{}])[0].get("repo", "/").split("/")[0]),
+                capabilities=[str(x) for x in m.get("capabilities", [])],
+                features_off=[str(x) for x in m.get("features_off", [])], thinking=str(m.get("thinking", "")),
+                tool_mode=str(m.get("tool_mode", "")))
         except (tomllib.TOMLDecodeError, KeyError) as exc:
             warnings.append(f"{engine_id}/models/{f.name}: {exc}")
     return out
@@ -322,13 +410,14 @@ def load_engines(warnings: list[str] | None = None) -> dict[str, Engine]:
     """Every engines/<id>/engine.toml. Broken modules are reported, not fatal."""
     warnings = warnings if warnings is not None else []
     engines: dict[str, Engine] = {}
+    cards = load_cards(warnings)
     for d in sorted(p for p in ENGINES_DIR.iterdir() if p.is_dir() and not p.name.startswith(("_", "."))):
         f = d / "engine.toml"
         if not f.is_file():
             continue
         try:
             data = tomllib.loads(f.read_text())
-            e, src = data["engine"], data.get("source", {})
+            e, src, prov = data["engine"], data.get("source", {}), data.get("provider", {})
             eid = e.get("id", d.name)
             deps_data = _read_toml(d / "deps.toml")
             eng = Engine(
@@ -339,12 +428,18 @@ def load_engines(warnings: list[str] | None = None) -> dict[str, Engine]:
                 scaffold=bool(e.get("scaffold", False)), priority=int(e.get("priority", 0)),
                 github=src.get("github", ""),
                 prereleases=bool(src.get("prereleases", False)), build_time=src.get("build_time", ""),
+                context_env=prov.get("context_env", ""), context_default=int(prov.get("context_default", 0)),
+                slots_env=prov.get("slots_env", ""),
+                features=[str(x) for x in prov.get("features", [])],
+                reasoning_efforts=[str(x) for x in prov.get("reasoning_efforts", [])],
+                live_caps=prov.get("live_caps", ""), live_efforts=prov.get("live_efforts", ""),
+                live_default=prov.get("live_default", ""),
                 support=[Support(s.get("vendor", "*"), list(s.get("archs", ["*"])), s.get("status", UNSUPPORTED),
                                  str(s.get("notes", "")).strip()) for s in data.get("support", [])],
                 deps=[DepSpec(x["id"], x.get("name", x["id"]), list(x.get("vendors", ["*"])), list(x.get("archs", ["*"])),
                               list(x.get("platforms", ["*"])), bool(x.get("sudo", True)), str(x.get("notes", "")).strip())
                       for x in deps_data.get("dep", [])],
-                models=_load_models(eid, d, warnings), profiles=_load_profiles(eid, d, warnings))
+                models=_load_models(eid, d, warnings), profiles=_load_profiles(eid, d, cards, warnings))
             engines[eid] = eng
         except (tomllib.TOMLDecodeError, KeyError, ValueError) as exc:
             warnings.append(f"engines/{d.name}/engine.toml: {exc}")
@@ -387,7 +482,11 @@ class Context:
         env = {**os.environ, "ENGINE_SRC": str(engine.src_dir(self.cfg)), "MODELS_DIR": str(self.cfg.models_dir),
                "LOG_DIR": str(engine.log_dir), "PYTHONUNBUFFERED": "1"}
         if self.gpu:
-            env.update(GPU_VENDOR=self.gpu.vendor, GPU_ARCH=self.gpu.arch, GPU_PCI=self.gpu.pci, GPU_NAME=self.gpu.name)
+            env.update(GPU_VENDOR=self.gpu.vendor, GPU_ARCH=self.gpu.arch, GPU_PCI=self.gpu.pci, GPU_NAME=self.gpu.name,
+                       GPU_VRAM_GIB=f"{self.gpu.vram_gib:g}")
+            prof = engine.profile_for(self.gpu)
+            if prof:
+                env.update(GPU_CARD=prof.card.id, **prof.card.env)
         if preset:
             m = engine.models.get(preset.model)
             if m:

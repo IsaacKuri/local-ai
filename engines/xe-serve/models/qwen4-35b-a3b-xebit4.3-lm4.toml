@@ -1,11 +1,19 @@
 [model]
 id          = "qwen4-35b-a3b-xebit4.3-lm4"
 name        = "Qwen4-35B-A3B · XeBit4.3 + 4-bit n-gram table"
+family      = "Qwen4-35B-A3B"          # base model: model provider ids start with it
+arch        = "qwen4moe"
+params      = "35B-A3B"
+quant       = "XeBit4.3"
+bits        = 4.3
+format      = "safetensors"
+capabilities = ["tools", "reasoning"]  # vision is detected from `vision`
 description = """Same checkpoint with the 9.5 GiB LM4 n-gram table: for hosts with
 < 32 GiB RAM. Shares the checkpoint folder with the INT8 variant."""
 size_gib    = 25.7
 min_vram_gib = 20
 min_ram_gib  = 16
+vision       = ["{models}/Qwen4-35B-A3B-XeBit4.3/qwen4_vision.safetensors"]   # image input (Qwen4 ViT)
 
 [[source]]
 repo    = "SergiioB/Qwen4-35B-A3B-XeBit4.3"

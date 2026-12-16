@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using these metadata."
+type: software
+title: "local-ai: ik-local-ai-cli"
+abstract: >-
+  A terminal UI and headless runner that makes custom LLM inference engines
+  easy to run on WSL2 and Linux across multiple GPUs. It detects GPUs, installs
+  and updates engines, their dependencies and models, and serves them through
+  OpenAI-, Anthropic-, Ollama- and LM Studio-compatible APIs.
+authors:
+  - alias: IsaacKuri
+version: 0.3.0
+license: MIT
+repository-code: "https://github.com/IsaacKuri/local-ai"
+url: "https://github.com/IsaacKuri/local-ai"
+keywords:
+  - large language models
+  - local inference
+  - LLM serving
+  - GPU
+  - WSL2
+  - Linux
+  - terminal UI
+  - xe-serve
+  - llama.cpp

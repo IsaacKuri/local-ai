@@ -13,6 +13,17 @@ default_port = 8080
 priority    = 5
 default_src = "{data}/engines/llama-cpp/src"
 
+[provider]                        # how presets appear in ik-local-ai's /v1/models
+context_env     = "CTX"            # env var with the per-request context length
+context_default = 65536            # helper default when a preset doesn't set it
+slots_env       = "PARALLEL"
+# what its HTTP server does (all verified through the provider; see cli/README.md)
+features        = ["chat", "completions", "responses", "messages", "count_tokens", "tokenize",
+                   "tools", "json_schema", "json_object", "logprobs", "reasoning", "min_p", "repeat_penalty"]
+reasoning_efforts = ["none", "low", "high", "xhigh"]   # low -> high; requests are mapped onto these
+live_caps       = "/props"          # refines reasoning_efforts once a model is loaded
+live_efforts    = "chat_template_caps.reasoning_effort_levels"
+
 [source]
 github      = "ggml-org/llama.cpp"
 prereleases = true          # every llama.cpp build (bNNNNN) is published as a prerelease

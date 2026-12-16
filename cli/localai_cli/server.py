@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import resource
 import signal
 import subprocess
 import threading
@@ -29,12 +30,24 @@ from .config import Context, Engine, Preset
 from .idle import WakeProxy
 
 PR_SET_PDEATHSIG = 1
+# Engines open many GPU handles. Under WSL, xe-serve's first big Level Zero
+# allocation fails with OUT_OF_DEVICE_MEMORY (0x70000003) when the soft open-file
+# limit is systemd's default 1024; interactive WSL shells use 10240 and work.
+NOFILE_MIN, NOFILE_MAX = 10240, 65536
 
 
 def _bind_to_parent() -> None:  # runs in the child between fork and exec
     try:
         ctypes.CDLL("libc.so.6", use_errno=True).prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
     except OSError:
+        pass
+    try:
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        cap = hard if hard != resource.RLIM_INFINITY else NOFILE_MAX
+        want = min(max(soft, NOFILE_MIN), NOFILE_MAX, cap)
+        if want != soft:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (want, hard))
+    except (OSError, ValueError):
         pass
 
 

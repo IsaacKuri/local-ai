@@ -14,6 +14,18 @@ default_port = 18742
 priority    = 10                      # higher = preferred when several engines fit the GPU
 default_src = "{data}/engines/xe-serve/src"   # where install clones + builds ({data} = ~/.local/share/ik-local-ai)
 
+[provider]                        # how presets appear in ik-local-ai's /v1/models
+context_env     = "MAX_SEQ"            # env var with the per-request context length
+context_default = 131072            # helper default when a preset doesn't set it
+slots_env       = "MAX_CONCURRENT"
+# what its HTTP server does (all verified through the provider; see cli/README.md)
+features        = ["chat", "completions", "responses", "messages", "count_tokens", "tokenize",
+                   "tools", "json_schema", "json_object", "logprobs", "reasoning"]
+reasoning_efforts = ["off", "low", "high", "xhigh"]   # low -> high; requests are mapped onto these
+live_caps       = "/v1/capabilities"          # refines reasoning_efforts once a model is loaded
+live_efforts    = "reasoning_efforts"
+live_default    = "default_reasoning_effort"   # Gemma-4 defaults to off: "on" then maps to a real level
+
 [source]
 github      = "SergiioB/xe-serve"     # releases = versions you can install / roll back to
 prereleases = false                   # true = also offer -rc releases

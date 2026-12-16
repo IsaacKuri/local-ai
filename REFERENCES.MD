@@ -1,0 +1,214 @@
+# References
+
+Every outside source this project relies on, and our own measurements, in one
+place. Code and docs point here by id (`[ref: <id>]`) instead of repeating URLs.
+
+- **Referenced** is when the source was first used, taken from the git history
+  (or the file's creation date for uncommitted work). Pages change, so this is
+  the date our claims match.
+- **Checked** is the last time the link was opened and answered HTTP 200.
+- When you re-read a source and something changed, update the entry and the
+  code that relies on it, and set both dates.
+
+Entry format:
+
+```markdown
+### <id>
+<Title> — <URL>
+- Referenced: YYYY-MM-DD · Checked: YYYY-MM-DD
+- Used for: what we took from it.
+- Cited in: files.
+```
+
+## Engines
+
+### xe-serve
+xe-serve (SergiioB) — https://github.com/SergiioB/xe-serve
+- Referenced: 2026-12-12 · Checked: 2026-12-16
+- Used for: the engine itself (Apache-2.0), its build, and its per-model recipes.
+- Cited in: `engines/xe-serve/engine.toml`, `engines/xe-serve/helpers/engine.sh`, `README.md`.
+
+### xe-serve-benchmarks
+xe-serve docs/BENCHMARKS.md — https://github.com/SergiioB/xe-serve/blob/main/docs/BENCHMARKS.md
+- Referenced: 2026-12-12 · Checked: 2026-12-16
+- Used for: measurements per card; the Gemma-4 and Inkling-2 recipes (drafters, context).
+- Cited in: `engines/xe-serve/helpers/engine.sh`.
+
+### xe-serve-cli
+xe-serve docs/CLI-REFERENCE.md — https://github.com/SergiioB/xe-serve/blob/main/docs/CLI-REFERENCE.md
+- Referenced: 2026-12-12 · Checked: 2026-12-16
+- Used for: serve flags (`--max-seq`, `--max-concurrent`, `--dspark`, `--device`, `--kv-dtype`).
+- Cited in: `engines/xe-serve/helpers/engine.sh`.
+
+### llama-cpp
+llama.cpp — https://github.com/ggml-org/llama.cpp
+- Referenced: 2026-12-12 · Checked: 2026-12-16
+- Used for: the fallback engine (MIT).
+- Cited in: `engines/llama-cpp/engine.toml`, `engines/llama-cpp/helpers/engine.sh`, `README.md`.
+
+### llama-cpp-sycl
+llama.cpp SYCL backend docs — https://github.com/ggml-org/llama.cpp/blob/master/docs/backend/SYCL.md
+- Referenced: 2026-12-12 · Checked: 2026-12-16
+- Used for: SYCL build flags and environment variables (`ONEAPI_DEVICE_SELECTOR`, `ZES_ENABLE_SYSMAN`).
+- Cited in: `engines/llama-cpp/helpers/engine.sh`, `wsl-settings.MD`.
+
+### llama-cpp-build
+llama.cpp build docs — https://github.com/ggml-org/llama.cpp/blob/master/docs/build.md
+- Referenced: 2026-12-13 · Checked: 2026-12-16
+- Used for: build flags per backend.
+- Cited in: `engines/llama-cpp/helpers/engine.sh`.
+
+### llama-cpp-34375
+llama.cpp issue #34375, SYCL vs Vulkan prefill — https://github.com/ggml-org/llama.cpp/issues/34375
+- Referenced: 2026-12-12 · Checked: 2026-12-16
+- Used for: choosing SYCL over Vulkan on Intel.
+- Cited in: `engines/llama-cpp/helpers/engine.sh`.
+
+### b70-qwen4
+SYCL recipe for Battlemage, kairo-local/b70-qwen4 — https://github.com/kairo-local/b70-qwen4
+- Referenced: 2026-12-12 · Checked: 2026-12-16
+- Used for: `GGML_SYCL_MMID_SCHED`, sparse flash attention, the `-fa` pitfall, UBATCH sizing.
+- Cited in: `engines/llama-cpp/helpers/engine.sh`, `wsl-settings.MD`.
+
+### mtp-multi-gpu
+MTP results on two Arc B60s (jaredgibb gist) — https://gist.github.com/jaredgibb/a4dffd517297c05236a90db4c9a911b0
+- Referenced: 2026-12-12 · Checked: 2026-12-16
+- Used for: MTP draft depth 2 as the default.
+- Cited in: `engines/llama-cpp/helpers/engine.sh`.
+
+### strata
+Strata (Niko1221) — https://github.com/Niko1221/Strata
+- Referenced: 2026-12-13 · Checked: 2026-12-16
+- Used for: the scaffold engine module.
+- Cited in: `engines/strata/engine.toml`, `README.md`.
+
+## Models
+
+### unsloth-qwen4
+Unsloth Qwen4 guide — https://unsloth.ai/docs/models/qwen4
+- Referenced: 2026-12-12 · Checked: 2026-12-16
+- Used for: quant choice (UD-IQ4_XS for 24 GB) and keeping the engram table in RAM.
+- Cited in: `engines/llama-cpp/helpers/engine.sh`, `wsl-settings.MD`.
+
+### unsloth-qwen4-gguf
+Unsloth Qwen4-35B-A3B-GGUF — https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF
+- Referenced: 2026-12-12 · Checked: 2026-12-16
+- Used for: the llama.cpp weights; engram README at
+  https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/main/engram/README.md (same dates).
+- Cited in: `engines/llama-cpp/models/qwen4-35b-a3b-ud-iq4_xs.toml`, `engines/llama-cpp/helpers/engine.sh`.
+
+### xebit-qwen4
+Qwen4-35B-A3B-XeBit4.3 — https://huggingface.co/SergiioB/Qwen4-35B-A3B-XeBit4.3
+- Referenced: 2026-12-12 · Checked: 2026-12-16
+- Used for: the xe-serve Qwen4 checkpoint (upstream pick for 10–24 GB cards).
+- Cited in: `engines/xe-serve/models/qwen4-35b-a3b-xebit4.3*.toml`.
+
+### qwen4-ple
+Qwen4-35B-A3B-PLE n-gram table + MTP head — https://huggingface.co/SergiioB/Qwen4-35B-A3B-PLE
+- Referenced: 2026-12-12 · Checked: 2026-12-16
+- Used for: the PLE table and MTP drafter files.
+- Cited in: `engines/xe-serve/models/qwen4-35b-a3b-xebit4.3*.toml`.
+
+### gemma4-int4
+gemma-4-26B-A4B-it INT4 G16 GPTQ — https://huggingface.co/SergiioB/gemma-4-26B-A4B-it-HF-INT4-G16-GPTQ
+- Referenced: 2026-12-15 · Checked: 2026-12-16
+- Used for: the Gemma-4 weights for xe-serve (Gemma license).
+- Cited in: `engines/xe-serve/models/gemma-4-26b-a4b-int4.toml`.
+
+### inkling2-mini
+Inkling-2-Mini (Thinking Machines) — https://huggingface.co/thinkingmachines/Inkling-2-Mini
+- Referenced: 2026-12-15 · Checked: 2026-12-16
+- Used for: the official NVFP4/MXFP8 checkpoint and DSpark drafter (Apache-2.0); its
+  `chat_template.jinja` defines the tool-call syntax and reasoning-effort map.
+- Cited in: `engines/xe-serve/models/inkling-2-mini-nvfp4.toml`.
+
+## Platform and drivers
+
+### wsl-config
+WSL configuration (`.wslconfig`) — https://learn.microsoft.com/windows/wsl/wsl-config
+- Referenced: 2026-12-12 · Checked: 2026-12-16
+- Used for: the WSL memory setting.
+- Cited in: `wsl-settings.MD`.
+
+### wsl-12634
+WSL issue #12634, Level Zero over `/dev/dxg`, no Intel Vulkan driver — https://github.com/microsoft/WSL/issues/12634
+- Referenced: 2026-12-12 · Checked: 2026-12-16
+- Used for: using Level Zero/SYCL instead of Vulkan on WSL.
+- Cited in: `wsl-settings.MD`.
+
+### compute-runtime-1078
+intel/compute-runtime issue #1078 — https://github.com/intel/compute-runtime/issues/1078
+- Referenced: 2026-12-12 · Checked: 2026-12-16
+- Used for: the `SYCL_CACHE_PERSISTENT=0` workaround.
+- Cited in: `engines/llama-cpp/helpers/engine.sh`, `wsl-settings.MD`.
+
+### intel-llvm-21972
+intel/llvm issue #21972 — https://github.com/intel/llvm/issues/21972
+- Referenced: 2026-12-12 · Checked: 2026-12-16
+- Used for: `SYCL_CACHE_PERSISTENT=1` crashes on Battlemage.
+- Cited in: `engines/llama-cpp/helpers/engine.sh`, `wsl-settings.MD`.
+
+### rocm-install
+ROCm installation on Linux — https://rocm.docs.amd.com/projects/install-on-linux/en/latest/
+- Referenced: 2026-12-13 · Checked: 2026-12-16
+- Used for: the AMD dependency instructions.
+- Cited in: `lib/deps.sh`.
+
+## Client APIs
+
+### ollama-api
+Ollama API — https://docs.ollama.com/api
+- Referenced: 2026-12-14 · Checked: 2026-12-16
+- Used for: the `/api/*` dialect of the provider.
+- Cited in: `cli/localai_cli/api_ollama.py`.
+
+### lmstudio-rest
+LM Studio REST API — https://lmstudio.ai/docs/developer/rest
+- Referenced: 2026-12-15 · Checked: 2026-12-16
+- Used for: the `/api/v0` and `/api/v1` dialects of the provider.
+- Cited in: `cli/localai_cli/api_lmstudio.py`.
+
+## Tooling
+
+### gitleaks
+gitleaks — https://github.com/gitleaks/gitleaks
+- Referenced: 2026-12-12 · Checked: 2026-12-16
+- Used for: secret scanning in the pre-commit hook and CI.
+- Cited in: `.pre-commit-config.yaml`, `.github/workflows/gitleaks.yml`, `README.md`.
+
+### pre-commit
+pre-commit — https://pre-commit.com
+- Referenced: 2026-12-12 · Checked: 2026-12-16
+- Used for: running the hooks.
+- Cited in: `.pre-commit-config.yaml`, `README.md`.
+
+## Our measurements
+
+Measured on the owner's machine: Intel Arc Pro B60 24 GB (`8086:e211`), WSL2
+Ubuntu. Cite these as `[ref: m-<id>]`. Re-measure after engine upgrades.
+
+### m-inkling2-context
+Inkling-2-Mini context ceiling, xe-serve 0.15.0 (commit 97d89f0) — 2026-12-16
+- 128K (131072) is refused at load: it needs 0.01 GiB more than the 23.33 GiB card minus xe-serve's 1 GiB reserve, even without DSpark.
+- 124K (126976) without DSpark: 21.72 GiB. A 118,303-token prompt took 872 s to read (~136 tok/s), then decoded at 17.2 tok/s.
+- 108K (110592) with DSpark 5: 22.30 GiB. DSpark: ~70 vs ~43 tok/s on short replies; ~40 vs ~38 tok/s on long ones.
+- `--kv-quant` and `--prefill-chunk` above 128 are rejected for this model.
+- Used by: preset `xe-inkling2-long`.
+
+### m-inkling2-behaviour
+Inkling-2-Mini behaviour, xe-serve 0.14.1 — 2026-12-15
+- Reasons on every request; effort and thinking switches have no effect.
+- `response_format` JSON modes return whitespace and `{}` (hence `features_off`).
+- xe-serve has no tool calling for this family. With the provider's prompt-based tool calling, 20 of 20 single-tool requests produced a correct call.
+- Used by: `engines/xe-serve/models/inkling-2-mini-nvfp4.toml`, `cli/localai_cli/toolemu.py`.
+
+### m-gemma4
+Gemma-4-26B-A4B INT4, xe-serve 0.14.1 — 2026-12-15
+- 256K context in 18.87 GiB; ~75 tok/s decode; prefill ~960 tok/s at 10K tokens and ~460 tok/s at 43K.
+- Fails a 1.38 GiB allocation under the WSL 1 GiB default; fixed with `MAX_ALLOC_MB=2048`.
+- `response_format` JSON modes emit whitespace until `max_tokens` (hence `features_off`).
+- Used by: preset `xe-gemma4`, `engines/xe-serve/models/gemma-4-26b-a4b-int4.toml`.
+
+### m-llama-cpp-context
+Qwen4-35B-A3B UD-IQ4_XS, llama.cpp b13209 (SYCL) — 2026-12-16
+- 256K and 128K context (one slot, MTP 2, q8_0 KV) run out of VRAM while allocating compute buffers. 64K works (preset `llama-agent`).

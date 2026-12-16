@@ -1,0 +1,22 @@
+# gpu-db/cards/<card-id>.toml — card header: the facts about one GPU model.
+#
+# Required for every engines/<engine>/gpu-profiles/<card-id>/ folder (same id);
+# a profile without a header is skipped with a warning. Card facts live only
+# here, never in engine helpers, profiles or the CLI.
+#
+# <card-id>: vendor-model in lower case, e.g. intel-arc-pro-b60, nvidia-rtx-4090.
+# Also list the card in gpu-db/known-gpus.tsv (last column = <card-id>).
+
+[card]
+name          = "Vendor Model"
+vendor        = "intel"              # intel | nvidia | amd
+archs         = ["bmg-g21"]          # from gpu-db/archs.tsv
+pci_ids       = ["8086:e20b"]        # vendor:device, lower-case hex; exact match wins
+vram_gib      = 12
+bandwidth_gbs = 456
+verified      = false                # true only after presets were measured on the card
+
+# Optional: environment every engine gets on this card (driver quirks only;
+# engine tuning belongs in presets).
+# [env]
+# SOME_DRIVER_KNOB = "1"

@@ -1,0 +1,9 @@
+# gpu-db/pci-families.tsv — fallback for PCI ids missing from known-gpus.tsv.
+# First matching row wins (device_glob is a bash glob on the 4-digit lower-case id).
+# The installer asks the user to confirm the guessed arch. Tab separated.
+#
+# vendor_id	device_glob	arch	family	kind
+8086	e2??	bmg-g21	xe2-battlemage	discrete
+8086	56??	acm-g10	xe-hpg-alchemist	discrete
+8086	7d??	xe-lpg	xe-lpg	integrated
+8086	64??	xe-lpg	xe-lpg	integrated

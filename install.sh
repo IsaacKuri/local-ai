@@ -9,6 +9,8 @@
 #   gpus         detect GPUs again and rewrite ~/.config/ik-local-ai/gpus.toml
 #   status       show what is installed and configured
 #   dev          git hooks only: pre-commit + gitleaks secret scan (.venv-dev)
+#   service      [install|remove|status] background model provider (systemd user
+#                service running `ik-local-ai-cli --headless`), optional
 #   uninstall    remove the CLI environment, the command link and the PATH line
 #                (config and engines stay; add --purge to delete the config too)
 #   -y, --yes    accept every default (non-interactive)
@@ -31,6 +33,8 @@ PRE_COMMIT_VER="${PRE_COMMIT_VER:-4.7.0}"
 CORE_PKGS=(python3 python3-venv git curl tmux iproute2 ca-certificates)
 RC_BEGIN="# >>> ik-local-ai-cli >>>"
 RC_END="# <<< ik-local-ai-cli <<<"
+SERVICE_NAME="ik-local-ai"
+SERVICE_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$SERVICE_NAME.service"
 
 not_root() { [[ $EUID -ne 0 ]] || die "run as your normal user (no sudo); the installer calls sudo itself"; }
 pkgs_missing() { local p; for p in "$@"; do dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" || echo "$p"; done; }
@@ -38,7 +42,7 @@ platform() { if is_wsl; then echo wsl; else echo linux; fi; }
 
 # ------------------------------------------------------------------ steps --
 step_preflight() {
-  step "1/7  System"
+  step "1/8  System"
   not_root
   local distro; distro="$(. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME")"
   log "Platform: $(platform) · ${distro:-unknown distro} · $(uname -m)"
@@ -51,7 +55,7 @@ step_preflight() {
 }
 
 step_gpus() {
-  step "2/7  GPUs"
+  step "2/8  GPUs"
   local -a det=() labels=() defaults=()
   local line v d n s i
   log "Detecting GPUs…"
@@ -125,7 +129,7 @@ _gpu_manual() {
 }
 
 step_models_dir() {
-  step "3/7  Models folder"
+  step "3/8  Models folder"
   echo "Model weights are large (25-40 GB each). Keep them on the Linux filesystem:"
   echo "a Windows drive (/mnt/c) loads many times slower through WSL's 9P bridge."
   ask_text "Folder for models" "$(ik_conf models_dir "$HOME/models")"
@@ -157,11 +161,18 @@ step_migrate() {
 }
 
 write_config() {
+  PROVIDER_PORT_SEL="$(ik_conf port 18740 provider)"
+  [[ "$PROVIDER_PORT_SEL" =~ ^[0-9]+$ ]] || PROVIDER_PORT_SEL=18740
   mkdir -p "$IK_CONFIG_DIR"
   local tmp line; tmp="$(mktemp "$IK_CONFIG_DIR/.config.XXXXXX")"
   {
     echo "# ~/.config/ik-local-ai/config.toml — written by install.sh (safe to edit)."
     echo "models_dir = $(_toml_str "$MODELS_DIR_SEL")"
+    echo
+    echo "# Model provider: one OpenAI-compatible endpoint (http://127.0.0.1:<port>/v1) that"
+    echo "# lists every ready preset as a model and loads the requested one. 0 = off."
+    echo "[provider]"
+    echo "port = $PROVIDER_PORT_SEL"
     echo
     echo "# Where each engine's source + build lives. Default when absent:"
     echo "# ~/.local/share/ik-local-ai/engines/<engine>/src"
@@ -175,7 +186,7 @@ write_config() {
 }
 
 step_packages() {
-  step "4/7  System packages"
+  step "4/8  System packages"
   local -a miss; mapfile -t miss < <(pkgs_missing "${CORE_PKGS[@]}")
   if (( ${#miss[@]} )); then
     echo "Needed by the CLI: ${miss[*]}"
@@ -190,7 +201,7 @@ step_packages() {
 }
 
 step_venv() {
-  step "5/7  Python environment"
+  step "5/8  Python environment"
   log "Creating $CLI_VENV"
   python3 -m venv "$CLI_VENV"
   "$CLI_VENV/bin/pip" install --quiet --upgrade pip
@@ -202,7 +213,7 @@ step_venv() {
 _rc_file() { case "$(basename "${SHELL:-bash}")" in zsh) echo "$HOME/.zshrc" ;; *) echo "$HOME/.bashrc" ;; esac; }
 
 step_command() {
-  step "6/7  The $CMD_NAME command"
+  step "6/8  The $CMD_NAME command"
   chmod +x "$CLI_DIR/$CMD_NAME"
   mkdir -p "$(dirname "$CMD_LINK")"
   ln -sfn "$CLI_DIR/$CMD_NAME" "$CMD_LINK"
@@ -242,10 +253,71 @@ cmd_dev() {
 }
 
 step_dev() {
-  step "7/7  Git hooks (contributors)"
+  step "7/8  Git hooks (contributors)"
   if ! git -C "$REPO_ROOT" rev-parse --git-dir >/dev/null 2>&1; then log "Not a git clone: skipped"; return; fi
   if hook_installed; then log "Secret-scanning hook already installed"; return; fi
   if ask_yes "Install the gitleaks pre-commit hook (needed if you commit to this repo)?" y; then cmd_dev; fi
+}
+
+step_service() {
+  step "8/8  Background model provider (optional)"
+  if ! _systemd_user_ok; then log "systemd user services not available here: skipped (see wsl-settings.MD)"; return; fi
+  if service_installed; then log "Service already installed: $(systemctl --user is-active "$SERVICE_NAME" 2>/dev/null)"; return; fi
+  echo "  The provider runs while the UI is open. As a service it also runs in the"
+  echo "  background (from WSL start), so agents can load models without the UI."
+  if ask_yes "Install it as a systemd user service?" n; then cmd_service install; fi
+}
+
+_systemd_user_ok() { command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; }
+service_installed() { [[ -f "$SERVICE_FILE" ]]; }
+
+cmd_service() {
+  not_root
+  case "${1:-install}" in
+    install)
+      _systemd_user_ok || die "systemctl --user does not work here (WSL: enable systemd in /etc/wsl.conf)"
+      [[ -x "$CMD_LINK" ]] || die "$CMD_LINK missing: run ./install.sh first"
+      mkdir -p "$(dirname "$SERVICE_FILE")"
+      cat >"$SERVICE_FILE" <<EOF
+# Written by local-ai/install.sh — ./install.sh service remove
+[Unit]
+Description=ik-local-ai model provider (loads local models on request)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=$CMD_LINK --headless --quiet
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=10
+KillMode=mixed
+TimeoutStopSec=45
+# systemd's default soft limit (1024) makes Level Zero allocations fail under WSL
+LimitNOFILE=10240
+
+[Install]
+WantedBy=default.target
+EOF
+      systemctl --user daemon-reload
+      systemctl --user enable --now "$SERVICE_NAME"
+      log "Installed $SERVICE_FILE (logs: journalctl --user -u $SERVICE_NAME -f)"
+      if [[ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null)" != yes ]]; then
+        log "Enabling lingering so it starts with WSL, before you log in"
+        loginctl enable-linger "$USER" 2>/dev/null || sudo loginctl enable-linger "$USER" \
+          || warn "could not enable lingering: the service starts when you open a shell"
+      fi
+      sleep 2; systemctl --user --no-pager --lines=5 status "$SERVICE_NAME" || true ;;
+    remove)
+      if service_installed; then
+        systemctl --user disable --now "$SERVICE_NAME" 2>/dev/null || true
+        rm -f "$SERVICE_FILE"; systemctl --user daemon-reload
+        log "Removed $SERVICE_FILE"
+      else log "Service not installed"; fi ;;
+    status)
+      if service_installed; then systemctl --user --no-pager --lines=10 status "$SERVICE_NAME" || true
+      else log "Service not installed (./install.sh service install)"; fi ;;
+    *) die "usage: ./install.sh service [install|remove|status]" ;;
+  esac
 }
 
 hook_installed() {
@@ -266,9 +338,11 @@ cmd_install() {
   step_venv
   step_command
   step_dev
+  step_service
   step "Done"
   echo "Start it with:   $CMD_NAME            (terminal UI)"
   echo "Headless:        $CMD_NAME --headless --preset <id>     ($CMD_NAME --list presets)"
+  echo "Model provider:  http://127.0.0.1:$(ik_conf port 18740 provider)/v1   (while the UI / headless / service runs)"
   echo "Next: open Engines in the UI to install an engine's dependencies, the engine and a model."
 }
 
@@ -293,13 +367,15 @@ for p in ("textual", "textual-plotext"):
   log "Command     $CMD_LINK $([[ -L "$CMD_LINK" ]] && echo "-> $(readlink "$CMD_LINK")" || echo '(not linked)')"
   command -v "$CMD_NAME" >/dev/null && echo "    on PATH: $(command -v "$CMD_NAME")" || echo "    not on PATH in this shell"
   log "Git hooks   $(hook_installed && echo installed || echo 'not installed (./install.sh dev)')"
+  log "Provider    http://127.0.0.1:$(ik_conf port 18740 provider)/v1 · service $(service_installed && systemctl --user is-active "$SERVICE_NAME" 2>/dev/null || echo 'not installed (./install.sh service)')"
 }
 
 cmd_uninstall() {
   local purge=0 a rc; for a in "$@"; do [[ "$a" == --purge ]] && purge=1; done
-  echo "Removes: $CLI_VENV, $CMD_LINK, the PATH block in $(_rc_file)$( ((purge)) && echo ", $IK_CONFIG_DIR")"
+  echo "Removes: $CLI_VENV, $CMD_LINK, the PATH block in $(_rc_file), the provider service$( ((purge)) && echo ", $IK_CONFIG_DIR")"
   echo "Keeps: engines (remove them from the CLI first), models, system packages."
   confirm "Continue?" || die "aborted"
+  service_installed && cmd_service remove
   [[ -d "$CLI_VENV" ]] && rm -rf -- "$CLI_VENV" && log "Removed $CLI_VENV"
   [[ -L "$CMD_LINK" ]] && rm -f "$CMD_LINK" && log "Removed $CMD_LINK"
   rc="$(_rc_file)"
@@ -316,7 +392,8 @@ case "${1:-}" in
   gpus)      cmd_gpus ;;
   status)    cmd_status ;;
   dev)       cmd_dev ;;
+  service)   shift; cmd_service "$@" ;;
   uninstall) shift; cmd_uninstall "$@" ;;
-  -h|--help|help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
-  *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  -h|--help|help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

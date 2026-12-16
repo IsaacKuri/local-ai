@@ -1,4 +1,4 @@
-# Git hooks managed by pre-commit (https://pre-commit.com).
+# Git hooks managed by pre-commit [ref: pre-commit].
 # Install once per clone:   ./install-deps.sh dev
 # Run on everything:        .venv-dev/bin/pre-commit run --all-files
 #

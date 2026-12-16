@@ -52,18 +52,22 @@ gpu_resolve() {
     G_KNOWN=1
     return
   fi
-  # Family rules for ids not in the table: the user confirms the arch.
-  case "$G_VENDOR:$dev" in
-    intel:e2??) G_ARCH="bmg-g21"; G_FAMILY="xe2-battlemage" ;;
-    intel:56??) G_ARCH="acm-g10"; G_FAMILY="xe-hpg-alchemist" ;;
-    intel:7d??|intel:64??) G_ARCH="xe-lpg"; G_FAMILY="xe-lpg"; G_KIND="integrated" ;;
-    nvidia:*)
+  # Unknown id: family rules from gpu-db/pci-families.tsv; the user confirms the arch.
+  local v g a f k
+  while IFS=$'\t' read -r v g a f k; do
+    [[ "$v" == "#"* || -z "$v" || "$v" != "$ven" ]] && continue
+    # shellcheck disable=SC2053  # $g is a glob on purpose
+    if [[ "$dev" == $g ]]; then G_ARCH="$a"; G_FAMILY="$f"; G_KIND="${k:-discrete}"; break; fi
+  done < "$GPU_DB_DIR/pci-families.tsv"
+  [[ "$G_ARCH" != unknown ]] && return
+  case "$G_VENDOR" in
+    nvidia)
       if command -v nvidia-smi >/dev/null; then
         IFS=', ' read -r cc mem < <(nvidia-smi --query-gpu=compute_cap,memory.total --format=csv,noheader,nounits 2>/dev/null | head -1)
         [[ -n "$cc" ]] && G_ARCH="sm_${cc/./}"
         [[ -n "$mem" ]] && G_VRAM=$(( mem / 1024 ))
       fi ;;
-    amd:*)
+    amd)
       if command -v rocminfo >/dev/null; then
         G_ARCH="$(rocminfo 2>/dev/null | grep -oE 'gfx[0-9a-f]+' | grep -v gfx000 | head -1)"; G_ARCH="${G_ARCH:-unknown}"
       fi ;;

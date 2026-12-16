@@ -8,13 +8,7 @@
 # `env` is passed to helpers/engine.sh serve; `model` names a manifest in
 # ../../models/ whose files must be downloaded first.
 
-[profile]
-name          = "Intel Arc Pro B60"
-vendor        = "intel"
-archs         = ["bmg-g21"]
-pci_ids       = ["8086:e211"]      # exact match wins over an arch match
-vram_gib      = 24
-bandwidth_gbs = 456
+[profile]   # card facts: gpu-db/cards/intel-arc-pro-b60.toml
 default_preset = "xe-agents"
 
 [[preset]]
@@ -50,3 +44,37 @@ model       = "qwen4-35b-a3b-xebit4.3-lm4"
 description = """Same as Agents but with the 9.5 GiB LM4 n-gram table instead of the
 19.4 GiB INT8 one. For WSL setups with < 32 GB RAM."""
 env = { MAX_SEQ = "131072", MAX_CONCURRENT = "4", MTP_K = "3", PREFILL_SLICE = "2" }
+
+# ---- other models xe-serve runs (one request at a time: xe-serve batches slots on Qwen4 only)
+
+[[preset]]
+id          = "xe-gemma4"
+name        = "1 slot · 256K · suffix drafting"
+model       = "gemma-4-26b-a4b-int4"
+description = """Google Gemma-4 26B MoE (4B active), INT4, fully resident: 18.9 GiB with
+the 256K window. Exact suffix drafting speeds up repetitive output (code edits).
+Measured here: ~75 tok/s decode, ~960 tok/s prefill at 10K tokens. Thinking is
+off unless a request asks for it. Text only."""
+env = { MAX_SEQ = "262144", MAX_CONCURRENT = "1", SUFFIX_DRAFT = "4" }
+
+[[preset]]
+id          = "xe-inkling2"
+name        = "1 slot · 64K · DSpark"
+model       = "inkling-2-mini-nvfp4"
+description = """Thinking Machines Inkling-2-Mini from the official NVFP4/MXFP8 checkpoint,
+with its built-in DSpark drafter (depth 5, the upstream recipe): 20.8 GiB.
+Measured here (xe-serve 0.15): ~53 tok/s short answers, ~39 tok/s long ones, ~200 tok/s
+prefill (an 8K-token prompt waits ~40 s, no prompt cache). Always thinks. Tools work through the
+provider's prompt-based tool calling; no JSON mode. Text only."""
+env = { MAX_SEQ = "65536", MAX_CONCURRENT = "1", DSPARK = "5" }
+
+[[preset]]
+id          = "xe-inkling2-long"
+name        = "Long context · 124K"
+model       = "inkling-2-mini-nvfp4"
+description = """Inkling-2-Mini with the largest window that fits 24 GB on xe-serve 0.15:
+124K tokens, 21.7 GiB (128K misses by 0.01 GiB, and DSpark costs 0.9 GiB, so it
+is off here). Measured: ~43 tok/s short answers, ~38 tok/s long ones. No prompt cache, and
+prompt reading slows as the window fills: a 118K-token prompt took 14.5 min (~136 tok/s),
+then answered at ~17 tok/s."""
+env = { MAX_SEQ = "126976", MAX_CONCURRENT = "1" }
