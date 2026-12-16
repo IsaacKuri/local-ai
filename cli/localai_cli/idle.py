@@ -14,12 +14,9 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import re
 import threading
-import time
-from dataclasses import dataclass
-from pathlib import Path
+from dataclasses import dataclass, field
 from typing import Callable
 
 from .config import CONFIG_DIR
@@ -63,14 +60,16 @@ def parse_minutes(text: str) -> int | None:
 class Settings:
     idle_unload_minutes: int = DEFAULT_IDLE_MINUTES
     last_preset: str = ""
+    safeguards: dict = field(default_factory=dict)   # guard.Safeguards as a dict (off by default)
 
     @classmethod
     def load(cls) -> "Settings":
         try:
             data = json.loads(SETTINGS_FILE.read_text())
             m = int(data.get("idle_unload_minutes", DEFAULT_IDLE_MINUTES))
+            sg = data.get("safeguards", {})
             return cls(idle_unload_minutes=m if 0 <= m <= MAX_IDLE_MINUTES else DEFAULT_IDLE_MINUTES,
-                       last_preset=str(data.get("last_preset", "")))
+                       last_preset=str(data.get("last_preset", "")), safeguards=sg if isinstance(sg, dict) else {})
         except (OSError, ValueError, TypeError):
             return cls()
 
@@ -78,7 +77,7 @@ class Settings:
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         tmp = SETTINGS_FILE.with_suffix(".tmp")
         tmp.write_text(json.dumps({"idle_unload_minutes": self.idle_unload_minutes,
-                                   "last_preset": self.last_preset}, indent=2) + "\n")
+                                   "last_preset": self.last_preset, "safeguards": self.safeguards}, indent=2) + "\n")
         tmp.replace(SETTINGS_FILE)
 
 

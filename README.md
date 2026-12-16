@@ -72,6 +72,8 @@ engines/<engine>/         engine.toml, deps.toml, helpers/, gpu-profiles/, model
 wsl-settings.MD           WSL configuration and troubleshooting
 REFERENCES.MD             sources and our measurements, dated; cited as [ref: <id>]
 CITATION.cff              how to cite this project
+CHANGELOG.md              release notes per version (Unreleased = what's coming)
+tools/release.py          cut a release: version bump, dated changelog, tag
 ```
 
 Your configuration lives outside the repo:
@@ -82,6 +84,12 @@ Your configuration lives outside the repo:
 | `~/.config/ik-local-ai/gpus.toml` | which GPU is which (vendor, PCI id, architecture); the selected GPU |
 | `~/.config/ik-local-ai/settings.json` | UI settings (auto-unload, last preset) |
 | `~/.local/share/ik-local-ai/engines/<id>/state.json` | installed release, previous release, GPU it was built for |
+
+**Versions:** the CLI is in **beta** (`0.1.0-beta.1`). Releases follow SemVer
+with beta → rc → stable channels; see [`CHANGELOG.md`](CHANGELOG.md) and
+[Versions of the CLI](cli/README.md#versions-of-the-cli). Update or roll back from
+Engines → *ik-local-ai-cli … versions*, or with `ik-local-ai-cli --update` /
+`--rollback [version]`.
 
 `./install.sh gpus` detects GPUs again. `./install.sh status` shows everything,
 `./install.sh service install|remove` manages the background provider, and

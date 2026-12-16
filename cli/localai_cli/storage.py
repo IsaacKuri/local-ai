@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import models as mdl
 from .config import Context
-from .models import fmt_size as human  # noqa: F401  (re-exported for the UI)
+human = mdl.fmt_size   # re-exported for the UI
 
 
 @dataclass

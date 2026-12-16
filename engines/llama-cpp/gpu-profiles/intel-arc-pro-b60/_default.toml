@@ -11,6 +11,8 @@ model       = "qwen4-35b-a3b-ud-iq4_xs"
 description = """Fallback engine. UD-IQ4_XS + Q8_0 engram in RAM, q8_0 KV, MTP depth 2.
 Measured here: ~44 tok/s decode, 1.0-1.7K tok/s prefill."""
 env = { CTX = "65536", PARALLEL = "1", MTP = "1", MTP_DEPTH = "2" }
+decode_tps  = 44
+prefill_tps = 1000
 
 [[preset]]
 id          = "llama-2slots"

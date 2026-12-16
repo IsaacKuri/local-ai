@@ -216,6 +216,11 @@ class Preset:
     env: dict[str, str] = field(default_factory=dict)
     origin: str = "default"               # default | custom
     profile_dir: Path | None = None
+    # Measured on the profile's card (0 = not measured). Used by recommendations and safeguards.
+    vram_gib: float = 0
+    decode_tps: float = 0
+    prefill_tps: float = 0
+    uses: list[str] = field(default_factory=list)   # applications this preset is curated for (see USES)
 
 
 @dataclass
@@ -373,7 +378,9 @@ def _load_profiles(engine_id: str, d: Path, cards: dict[str, Card], warnings: li
                 presets[p["id"]] = Preset(
                     id=p["id"], engine=engine_id, name=p.get("name", p["id"]),
                     description=str(p.get("description", "")).strip(), model=p.get("model", ""),
-                    env={k: str(v) for k, v in p.get("env", {}).items()}, origin=origin, profile_dir=pdir)
+                    env={k: str(v) for k, v in p.get("env", {}).items()}, origin=origin, profile_dir=pdir,
+                    vram_gib=float(p.get("vram_gib", 0) or 0), decode_tps=float(p.get("decode_tps", 0) or 0),
+                    prefill_tps=float(p.get("prefill_tps", 0) or 0), uses=[str(u) for u in p.get("uses", [])])
         profiles.append(GpuProfile(
             engine=engine_id, dir=pdir, card=card,
             default_preset=meta.get("default_preset", next(iter(presets), "")), presets=list(presets.values())))

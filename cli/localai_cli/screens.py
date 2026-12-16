@@ -13,6 +13,7 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import Footer, Header, Input, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
+from .guard import RAM_CHOICES, VRAM_CHOICES, Safeguards
 from .idle import DEFAULT_IDLE_MINUTES, IDLE_CHOICES, fmt_minutes, parse_minutes
 
 ERROR_RE = re.compile(r"error|fatal|abort|fail|segfault|exception|traceback|out of memory|oom", re.I)
@@ -289,8 +290,67 @@ class PickScreen(ModalScreen[str | None]):
         self.dismiss(None)
 
 
+class SafeguardScreen(ModalScreen[Safeguards | None]):
+    """Turn safeguards on/off and pick the limits. Enter toggles or cycles; Done saves."""
+
+    BINDINGS = [Binding("escape", "back", "Cancel")]
+
+    def __init__(self, current: Safeguards) -> None:
+        super().__init__()
+        self.sg = Safeguards.from_dict(current.to_dict())
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="modal-box"):
+            yield Static(Text.assemble(
+                ("Hardware safeguards\n", "bold"),
+                ("Off by default. When on, a load is refused if the preset's VRAM need is over the VRAM "
+                 "limit or host RAM is already over the RAM limit; and if RAM or VRAM stays over its limit "
+                 "while a model loads or runs, the load is stopped or the model is unloaded.", "dim")),
+                id="modal-title")
+            yield OptionList(id="modal-choices")
+            yield Static(Text("Enter: change · Esc: cancel", style="dim"))
+
+    def on_mount(self) -> None:
+        self._fill()
+        self.query_one("#modal-choices", OptionList).focus()
+
+    def _fill(self, keep: int = 0) -> None:
+        lst = self.query_one("#modal-choices", OptionList)
+        sg = self.sg
+        lst.clear_options()
+        lst.add_options([
+            Option(Text.assemble(("Safeguards: ", "bold"), ("On", "green") if sg.enabled else ("Off", "grey62")), id="sg:toggle"),
+            Option(Text.assemble(("VRAM limit: ", "bold"), f"{sg.vram_max_pct}% of the GPU"), id="sg:vram"),
+            Option(Text.assemble(("RAM limit:  ", "bold"), f"{sg.ram_max_pct}% of host RAM"), id="sg:ram"),
+            Option(Text.assemble(("Act after:  ", "bold"), f"{sg.sustain_s} s over a limit"), id="sg:sustain"),
+            None,
+            Option(Text("✓ Done (save)", style="bold green"), id="sg:done"),
+        ])
+        lst.highlighted = keep
+
+    @on(OptionList.OptionSelected, "#modal-choices")
+    def _picked(self, ev: OptionList.OptionSelected) -> None:
+        sg, oid = self.sg, ev.option.id
+        nxt = lambda seq, cur: seq[(seq.index(cur) + 1) % len(seq)] if cur in seq else seq[0]
+        if oid == "sg:toggle":
+            sg.enabled = not sg.enabled
+        elif oid == "sg:vram":
+            sg.vram_max_pct = nxt(VRAM_CHOICES, sg.vram_max_pct)
+        elif oid == "sg:ram":
+            sg.ram_max_pct = nxt(RAM_CHOICES, sg.ram_max_pct)
+        elif oid == "sg:sustain":
+            sg.sustain_s = nxt([3, 5, 10, 30], sg.sustain_s)
+        elif oid == "sg:done":
+            self.dismiss(sg)
+            return
+        self._fill(ev.option_index)
+
+    def action_back(self) -> None:
+        self.dismiss(None)
+
+
 MODAL_CSS = """
-ConfirmScreen, PickScreen, IdleScreen { align: center middle; }
+ConfirmScreen, PickScreen, IdleScreen, SafeguardScreen { align: center middle; }
 #modal-box { width: 90; max-width: 95%; height: auto; max-height: 90%; padding: 1 2;
              border: thick $primary; background: $surface; }
 #modal-box.wide { width: 120; }

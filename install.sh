@@ -11,6 +11,9 @@
 #   dev          git hooks only: pre-commit + gitleaks secret scan (.venv-dev)
 #   service      [install|remove|status] background model provider (systemd user
 #                service running `ik-local-ai-cli --headless`), optional
+#   versions     list releases of the CLI (channel: stable, rc or beta)
+#   update [V]   switch to the newest release in the channel, or to version V
+#   rollback [V] go back to the previous version, or to version V
 #   uninstall    remove the CLI environment, the command link and the PATH line
 #                (config and engines stay; add --purge to delete the config too)
 #   -y, --yes    accept every default (non-interactive)
@@ -349,6 +352,8 @@ cmd_install() {
 cmd_gpus() { not_root; step_gpus; }
 
 cmd_status() {
+  local ver; ver="$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' "$CLI_DIR/localai_cli/__init__.py")"
+  log "CLI         ik-local-ai-cli $ver ($(git -C "$REPO_ROOT" describe --tags --always 2>/dev/null || echo 'not a git clone')) · ./install.sh versions"
   log "Config      $IK_CONFIG_FILE $([[ -f "$IK_CONFIG_FILE" ]] || echo '(missing: run ./install.sh)')"
   [[ -f "$IK_CONFIG_FILE" ]] && sed 's/^/    /' "$IK_CONFIG_FILE" | grep -v '^    #'
   log "GPUs        $IK_GPUS_FILE"
@@ -394,6 +399,11 @@ case "${1:-}" in
   dev)       cmd_dev ;;
   service)   shift; cmd_service "$@" ;;
   uninstall) shift; cmd_uninstall "$@" ;;
-  -h|--help|help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' ;;
-  *) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  versions)  shift; exec "$CLI_DIR/$CMD_NAME" --versions "$@" ;;
+  update)    shift; v=(); [[ "${1:-}" == [0-9]* ]] && { v=("$1"); shift; }
+             exec "$CLI_DIR/$CMD_NAME" --update "${v[@]}" ${YES:+--yes} "$@" ;;
+  rollback)  shift; v=(); [[ "${1:-}" == [0-9]* ]] && { v=("$1"); shift; }
+             exec "$CLI_DIR/$CMD_NAME" --rollback "${v[@]}" ${YES:+--yes} "$@" ;;
+  -h|--help|help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

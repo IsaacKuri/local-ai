@@ -18,6 +18,7 @@ from rich.text import Text
 from textual import work
 
 from . import models as mdl
+from . import selfupdate as su
 from . import updates
 from .updates import EngineState
 from .config import EXPERIMENTAL, SUPPORTED, DepSpec, Engine
@@ -93,7 +94,12 @@ class EnginesMixin:
     # ---------------------------------------------------------- the menu --
     def build_engines_menu(self) -> list:
         from textual.widgets.option_list import Option
-        opts: list = [Option(Text("⟳  Check for updates now", style="bold"), id="eng-act:check"),
+        cur = su.code_version()
+        self_label = Text.assemble(("⬆  ik-local-ai-cli ", "bold"), (cur, "cyan"), ("  versions…", "dim"))
+        if getattr(self, "cli_restart_needed", ""):
+            self_label.append(f"  restart to run {self.cli_restart_needed}", style="bold yellow")
+        opts: list = [Option(self_label, id="eng-act:self"),
+                      Option(Text("⟳  Check for updates now", style="bold"), id="eng-act:check"),
                       Option(Text.assemble(("⌖  GPU: ", "bold"), self.ctx.gpu.name if self.ctx.gpu else "none",
                                            ("  (detect)", "dim")), id="eng-act:gpus"),
                       None]
@@ -146,6 +152,19 @@ class EnginesMixin:
         t = Text()
         if oid == "eng-act:check":
             t.append("Check every engine's GitHub releases now (otherwise cached for an hour).\n", style="")
+            return t
+        if oid == "eng-act:self":
+            t.append(f"ik-local-ai-cli {su.code_version()}\n", style="bold")
+            t.append(f"  channel {su.channel()} · {self.repo_root}\n\n", style="dim")
+            if getattr(self, "cli_restart_needed", ""):
+                t.append(f"Switched to {self.cli_restart_needed}: quit and start the UI again to run it.\n\n",
+                         style="bold yellow")
+            t.append("Enter lists the releases of the CLI itself (git tags of this clone, fetched from origin): "
+                     "update to the newest one in your channel, or switch to any version, newer or older. Each "
+                     "switch shows the changelog first (what you gain, or what a rollback loses) and needs Accept.\n\n")
+            t.append("Channels: stable · rc (release candidates + stable) · beta (everything).\n"
+                     "Headless: ik-local-ai-cli --versions | --update [V] | --rollback [V] | --channel C\n",
+                     style="dim")
             return t
         if oid == "eng-act:gpus":
             t.append("Registered GPUs (~/.config/ik-local-ai/gpus.toml)\n", style="bold")
@@ -246,6 +265,9 @@ class EnginesMixin:
             self.notify("Checking engine releases on GitHub…")
             self.refresh_engines(releases=True, force=True)
             return
+        if oid == "eng-act:self":
+            self.act_self_versions()
+            return
         if oid == "eng-act:gpus":
             self.run_in_terminal("Detect GPUs", [[str(self.repo_root / "install.sh"), "gpus"]], after=self.reload_context)
             return
@@ -259,6 +281,83 @@ class EnginesMixin:
             return
         {"deps": self.act_deps, "install": self.act_install_latest, "versions": self.act_versions,
          "models": self.act_models, "custom": self.act_custom, "uninstall": self.act_uninstall}[act](eng)
+
+    # --------------------------------------------------- the CLI itself --
+    def act_self_versions(self) -> None:
+        self.notify("Fetching ik-local-ai-cli releases…")
+        self._fetch_self_versions()
+
+    @work(thread=True, exclusive=True, group="selfupdate")
+    def _fetch_self_versions(self) -> None:
+        err = su.fetch()
+        rels = su.releases()
+        self.call_from_thread(self._pick_self_version, rels, err)
+
+    def _pick_self_version(self, rels, fetch_err: str | None) -> None:
+        cur, chan = su.code_version(), su.channel()
+        if fetch_err:
+            self.notify(f"{fetch_err} (showing releases already known here)", severity="warning", timeout=10)
+        shown = [r for r in rels if r.version.in_channel(chan)]
+        items = [("chan", Text.assemble(("Channel: ", "bold"), (chan, "cyan"), ("  (Enter to change)", "dim")), False),
+                 (None, Text(""), True)]
+        for r in shown:
+            v = r.version
+            tag = "  ● installed" if str(v) == cur else ""
+            style = "bold green" if (su.Version.parse(cur) or v) < v else ""
+            items.append((f"v:{v}", Text.assemble((f"{str(v):<18}", style), (f"{v.stage:<7} {r.date}", "dim"),
+                                                  (tag, "cyan")), False))
+        if not shown:
+            items.append((None, Text(f"No {chan} releases yet (the first ones are tags v0.1.0-beta.N).",
+                                     style="yellow"), True))
+        prev = su.previous()
+        if prev:
+            items.append((None, Text(""), True))
+            items.append((f"back:{prev}", Text.assemble(("↶  Roll back to the previous version ", "bold"), str(prev)),
+                          False))
+
+        def detail(oid: str) -> Text:
+            if oid == "chan":
+                return Text("stable: releases only · rc: release candidates and releases · "
+                            "beta: everything, including betas.", style="dim")
+            v = su.Version.parse(oid.split(":", 1)[1])
+            kind, text = su.notes(cur, v)
+            head = {"upgrade": "You gain", "rollback": "You LOSE", "reinstall": "Installed version"}[kind]
+            return Text.assemble((f"{head} ({cur} → {v})\n\n", "bold"), text)
+
+        def picked(oid: str | None) -> None:
+            if oid == "chan":
+                order = list(su.CHANNELS)
+                su.save_state(channel=order[(order.index(chan) + 1) % len(order)])
+                self._pick_self_version(rels, None)
+            elif oid and oid.startswith(("v:", "back:")):
+                self._confirm_self_switch(cur, su.Version.parse(oid.split(":", 1)[1]))
+        self.push_screen(PickScreen(f"ik-local-ai-cli {cur} — versions", items, detail,
+                                    start=f"v:{shown[0].version}" if shown else "chan"), picked)
+
+    def _confirm_self_switch(self, cur: str, target) -> None:
+        if err := su.can_switch():
+            self.notify(err, severity="error", timeout=15)
+            return
+        kind, text = su.notes(cur, target)
+        verb = {"upgrade": "Update", "rollback": "Roll back", "reinstall": "Reinstall"}[kind]
+        body = Text.assemble((f"{cur} → {target}\n\n", "bold"),
+                             ("Changes you would LOSE:\n\n" if kind == "rollback" else "Changes:\n\n",
+                              "bold red" if kind == "rollback" else "bold"),
+                             text, ("\n\nThe UI must be restarted afterwards to run the new version. Running "
+                                     "models keep running until then.", "yellow"))
+        cmd = [str(self.repo_root / "cli" / "ik-local-ai-cli"), "--update", str(target), "--yes"]
+
+        def after() -> None:
+            if su.code_version() == str(target):
+                self.cli_restart_needed = str(target)
+                self._engines_built_for = None
+                self.notify(f"ik-local-ai-cli {target} installed: quit (q) and start it again to use it.",
+                            severity="warning", timeout=30)
+        self.push_screen(ConfirmScreen(f"{verb} ik-local-ai-cli", body,
+                                       [("cancel", "Cancel", "bold"),
+                                        ("accept", f"Accept and {verb.lower()} ({target})", "bold green")], wide=True),
+                         lambda r: r == "accept" and self.run_in_terminal(f"{verb} ik-local-ai-cli → {target}", [cmd],
+                                                                           after=after))
 
     # -------------------------------------------------------- GPU warning --
     def with_support_check(self, eng: Engine, what: str, then) -> None:

@@ -6,7 +6,9 @@
 # Create it from the CLI: Engines -> xe-serve -> Customize presets.
 #
 # `env` is passed to helpers/engine.sh serve; `model` names a manifest in
-# ../../models/ whose files must be downloaded first.
+# ../../models/ whose files must be downloaded first. vram_gib, decode_tps and
+# prefill_tps are measured on this card (single stream); `uses` lists the
+# applications a preset is curated for (recommendations).
 
 [profile]   # card facts: gpu-db/cards/intel-arc-pro-b60.toml
 default_preset = "xe-agents"
@@ -20,6 +22,9 @@ sharing a 128K paged KV pool, prefill sliced so subagents keep decoding.
 Measured here: ~104 tok/s single stream, ~149 tok/s total with 4 chats,
 ~4.8K tok/s prefill."""
 env = { MAX_SEQ = "131072", MAX_CONCURRENT = "4", MTP_K = "3", PREFILL_SLICE = "2" }
+decode_tps  = 104
+prefill_tps = 4800
+uses        = ["agents", "coding", "parallel", "vision"]
 
 [[preset]]
 id          = "xe-single"
@@ -28,6 +33,7 @@ model       = "qwen4-35b-a3b-xebit4.3"
 description = """One slot, no prefill slicing: every request gets the whole card.
 Best time-to-first-token for one interactive agent; a second chat waits."""
 env = { MAX_SEQ = "131072", MAX_CONCURRENT = "1", MTP_K = "3", PREFILL_SLICE = "0" }
+uses        = ["agents", "coding", "chat"]
 
 [[preset]]
 id          = "xe-long"
@@ -36,6 +42,7 @@ model       = "qwen4-35b-a3b-xebit4.3"
 description = """One slot with a 256K window. KV cache in INT8 (half the VRAM of
 BF16) so the longer window fits next to the weights on 24 GB."""
 env = { MAX_SEQ = "262144", MAX_CONCURRENT = "1", MTP_K = "3", PREFILL_SLICE = "0", KV_QUANT = "int8" }
+uses        = ["long-context"]
 
 [[preset]]
 id          = "xe-lowram"
@@ -56,6 +63,10 @@ the 256K window. Exact suffix drafting speeds up repetitive output (code edits).
 Measured here: ~75 tok/s decode, ~960 tok/s prefill at 10K tokens. Thinking is
 off unless a request asks for it. Text only."""
 env = { MAX_SEQ = "262144", MAX_CONCURRENT = "1", SUFFIX_DRAFT = "4" }
+vram_gib    = 18.9
+decode_tps  = 75
+prefill_tps = 960
+uses        = ["chat", "coding", "long-context"]
 
 [[preset]]
 id          = "xe-inkling2"
@@ -67,6 +78,10 @@ Measured here (xe-serve 0.15): ~53 tok/s short answers, ~39 tok/s long ones, ~20
 prefill (an 8K-token prompt waits ~40 s, no prompt cache). Always thinks. Tools work through the
 provider's prompt-based tool calling; no JSON mode. Text only."""
 env = { MAX_SEQ = "65536", MAX_CONCURRENT = "1", DSPARK = "5" }
+vram_gib    = 20.8
+decode_tps  = 53
+prefill_tps = 200
+uses        = ["reasoning", "chat"]
 
 [[preset]]
 id          = "xe-inkling2-long"
@@ -78,3 +93,7 @@ is off here). Measured: ~43 tok/s short answers, ~38 tok/s long ones. No prompt 
 prompt reading slows as the window fills: a 118K-token prompt took 14.5 min (~136 tok/s),
 then answered at ~17 tok/s."""
 env = { MAX_SEQ = "126976", MAX_CONCURRENT = "1" }
+vram_gib    = 21.7
+decode_tps  = 43
+prefill_tps = 136
+uses        = ["reasoning"]

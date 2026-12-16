@@ -1,0 +1,28 @@
+# Publishes a GitHub release when a version tag is pushed (tools/release.py prepare <version>).
+# beta and rc versions are marked as pre-releases; the notes are the tag's CHANGELOG.md section.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the tag, version files and changelog agree
+        run: python3 tools/release.py check "${GITHUB_REF_NAME#v}"
+      - name: Release notes
+        run: python3 tools/release.py notes "${GITHUB_REF_NAME#v}" > notes.md
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          pre=""
+          case "$v" in *-beta.*|*-rc.*) pre="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" --title "ik-local-ai-cli $v" --notes-file notes.md --verify-tag $pre

@@ -182,6 +182,33 @@ pre-commit — https://pre-commit.com
 - Used for: running the hooks.
 - Cited in: `.pre-commit-config.yaml`, `README.md`.
 
+## Benchmark prompts
+
+### pelican-bicycle
+Simon Willison, "Pelicans on a bicycle" — https://github.com/simonw/pelican-bicycle
+(introduced at https://simonwillison.net/2024/Oct/25/pelicans-on-a-bicycle/)
+- Referenced: 2026-12-16 · Checked: 2026-12-16
+- Used for: the exact prompt "Generate an SVG of a pelican riding a bicycle", and judging drawings A/B.
+- Cited in: `cli/localai_cli/bench/prompts.toml`.
+
+### kcores-heptagon
+KCORES LLM Arena, ball bouncing inside a spinning heptagon — https://github.com/KCORES/kcores-llm-arena/tree/main/benchmark-ball-bouncing-inside-spinning-heptagon
+- Referenced: 2026-12-16 · Checked: 2026-12-16
+- Used for: the 20-ball heptagon prompt, adapted from Python/tkinter to one HTML canvas file so it renders in the page.
+- Cited in: `cli/localai_cli/bench/prompts.toml`.
+
+### test-of-time
+Fatemi et al., "Test of Time: A Benchmark for Evaluating LLMs on Temporal Reasoning" (arXiv:2406.09170) — https://arxiv.org/abs/2406.09170
+- Referenced: 2026-12-16 · Checked: 2026-12-16
+- Used for: splitting time questions into semantics and arithmetic; our time prompts test arithmetic across time zones and DST changes.
+- Cited in: `cli/localai_cli/bench/prompts.toml`.
+
+### proof-or-bluff
+Petrov et al., "Proof or Bluff? Evaluating LLMs on 2025 USA Math Olympiad" (arXiv:2503.21934) — https://arxiv.org/abs/2503.21934
+- Referenced: 2026-12-16 · Checked: 2026-12-16
+- Used for: proofs need human judging (final answers can be right with a wrong proof), so proofs are judged by the user.
+- Cited in: `cli/README.md` (Benchmarks).
+
 ## Our measurements
 
 Measured on the owner's machine: Intel Arc Pro B60 24 GB (`8086:e211`), WSL2
@@ -208,6 +235,12 @@ Gemma-4-26B-A4B INT4, xe-serve 0.14.1 — 2026-12-15
 - Fails a 1.38 GiB allocation under the WSL 1 GiB default; fixed with `MAX_ALLOC_MB=2048`.
 - `response_format` JSON modes emit whitespace until `max_tokens` (hence `features_off`).
 - Used by: preset `xe-gemma4`, `engines/xe-serve/models/gemma-4-26b-a4b-int4.toml`.
+
+### m-bench-first-run
+Benchmark page, first live run, xe-serve 0.15.0 — 2026-12-16
+- Qwen4-35B-A3B (`xe-agents`) and Gemma-4-26B-A4B (`xe-gemma4`): 5/5 math and time answers correct each (default thinking).
+- Short prompts: ~170 tok/s decode on Qwen4 (MTP) and ~85 on Gemma-4. 13K-token prompt: prefill ~4,450 tok/s (Qwen4) and ~1,640 tok/s (Gemma-4).
+- Gemma-4 at 256K with the GPU's other users: 87–88 % of the 24 GB in use (Windows counters); xe-single (Qwen4, 1 slot, 128K) ~83 %.
 
 ### m-llama-cpp-context
 Qwen4-35B-A3B UD-IQ4_XS, llama.cpp b13209 (SYCL) — 2026-12-16

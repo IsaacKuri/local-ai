@@ -103,6 +103,50 @@ dependencies, engines and models.
 - Downloads resume and are verified (size, and sha256 where the host provides it).
 - Files shared by two installs (models, deps) are removed only when nothing uses them.
 
+## Versioning and releases
+
+The CLI is versioned with [Semantic Versioning](https://semver.org/) `MAJOR.MINOR.PATCH`
+and three channels. The current line is **beta, 0.1** (`0.1.0-beta.N`).
+
+| Channel | Version form | Meaning | Who gets it |
+|---|---|---|---|
+| beta | `X.Y.Z-beta.N` | Feature work; may change or break between betas | beta channel |
+| rc (release candidate) | `X.Y.Z-rc.N` | Feature-complete; only fixes until stable | rc and beta channels |
+| stable | `X.Y.Z` | Tested release | every channel |
+
+Order: `0.2.0-beta.1 < 0.2.0-beta.2 < 0.2.0-rc.1 < 0.2.0`. Tags are `v<version>`.
+
+- **Which number to bump:** PATCH for fixes only; MINOR for features or anything a
+  user notices; MAJOR for breaking changes once 1.0.0 is out. Before 1.0.0, a
+  breaking change bumps MINOR.
+- **Breaking change** means: a removed or renamed flag, command, API endpoint or
+  config key; a changed on-disk format (config, settings, state, presets, manifests)
+  without automatic migration; or a dropped engine, card or model.
+- **Path to stable:** betas until the feature set is done, then `-rc.1`. An rc
+  gets fixes only; any new feature goes back to a beta. Stable is the last rc,
+  unchanged, after it was used on real hardware.
+- **Changelog (`CHANGELOG.md`):** every user-visible change adds a line under
+  `## [Unreleased]` in the same commit (Added / Changed / Fixed / Removed /
+  Security). **Big changes** (breaking changes, new subsystems, migrations) also get
+  an entry under `### Breaking` or `### Highlights` that says what users must do.
+  `[Unreleased]` is the backlog of the next release, and the UI shows these
+  sections before anyone accepts an update or rollback.
+- **Version sources:** `cli/localai_cli/__init__.py` (`__version__`) and
+  `CITATION.cff`. Never edit them by hand for a release.
+- **Cutting a release** (owner only, on request): `tools/release.py prepare <version>`
+  dates the changelog, bumps both version sources, commits and tags. Pushing the
+  tag (`git push origin main v<version>`) publishes the GitHub release via
+  `.github/workflows/release.yml`; beta and rc are pre-releases. Ask before pushing.
+- **Updates and rollbacks** of the CLI go through `selfupdate.py` (`--update`,
+  `--rollback`, Engines → versions): changelog first, explicit Accept, automatic
+  restore of the previous version if the switch fails. Never switch a development
+  clone (a clone on a branch).
+- **Compatibility:** code reads the config, settings and state files of older
+  versions (missing keys get defaults), so a rollback within the same MINOR line
+  keeps working. Note any exception under `### Breaking`.
+- **Engines have their own versions** (their upstream releases, in
+  `engines/<id>/`); they are not part of the CLI's version.
+
 ## Adding GPU (video card) support
 
 1. **Identify the card:** verify the PCI id (Windows Device Manager →

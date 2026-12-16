@@ -127,6 +127,10 @@ name = "Agents · 4 slots · 128K"
 model = "qwen4-35b-a3b-xebit4.3"
 description = "…"
 env = { MAX_SEQ = "131072", MAX_CONCURRENT = "4" }
+# optional, measured on this card (single stream); used by Recommended and Safeguards
+decode_tps  = 104
+prefill_tps = 4800
+uses        = ["agents", "coding", "parallel"]   # agents coding chat reasoning long-context vision parallel
 ```
 
 - **Matching:** the selected GPU's card id (`profile` in gpus.toml) first, then an exact PCI id, then vendor + arch.

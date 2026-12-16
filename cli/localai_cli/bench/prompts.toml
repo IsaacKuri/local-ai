@@ -1,0 +1,195 @@
+# Benchmark prompts. Raw model performance only: no agent harness, no tools.
+#
+# category:
+#   math, time  auto-graded: the reply must end with "ANSWER: <answer>", which is
+#               compared (normalised) with `answer` (any listed form is accepted)
+#   proof       judged by you: Correct / Flawed, or A/B between two models
+#   visual      judged by you, A/B side by side: `render` = svg | html
+#   speed       measured only (TTFT, prefill and decode tok/s); `synthetic_tokens`
+#               pads the prompt with generated log lines to test prefill
+#
+# Every answer below was checked with Python (zoneinfo, datetime, brute force).
+# Time prompts test temporal arithmetic (time zones, DST edges) [ref: test-of-time].
+# Sources for the borrowed prompts are in REFERENCES.MD.
+
+# ------------------------------------------------------------------ math --
+[[prompt]]
+id = "math-power-mod"
+category = "math"
+title = "Last three digits of a power"
+prompt = "Find the remainder when 3^2026 is divided by 1000."
+answer = ["329"]
+
+[[prompt]]
+id = "math-unit-fractions"
+category = "math"
+title = "Counting solutions of 1/x + 1/y = 1/2026"
+prompt = "How many ordered pairs of positive integers (x, y) satisfy 1/x + 1/y = 1/2026?"
+answer = ["9"]
+
+[[prompt]]
+id = "math-trailing-zeros"
+category = "math"
+title = "Trailing zeros of 2026!"
+prompt = "How many zeros does 2026! (2026 factorial) end with in base 10?"
+answer = ["505"]
+
+[[prompt]]
+id = "math-aime-square"
+category = "math"
+title = "AIME 1999 #3: when is n^2 - 19n + 99 a square?"
+prompt = "Find the sum of all positive integers n for which n^2 - 19n + 99 is a perfect square."
+answer = ["38"]
+source = "AIME 1999 problem 3"
+
+[[prompt]]
+id = "math-two-sixes"
+category = "math"
+title = "Expected rolls until two sixes in a row"
+prompt = "A fair six-sided die is rolled repeatedly until two sixes appear on consecutive rolls. What is the expected number of rolls?"
+answer = ["42"]
+
+[[prompt]]
+id = "math-dyck-paths"
+category = "math"
+title = "Lattice paths below the diagonal"
+prompt = "How many lattice paths from (0,0) to (6,6), using unit steps right (1,0) or up (0,1), never go above the line y = x?"
+answer = ["132"]
+
+# ------------------------------------------------------------------ time --
+[[prompt]]
+id = "time-dst-gap"
+category = "time"
+title = "New York to Berlin across the DST gap"
+prompt = "A call starts at 09:45 local time in New York on 2026-03-08. What is the local time in Berlin when it starts? Give the answer as HH:MM (24-hour)."
+answer = ["14:45"]
+notes = "US clocks moved forward that morning; Europe moves three weeks later."
+
+[[prompt]]
+id = "time-weekday-leap"
+category = "time"
+title = "Day of the week of a leap day"
+prompt = "What day of the week was 29 February 2000?"
+answer = ["tuesday"]
+
+[[prompt]]
+id = "time-cron-rollover"
+category = "time"
+title = "Tenth run of a 90-minute job"
+prompt = "A job runs every 90 minutes. Its first run is at 2026-12-31 22:15. When is its 10th run? Give the answer as YYYY-MM-DD HH:MM (24-hour)."
+answer = ["2027-01-01 11:45"]
+
+[[prompt]]
+id = "time-days-inclusive"
+category = "time"
+title = "Days between two dates, inclusive"
+prompt = "How many days are there from 2026-01-15 to 2026-12-16, counting both the first and the last day?"
+answer = ["336"]
+
+[[prompt]]
+id = "time-flight-dst-end"
+category = "time"
+title = "Tokyo to Los Angeles on the day DST ends"
+prompt = "A flight leaves Tokyo at 17:30 local time on 2026-11-01 and is in the air for 11 hours 40 minutes before landing in Los Angeles. What is the local date and time of arrival in Los Angeles? Give it as YYYY-MM-DD HH:MM (24-hour)."
+answer = ["2026-11-01 12:10"]
+notes = "US DST ends at 02:00 that morning, so Los Angeles is on PST (UTC-8)."
+
+[[prompt]]
+id = "time-southern-dst"
+category = "time"
+title = "Sydney to London when Sydney's DST starts"
+prompt = "A meeting is at 09:00 local time in Sydney on 2026-10-04. What are the local date and time in London at that moment? Give them as YYYY-MM-DD HH:MM (24-hour)."
+answer = ["2026-10-03 23:00"]
+notes = "Sydney moves to UTC+11 at 02:00 that day; London is still on BST (UTC+1)."
+
+[[prompt]]
+id = "time-iso-week"
+category = "time"
+title = "ISO week number"
+prompt = "What is the ISO 8601 week number of 2026-12-31? Answer with the number only."
+answer = ["53"]
+
+[[prompt]]
+id = "time-shift-length"
+category = "time"
+title = "Overnight shift minus a break"
+prompt = "A night shift runs from 22:40 to 07:15 the next morning, with an unpaid 35-minute break. How long is the paid time? Give it as H:MM."
+answer = ["8:00", "8h", "8 hours", "8h00m", "8:00:00"]
+
+# ----------------------------------------------------------------- proof --
+[[prompt]]
+id = "proof-sqrt-sum"
+category = "proof"
+title = "sqrt(2) + sqrt(3) is irrational"
+prompt = "Prove that sqrt(2) + sqrt(3) is irrational. Write a complete, rigorous proof."
+
+[[prompt]]
+id = "proof-n5-n"
+category = "proof"
+title = "30 divides n^5 - n"
+prompt = "Prove that n^5 - n is divisible by 30 for every integer n. Write a complete, rigorous proof."
+
+[[prompt]]
+id = "proof-primes-4k3"
+category = "proof"
+title = "Infinitely many primes of the form 4k + 3"
+prompt = "Prove that there are infinitely many primes of the form 4k + 3. Write a complete, rigorous proof."
+
+# ---------------------------------------------------------------- visual --
+[[prompt]]
+id = "visual-pelican"
+category = "visual"
+render = "svg"
+title = "Pelican riding a bicycle (SVG)"
+prompt = "Generate an SVG of a pelican riding a bicycle"
+source = "[ref: pelican-bicycle] (exact prompt)"
+
+[[prompt]]
+id = "visual-clock"
+category = "visual"
+render = "svg"
+title = "Analog clock showing 4:50 (SVG)"
+prompt = "Generate an SVG of an analog clock face with hour marks, showing the time 4:50. Place the hour hand correctly for that time."
+notes = "The hour hand should sit five-sixths of the way from 4 to 5."
+
+[[prompt]]
+id = "visual-heptagon"
+category = "visual"
+render = "html"
+title = "20 balls in a spinning heptagon (canvas)"
+source = "[ref: kcores-heptagon] (adapted from Python/tkinter to one HTML file)"
+prompt = """Write a single self-contained HTML file (inline JavaScript and a <canvas>, no external libraries) that shows 20 balls bouncing inside a spinning heptagon:
+- All balls have the same radius.
+- All balls have a number on it from 1 to 20.
+- All balls drop from the heptagon center when starting.
+- Colors are: #f8b862, #f6ad49, #f39800, #f08300, #ec6d51, #ee7948, #ed6d3d, #ec6800, #ec6800, #ee7800, #eb6238, #ea5506, #ea5506, #eb6101, #e49e61, #e45e32, #e17b34, #dd7a56, #db8449, #d66a35
+- The balls should be affected by gravity and friction, and they must bounce off the rotating walls realistically. There should also be collisions between balls.
+- The material of all the balls determines that their impact bounce height will not exceed the radius of the heptagon, but higher than ball radius.
+- All balls rotate with friction, the numbers on the ball can be used to indicate the spin of the ball.
+- The heptagon is spinning around its center, and the speed of spinning is 360 degrees per 5 seconds.
+- The heptagon size should be large enough to contain all the balls.
+- Implement collision detection and response yourself."""
+
+# ----------------------------------------------------------------- speed --
+[[prompt]]
+id = "speed-decode"
+category = "speed"
+title = "Decode speed: ~600-word essay"
+prompt = "Write a detailed 600-word essay on the history of the bicycle."
+max_tokens = 900
+
+[[prompt]]
+id = "speed-prefill-8k"
+category = "speed"
+title = "Prefill speed: ~8K-token log"
+prompt = "Summarize this web server log in three bullet points."
+synthetic_tokens = 8000
+max_tokens = 200
+
+[[prompt]]
+id = "speed-prefill-32k"
+category = "speed"
+title = "Prefill speed: ~32K-token log (slow on some models)"
+prompt = "Summarize this web server log in three bullet points."
+synthetic_tokens = 32000
+max_tokens = 200

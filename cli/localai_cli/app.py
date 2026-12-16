@@ -6,7 +6,9 @@ to the menu. Shortcuts are listed in the footer.
 from __future__ import annotations
 
 import os
+import shutil
 import signal
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -23,12 +25,13 @@ from textual.widgets.option_list import Option
 from textual_plotext import PlotextPlot
 
 from . import models as mdl
-from . import updates
-from .config import REPO_ROOT, SUPPORTED, Context, Engine, GpuProfile, Preset
+from . import recommend as rec
+from .config import DATA_DIR, REPO_ROOT, SUPPORTED, Context, Engine, GpuProfile, Preset, is_wsl
 from .engines_ui import SUPPORT_STYLE, EngineInfo, EnginesMixin
+from .guard import Safeguards, Watchdog, check_load, vram_need
 from .idle import Settings, fmt_minutes
 from .jobs import JobRunner
-from .screens import MODAL_CSS, ConfirmScreen, IdleScreen, LogScreen
+from .screens import MODAL_CSS, IdleScreen, LogScreen, SafeguardScreen
 from .provider import Controller, make_router
 from .server import ServerManager, port_pid
 from .stats import HISTORY, StatsCollector
@@ -61,7 +64,9 @@ class MainScreen(Screen):
     ]
 
     NAV = [("dashboard", "◉  Dashboard"), ("server", "▶  Server & presets"), ("engines", "⚙  Engines"),
-           ("storage", "▤  Models & storage"), ("logs", "≡  Logs (live) ↗"), ("quit", "⏻  Quit")]
+           ("storage", "▤  Models & storage"), ("recommend", "★  Recommended"), ("bench", "⏱  Benchmarks"),
+           ("logs", "≡  Logs (live) ↗"), ("quit", "⏻  Quit")]
+    VIEWS = ("dashboard", "server", "engines", "storage", "recommend", "bench")
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -91,6 +96,14 @@ class MainScreen(Screen):
                     yield DataTable(id="storage-table", cursor_type="row", zebra_stripes=True)
                     with VerticalScroll(id="storage-files-wrap"):
                         yield Static(id="storage-files")
+                with Horizontal(id="recommend"):
+                    yield OptionList(id="rec-menu")
+                    with VerticalScroll(id="rec-detail-wrap"):
+                        yield Static(id="rec-detail")
+                with Horizontal(id="bench"):
+                    yield OptionList(id="bench-menu")
+                    with VerticalScroll(id="bench-detail-wrap"):
+                        yield Static(id="bench-detail")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -102,10 +115,12 @@ class MainScreen(Screen):
     @on(ListView.Highlighted, "#nav")
     def _nav_highlight(self, ev: ListView.Highlighted) -> None:
         key = (ev.item.id or "").removeprefix("nav-") if ev.item else ""
-        if key in ("dashboard", "server", "engines", "storage"):
+        if key in self.VIEWS:
             self.query_one("#content", ContentSwitcher).current = key
             if key == "storage":
                 self.app.refresh_storage(force=False)
+            if key == "recommend":
+                self.app.refresh_recommendations()
             self.app.tick()
 
     @on(ListView.Selected, "#nav")
@@ -125,7 +140,8 @@ class MainScreen(Screen):
         if self.focused is not self.query_one("#nav"):
             return
         cur = self.query_one("#content", ContentSwitcher).current
-        target = {"server": "#server-menu", "engines": "#engines-menu", "storage": "#storage-table"}.get(cur)
+        target = {"server": "#server-menu", "engines": "#engines-menu", "storage": "#storage-table",
+                  "recommend": "#rec-menu", "bench": "#bench-menu"}.get(cur)
         if target:
             self.query_one(target).focus()
 
@@ -135,6 +151,8 @@ class MainScreen(Screen):
             self.app.refresh_storage(force=True)
         elif cur == "engines":
             self.app.refresh_engines(releases=False)
+        elif cur == "recommend":
+            self.app.refresh_recommendations()
 
 
 class LocalAIApp(EnginesMixin, App):
@@ -149,7 +167,10 @@ class LocalAIApp(EnginesMixin, App):
     #dash-counters { height: auto; padding: 0 1; border-top: solid $primary-darken-3; }
     #server-menu { width: 52; border: none; }
     #engines-menu { width: 44; border: none; }
-    #server-detail-wrap, #engines-detail-wrap { padding: 0 2; border-left: solid $primary-darken-3; }
+    #rec-menu { width: 60; border: none; }
+    #bench-menu { width: 44; border: none; }
+    #server-detail-wrap, #engines-detail-wrap, #rec-detail-wrap, #bench-detail-wrap {
+        padding: 0 2; border-left: solid $primary-darken-3; }
     #storage-summary { height: auto; padding: 0 1 1 1; }
     #storage-table { height: auto; max-height: 50%; }
     #storage-files-wrap { padding: 1 1; border-top: solid $primary-darken-3; }
@@ -184,6 +205,20 @@ class LocalAIApp(EnginesMixin, App):
         self.provider_models: list = []
         self._provider_scan_at = 0.0
         self._invalidate_catalog = lambda: None
+        # hardware safeguards (guard.py): off unless the user turns them on
+        self.sg = Safeguards.from_dict(self.settings.safeguards)
+        self.watchdog = Watchdog()
+        self._sg_blocked: dict[str, str] = {}     # preset id -> what it crossed (until the limits change)
+        self.manager.guard = self._guard_check
+        # recommendations (recommend.py) and the benchmark web page (bench/)
+        self.recs: tuple | None = None
+        self._recs_busy = False
+        self._recs_failed = False
+        self._recs_sig: tuple = ()
+        self._rec_built_for: tuple | None = None
+        self.bench = None
+        self._bench_built_for: tuple | None = None
+        self.cli_restart_needed = ""              # version switched to while this UI runs (selfupdate.py)
         self.ctl = Controller(self.ctx, self.manager,
                               start_on_main=lambda p: self._on_ui(self._provider_start, p),
                               say=lambda m: self._on_ui(self.notify, m, timeout=8),
@@ -249,6 +284,10 @@ class LocalAIApp(EnginesMixin, App):
             self.call_from_thread(setattr, self, "provider_models", models)
 
     def _on_signal(self, signum, frame) -> None:   # terminal closed / killed: stop our server
+        if self.bench:
+            self.bench.on_event = lambda msg: None      # no UI left to notify
+            self.bench.runner.on_event = lambda msg: None
+            self.bench.stop("the UI is closing")
         if self.router:
             self.router.stop()
         self.jobs.cancel_all()
@@ -257,6 +296,10 @@ class LocalAIApp(EnginesMixin, App):
         os._exit(0)
 
     def on_unmount(self) -> None:
+        if self.bench:
+            self.bench.on_event = lambda msg: None      # no UI left to notify
+            self.bench.runner.on_event = lambda msg: None
+            self.bench.stop("the UI is closing")
         if self.router:
             self.router.stop()
         self.jobs.cancel_all()
@@ -294,6 +337,7 @@ class LocalAIApp(EnginesMixin, App):
         self._pick_default_preset()
         self._menu_built_for = self._engines_built_for = None
         self.storage = None
+        self.recs = None
         for w in self.ctx.warnings:
             self.notify(w, severity="warning", timeout=10)
         self.refresh_engines(releases=False)
@@ -311,6 +355,7 @@ class LocalAIApp(EnginesMixin, App):
         elif job.status in ("failed", "cancelled"):
             self.notify(f"{job.engine}: {job.title} {job.status}: {job.message}", severity="error", timeout=15)
         if job.status != "running":
+            self.recs = None            # installs and downloads change what is ready
             self._invalidate_catalog()
             self._provider_scan_at = 0.0
             self.storage = None
@@ -489,8 +534,9 @@ class LocalAIApp(EnginesMixin, App):
         finally:
             self._unloading = False
         if ok:
-            self.call_from_thread(self.notify, f"Model unloaded ({reason}); VRAM freed. "
-                                  "The next request loads it again.", timeout=12)
+            after = ("It stays unloaded until the safeguard limits change." if reason.startswith("safeguard")
+                     else "The next request loads it again.")
+            self.call_from_thread(self.notify, f"Model unloaded ({reason}); VRAM freed. {after}", timeout=12)
         self.call_from_thread(self.tick)
 
     def choose_idle(self) -> None:
@@ -523,6 +569,7 @@ class LocalAIApp(EnginesMixin, App):
     # ---------------------------------------------------------------- tick --
     def tick(self) -> None:
         self._check_idle()
+        self._check_safeguards()
         if self.router and time.time() - self._provider_scan_at > 15:
             self._provider_scan_at = time.time()
             self._scan_provider()
@@ -561,6 +608,10 @@ class LocalAIApp(EnginesMixin, App):
             self._update_server_menu(scr, st)
         elif cur == "engines":
             self._update_engines_menu(scr)
+        elif cur == "recommend":
+            self._update_rec_menu(scr)
+        elif cur == "bench":
+            self._update_bench_menu(scr)
 
     def _update_dashboard(self, scr, st, snap, label, color) -> None:
         alive = st.phase in ("starting", "ready", "stopping", "external")
@@ -691,7 +742,7 @@ class LocalAIApp(EnginesMixin, App):
         key = (self.ctx.gpu.id if self.ctx.gpu else None, self.selected.id if self.selected else None,
                running, unloaded, st.phase == "ready" and st.owned, len(presets), self.settings.idle_unload_minutes,
                tuple((e, bool(i.version)) for e, i in self.engine_info.items()), len(self.ctx.gpus),
-               len(self.provider_models), bool(self.router))
+               len(self.provider_models), bool(self.router), self.sg.summary())
         if key != self._menu_built_for:
             self._menu_built_for = key
             hl = menu.highlighted
@@ -709,6 +760,7 @@ class LocalAIApp(EnginesMixin, App):
                        id="act:unload", disabled=not (st.phase == "ready" and st.owned)),
                 Option(Text.assemble(("⏲  Auto-unload when idle: ", "bold"),
                                      fmt_minutes(self.settings.idle_unload_minutes)), id="act:idle"),
+                Option(Text.assemble(("🛡  Safeguards: ", "bold"), self.sg.summary()), id="act:safeguards"),
                 Option(Text.assemble(("⇄  Model provider: ", "bold"),
                                      f"{len(self.provider_models)} models" if self.router else "not served here"),
                        id="act:provider"),
@@ -753,6 +805,10 @@ class LocalAIApp(EnginesMixin, App):
         t = Text()
         if oid == "act:provider":
             self._provider_detail(t, st)
+            scr.query_one("#server-detail", Static).update(t)
+            return
+        if oid == "act:safeguards":
+            self._safeguard_detail(t)
             scr.query_one("#server-detail", Static).update(t)
             return
         if oid in ("act:idle", "act:unload"):
@@ -855,6 +911,8 @@ class LocalAIApp(EnginesMixin, App):
             self.unload_model("unloaded from the menu")
         elif oid == "act:idle":
             self.choose_idle()
+        elif oid == "act:safeguards":
+            self.choose_safeguards()
         elif oid == "act:stop":
             self.stop_server()
         elif oid == "act:restart":
@@ -946,7 +1004,7 @@ class LocalAIApp(EnginesMixin, App):
         s = Text()
         s.append("Models folder: ", style="bold")
         s.append(f"{rep.root}")
-        s.append(f"   (change: models_dir in ~/.config/ik-local-ai/config.toml)\n", style="dim")
+        s.append("   (change: models_dir in ~/.config/ik-local-ai/config.toml)\n", style="dim")
         s.append(f"Models use {human(rep.unique_model_bytes)} (shared files counted once)   ·   "
                  f"engine sources/builds {human(engines)}\n")
         for m, (tot, used, free) in rep.disks.items():
@@ -976,6 +1034,323 @@ class LocalAIApp(EnginesMixin, App):
         for name, size in it.files:
             t.append(f"  {human(size):>10}  {name}\n")
         self.screen.query_one("#storage-files", Static).update(t)
+
+    # ---------------------------------------------------------- safeguards --
+    def _guard_check(self, preset: Preset) -> str | None:
+        """ServerManager.guard: refuse loads over the limits (only when safeguards are on)."""
+        if self.sg.enabled and preset.id in self._sg_blocked:
+            return (f"safeguard: {preset.name} went over the limits when it last ran ({self._sg_blocked[preset.id]}). "
+                    "Change the safeguard limits to allow it again.")
+        snap = self.stats.snap
+        return check_load(self.sg, self.ctx, preset, snap.ram_used_gib, snap.ram_total_gib)
+
+    def _check_safeguards(self) -> None:
+        snap = self.stats.snap
+        msg = self.watchdog.feed(self.sg, snap.ram_used_gib, snap.ram_total_gib,
+                                 snap.vram_used_gib, snap.vram_total_gib)
+        if not msg:
+            return
+        st = self.manager.state
+        if st.owned and st.preset and st.phase in ("starting", "ready"):
+            self._sg_blocked[st.preset.id] = msg      # its next load would cross the limit again
+        if st.owned and st.phase == "starting":
+            self.notify(f"Safeguard: {msg}. Stopped loading {st.preset.name if st.preset else 'the model'}.",
+                        severity="error", timeout=20)
+            self._stop_then()
+        elif st.owned and st.phase == "ready":
+            self.notify(f"Safeguard: {msg}. Unloading the model.", severity="error", timeout=20)
+            self.unload_model(f"safeguard: {msg}")
+        else:
+            self.notify(f"Safeguard: {msg} (no model started by this UI to unload)", severity="warning", timeout=15)
+
+    def choose_safeguards(self) -> None:
+        def apply(sg: Safeguards | None) -> None:
+            if sg is None:
+                return
+            self.sg = sg
+            self._sg_blocked.clear()
+            self.settings.safeguards = sg.to_dict()
+            try:
+                self.settings.save()
+            except OSError as exc:
+                self.notify(f"Could not save the setting: {exc}", severity="error")
+            self.notify(f"Safeguards: {sg.summary()}")
+            self._menu_built_for = None
+            self.tick()
+        self.push_screen(SafeguardScreen(self.sg), apply)
+
+    def _safeguard_detail(self, t: Text) -> None:
+        sg, snap, gpu = self.sg, self.stats.snap, self.ctx.gpu
+        t.append("Hardware safeguards  ", style="bold")
+        t.append(sg.summary() + "\n", style="green" if sg.enabled else "grey62")
+        t.append("Enter to change.\n\n", style="dim")
+        t.append("When on:\n", style="bold")
+        t.append(f"  • A load is refused when the preset needs more than {sg.vram_max_pct}% of the GPU's VRAM "
+                 f"(its measured VRAM, else the model's minimum) or host RAM is already over {sg.ram_max_pct}%.\n"
+                 f"  • If RAM or VRAM stays over its limit for {sg.sustain_s} s, a load in progress is stopped and a "
+                 "running model is unloaded (the next request loads it again).\n\n")
+        t.append("Now\n", style="bold")
+        if snap.ram_total_gib:
+            t.append(f"  host RAM {snap.ram_used_gib:.1f} / {snap.ram_total_gib:.0f} GiB "
+                     f"({snap.ram_used_gib / snap.ram_total_gib * 100:.0f}%)\n")
+        if snap.vram_used_gib is not None and snap.vram_total_gib:
+            t.append(f"  VRAM {snap.vram_used_gib:.1f} / {snap.vram_total_gib:.0f} GiB "
+                     f"({snap.vram_used_gib / snap.vram_total_gib * 100:.0f}%)\n")
+        else:
+            t.append("  VRAM in use: not readable here, so only the pre-load VRAM check applies\n", style="yellow")
+        if self.selected and gpu:
+            need, src = vram_need(self.ctx, self.selected)
+            if need:
+                t.append(f"  selected preset needs ~{need:.1f} GiB ({src}) = {need / gpu.vram_gib * 100:.0f}% "
+                         f"of {gpu.vram_gib:.0f} GiB\n")
+        t.append("\nApplies to loads from this UI and from the model provider while the UI runs. "
+                 "Saved in ~/.config/ik-local-ai/settings.json", style="dim")
+
+    # ----------------------------------------------------- recommendations --
+    def refresh_recommendations(self) -> None:
+        if not self._recs_busy:
+            self._recs_busy = True
+            self._recs_failed = False
+            self._compute_recs()
+
+    @work(thread=True, exclusive=True, group="recommend")
+    def _compute_recs(self) -> None:
+        try:
+            installed = {e: bool(i.version) for e, i in self.engine_info.items()}
+            self._recs_sig = tuple(sorted(installed.items()))
+            si = rec.system_info(self.ctx)
+            cands = rec.candidates(self.ctx, installed, si)
+            result = (si, cands, rec.recommend(cands))
+        except Exception as exc:
+            result = None
+            self._recs_failed = True       # don't retry on every tick; r retries
+            self.call_from_thread(self.notify, f"Recommendations failed: {exc}", severity="error")
+        finally:
+            self._recs_busy = False
+        self.call_from_thread(self._set_recs, result)
+
+    def _set_recs(self, result) -> None:
+        self.recs = result
+        self._rec_built_for = None
+        self.tick()
+
+    def _update_rec_menu(self, scr) -> None:
+        menu = scr.query_one("#rec-menu", OptionList)
+        if self.recs is None:
+            if not self._recs_busy and not self._recs_failed:
+                self.refresh_recommendations()
+            scr.query_one("#rec-detail", Static).update(
+                Text("Recommendations failed: r to retry" if self._recs_failed else "Looking at this machine…",
+                     style="yellow"))
+            return
+        if self._recs_sig != tuple(sorted((e, bool(i.version)) for e, i in self.engine_info.items())) \
+                and not self._recs_busy:
+            self.refresh_recommendations()    # engine checks finished or changed since the last pass
+        si, cands, recs = self.recs
+        key = (id(self.recs), self.selected.id if self.selected else None)
+        if key != self._rec_built_for:
+            self._rec_built_for = key
+            hl = menu.highlighted
+            opts: list = [Option(Text("⌂  This machine", style="bold"), id="rec:sys"), None]
+            for use, picks in recs.items():
+                opts.append(Option(Text(rec.USES[use], style="bold underline"), disabled=True))
+                for n, pk in enumerate(picks, 1):
+                    c = pk.cand
+                    mark = "●" if self.selected and c.preset.id == self.selected.id and \
+                        (not self.ctx.gpu or c.gpu.id == self.ctx.gpu.id) else " "
+                    style = "" if c.ready else "dim"
+                    opts.append(Option(Text(f" {mark}{n}. {c.preset.name} · {c.model.name if c.model else c.preset.model}",
+                                            style=style, overflow="ellipsis", no_wrap=True),
+                                       id=f"rec:{use}:{c.gpu.id}:{c.preset.id}"))
+                if not picks:
+                    opts.append(Option(Text("   nothing that fits here", style="dim"), disabled=True))
+            blocked = [c for c in cands if c.blockers]
+            if blocked:
+                opts += [None, Option(Text(f"✖  Not recommended here ({len(blocked)})", style="bold"), id="rec:blocked")]
+            menu.clear_options()
+            menu.add_options(opts)
+            menu.highlighted = hl if hl is not None and hl < menu.option_count else 0
+        self._show_rec_detail(scr)
+
+    def _find_pick(self, oid: str):
+        if not self.recs or not oid.startswith("rec:") or oid.count(":") < 3:
+            return None
+        _, use, gid, pid = oid.split(":", 3)
+        return next((pk for pk in self.recs[2].get(use, []) if pk.cand.gpu.id == gid and pk.cand.preset.id == pid), None)
+
+    def _show_rec_detail(self, scr) -> None:
+        menu = scr.query_one("#rec-menu", OptionList)
+        opt = menu.highlighted_option if menu.highlighted is not None else None
+        oid = (opt.id if opt else None) or "rec:sys"
+        si, cands, _ = self.recs
+        t = Text()
+        if oid == "rec:sys":
+            t.append("This machine\n", style="bold")
+            t.append(f"  platform  {si.platform} · {si.arch}\n  CPU       {si.cpu} · {si.cores} threads\n"
+                     f"            features: {si.cpu_features()}\n  RAM       {si.ram_gib:.0f} GiB visible"
+                     + (" to WSL (.wslconfig sets it)" if si.platform == "wsl" else "") + "\n")
+            for g in si.gpus:
+                t.append(f"  GPU {g.id}  {g.name} · {g.vendor}/{g.arch} · {g.vram_gib:.0f} GiB\n")
+            if not si.gpus:
+                t.append("  no GPUs registered: Engines → Detect GPUs\n", style="yellow")
+            t.append("\nHow picks are made\n", style="bold")
+            t.append("For each application, presets for your GPUs are ranked by: curated for that use on the card, "
+                     "engine support, installed and downloaded, then measured speed (or context, or slots). "
+                     "Presets that need more VRAM or RAM than you have, or engines unsupported on the card, "
+                     "are left out (see the last entry). Greyed entries still need an install or a download. "
+                     "Enter on an entry selects that preset. r = refresh.", style="dim")
+        elif oid == "rec:blocked":
+            t.append("Not recommended on this machine\n\n", style="bold")
+            for c in cands:
+                if c.blockers:
+                    t.append(f"{c.preset.name}", style="bold")
+                    t.append(f"  ({c.preset.id}, {c.engine.name}, {c.gpu.name})\n", style="dim")
+                    t.append("  " + "; ".join(c.blockers) + "\n\n", style="red")
+        else:
+            pk = self._find_pick(oid)
+            if pk:
+                c = pk.cand
+                t.append(f"{c.preset.name}\n", style="bold")
+                t.append(f"  {c.model.name if c.model else c.preset.model}\n  {c.engine.name} on {c.gpu.name} · "
+                         f"preset {c.preset.id}\n\n", style="dim")
+                t.append(f"Why for {rec.USES[pk.use].lower()}\n", style="bold")
+                for w in pk.why:
+                    t.append(f"  • {w}\n")
+                for n in c.notes:
+                    t.append(f"  • {n}\n", style="yellow")
+                t.append("\nFit\n", style="bold")
+                need = c.preset.vram_gib or (c.model.min_vram_gib if c.model else 0)
+                t.append(f"  VRAM   ~{need:.1f} of {c.gpu.vram_gib:.0f} GiB" if need else "  VRAM   not measured")
+                t.append(f"\n  RAM    needs {c.model.min_ram_gib:.0f} of {si.ram_gib:.0f} GiB" if c.model and c.model.min_ram_gib else "")
+                t.append(f"\n  window {c.context // 1024}K · {c.slots} slot(s) · tools {c.tool_mode} · "
+                         f"{'text + images' if c.vision else 'text only'}\n")
+                t.append("\nNext  ", style="bold")
+                t.append(c.next_step() + "\n", style="green" if c.ready else "yellow")
+                if c.preset.description:
+                    t.append("\n" + c.preset.description + "\n", style="dim")
+        scr.query_one("#rec-detail", Static).update(t)
+
+    @on(OptionList.OptionHighlighted, "#rec-menu")
+    def _rec_highlight(self, ev) -> None:
+        if isinstance(self.screen, MainScreen) and self.recs:
+            self._show_rec_detail(self.screen)
+
+    @on(OptionList.OptionSelected, "#rec-menu")
+    def _rec_select(self, ev: OptionList.OptionSelected) -> None:
+        pk = self._find_pick(ev.option.id or "")
+        if not pk:
+            return
+        c = pk.cand
+        if self.ctx.gpu and c.gpu.id != self.ctx.gpu.id:
+            self.notify(f"{c.preset.name} is for {c.gpu.name}: switch GPU in Server & presets first", severity="warning")
+            return
+        self.selected = c.preset
+        self.settings.last_preset = c.preset.id
+        try:
+            self.settings.save()
+        except OSError:
+            pass
+        self._menu_built_for = self._rec_built_for = None
+        self.notify(f"Selected {c.preset.name}. " + ("Start it in Server & presets, or request it through the provider."
+                                                     if c.ready else f"Next: {c.next_step()}"), timeout=10)
+        self.tick()
+
+    # ---------------------------------------------------------- benchmarks --
+    def _bench_provider_url(self) -> str:
+        return f"http://127.0.0.1:{self.ctx.cfg.provider_port}/v1" if self.ctx.cfg.provider_port else ""
+
+    def bench_open(self) -> None:
+        if self.bench and self.bench.running:
+            self.notify(f"Benchmark page: {self.bench.url}")
+            return
+        url = self._bench_provider_url()
+        if not url:
+            self.notify("The model provider is off ([provider] port = 0): benchmarks need it", severity="error")
+            return
+        from .bench import BenchServer       # imported on demand: the core UI never depends on it
+        self.bench = BenchServer(url, DATA_DIR / "bench",
+                                 on_event=lambda m: self._on_ui(self._bench_event, m))
+        if err := self.bench.start():
+            self.bench = None
+            self.notify(err, severity="error", timeout=12)
+            return
+        self.notify(f"Benchmark page open at {self.bench.url} — it closes with this UI", timeout=12)
+        self._bench_built_for = None
+        self.tick()
+
+    def _bench_event(self, msg: str) -> None:
+        self.notify(msg, timeout=10)
+        self._bench_built_for = None
+        self.tick()
+
+    def bench_close(self) -> None:
+        if self.bench:
+            self.bench.stop("closed from the UI")
+        self._bench_built_for = None
+        self.tick()
+
+    def bench_browser(self) -> None:
+        if not (self.bench and self.bench.running):
+            return
+        url = self.bench.url
+        cmds = ([["wslview", url], ["explorer.exe", url]] if is_wsl() else [["xdg-open", url]])
+        for cmd in cmds:
+            if shutil.which(cmd[0]):
+                try:
+                    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, start_new_session=True)
+                    self.notify(f"Opening {url}")
+                    return
+                except OSError:
+                    continue
+        self.notify(f"No browser opener found: open {url} yourself", severity="warning", timeout=12)
+
+    def _update_bench_menu(self, scr) -> None:
+        menu = scr.query_one("#bench-menu", OptionList)
+        up = bool(self.bench and self.bench.running)
+        key = (up, self.bench.status_text() if self.bench else "")
+        if key != self._bench_built_for:
+            self._bench_built_for = key
+            hl = menu.highlighted
+            menu.clear_options()
+            menu.add_options([
+                Option(Text("▶  Open benchmark server", style="dim" if up else "bold green"), id="bench:open", disabled=up),
+                Option(Text("⧉  Open the page in a browser", style="bold" if up else "dim"), id="bench:browser",
+                       disabled=not up),
+                Option(Text("■  Close benchmark server", style="bold red" if up else "dim"), id="bench:close",
+                       disabled=not up),
+            ])
+            menu.highlighted = hl if hl is not None and hl < menu.option_count else 0
+        t = Text()
+        t.append("Benchmark server  ", style="bold")
+        t.append(self.bench.status_text() if self.bench else "closed", style="green" if up else "grey62")
+        if up:
+            t.append(f"\n{self.bench.url}\n", style="bold underline")
+        t.append("\n\nA local web page to test raw model performance through the model provider "
+                 f"({self._bench_provider_url() or 'off'}):\n")
+        t.append("  • Math and time/date problems, graded automatically from a final ANSWER line\n"
+                 "  • Proofs, judged by you (correct / flawed, or A/B between two models)\n"
+                 "  • Visual tasks (SVG and HTML canvas), compared side by side A/B by you\n"
+                 "  • Speed: time to first token, prefill and decode tok/s, measured from the stream\n")
+        t.append("No tools or agent harness: this is not an agent benchmark.\n\n", style="dim")
+        t.append("The server is bound to this UI: it stops when the UI quits, from the page's Close button, "
+                 "from Close here, or after 30 min without page activity while no run is active. "
+                 "It listens on 127.0.0.1 only. Results are saved in ~/.local/share/ik-local-ai/bench/.\n",
+                 style="dim")
+        r = self.bench.runner.run if self.bench else None
+        if r:
+            done = sum(1 for i in r["items"] if i["status"] not in ("pending", "running"))
+            auto = [i for i in r["items"] if i.get("correct") is not None]
+            t.append(f"\nLast run {r['id']}: {r['state']} · {done}/{len(r['items'])} items", style="bold")
+            if auto:
+                t.append(f" · auto-graded {sum(1 for i in auto if i['correct'])}/{len(auto)} correct")
+        scr.query_one("#bench-detail", Static).update(t)
+
+    @on(OptionList.OptionSelected, "#bench-menu")
+    def _bench_select(self, ev: OptionList.OptionSelected) -> None:
+        {"bench:open": self.bench_open, "bench:browser": self.bench_browser,
+         "bench:close": self.bench_close}.get(ev.option.id or "", lambda: None)()
+
 
 
 def main(args=None) -> None:

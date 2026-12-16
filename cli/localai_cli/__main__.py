@@ -19,6 +19,10 @@ def parse(argv: list[str]) -> argparse.Namespace:
                "  ik-local-ai-cli --headless --engine xe-serve --model qwen4-35b-a3b-xebit4.3 --idle 1h\n"
                "  ik-local-ai-cli --list presets                   presets for the selected GPU\n"
                "  ik-local-ai-cli --list provider                  models the provider offers (/v1/models)\n"
+               "  ik-local-ai-cli --list recommend                 what to run on this machine, per application\n"
+               "  ik-local-ai-cli --versions                       releases of this CLI in your channel\n"
+               "  ik-local-ai-cli --update                         newest release in your channel (changelog first)\n"
+               "  ik-local-ai-cli --rollback [0.1.0-beta.1]        previous version, or a specific one\n"
                "\nThe UI and --headless also serve the model provider: an OpenAI-compatible\n"
                "endpoint (default http://127.0.0.1:18740/v1) that lists every ready preset as a\n"
                "model and loads the requested one on demand.",
@@ -32,9 +36,19 @@ def parse(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--idle", metavar="DUR", help="auto-unload after DUR without requests: off, 15, 30m, 2h, 1h30m")
     ap.add_argument("--force", action="store_true", help="run even if the engine is not supported on the GPU")
     ap.add_argument("--quiet", action="store_true", help="headless: do not mirror the engine log to stdout")
-    ap.add_argument("--list", choices=["presets", "engines", "models", "gpus", "provider"], metavar="WHAT",
-                    help="print presets | engines | models | gpus | provider and exit")
+    ap.add_argument("--list", choices=["presets", "engines", "models", "gpus", "provider", "recommend"], metavar="WHAT",
+                    help="print presets | engines | models | gpus | provider | recommend and exit")
     ap.add_argument("--version", action="version", version=f"ik-local-ai-cli {__version__}")
+    up = ap.add_argument_group("versions of ik-local-ai-cli itself")
+    up.add_argument("--versions", action="store_true", help="list releases in the channel and exit")
+    up.add_argument("--update", nargs="?", const="", metavar="VERSION",
+                    help="switch to the newest release in the channel, or to VERSION (shows the changelog first)")
+    up.add_argument("--rollback", nargs="?", const="", metavar="VERSION",
+                    help="go back to the previous version, or to VERSION")
+    up.add_argument("--channel", choices=["stable", "rc", "beta"],
+                    help="release channel to follow (saved): stable, rc (+stable) or beta (everything)")
+    up.add_argument("--yes", action="store_true", help="accept the changelog without asking")
+    up.add_argument("--force-detach", action="store_true", help="also switch a development clone that is on a branch")
     a = ap.parse_args(argv)
     if a.model and not a.engine:
         ap.error("--model needs --engine")
@@ -45,6 +59,10 @@ def parse(argv: list[str]) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse(sys.argv[1:] if argv is None else argv)
+    if args.versions or args.update is not None or args.rollback is not None:
+        from .selfupdate import run_cli
+        action = "versions" if args.versions else "update" if args.update is not None else "rollback"
+        return run_cli(action, args.update or args.rollback or None, args.channel, args.yes, args.force_detach)
     if args.list:
         from .headless import list_items
         return list_items(args.list)

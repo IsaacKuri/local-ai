@@ -20,6 +20,11 @@ name        = "Short label shown in the menu"
 model       = "qwen4-35b-a3b-xebit4.3"   # a manifest id from engines/<engine>/models/
 description = "What this preset is for and what was measured on this card."
 env = { MAX_SEQ = "65536", MAX_CONCURRENT = "2" }   # passed to helpers/engine.sh serve
+# Optional, measured on this card with one stream; leave out what you didn't measure.
+# vram_gib    = 18.9      # whole-engine VRAM after load (safeguards, recommendations)
+# decode_tps  = 75
+# prefill_tps = 960
+# uses        = ["chat", "coding"]   # agents coding chat reasoning long-context vision parallel
 
 # Each model also gets a long-context preset: the largest window that loads and
 # answers a prompt filling it on this card (measured, not estimated).

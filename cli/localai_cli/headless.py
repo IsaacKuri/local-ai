@@ -235,6 +235,10 @@ def list_items(what: str) -> int:
                 st = mdl.status(m, ctx.cfg.models_dir)
                 print(f"{e.id:<10} {m.id:<30} {'present' if st.present else 'missing':<8} "
                       f"{mdl.fmt_size(st.size):>10}  {m.name}")
+    elif what == "recommend":
+        from .recommend import report
+        print(report(ctx, {e.id: bool(updates.installed_version(ctx, e)) for e in ctx.engines.values()
+                           if not e.scaffold}))
     elif what == "provider":
         entries = catalog(ctx)
         print(f"endpoint: http://127.0.0.1:{ctx.cfg.provider_port}/v1" if ctx.cfg.provider_port else "provider: off")

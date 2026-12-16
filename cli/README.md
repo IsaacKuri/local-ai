@@ -23,7 +23,8 @@ ik-local-ai-cli --help         # headless and listing flags
 | `--idle off\|15\|30m\|2h\|1h30m` | Headless auto-unload (default: the UI setting) |
 | `--force` | Run an engine that isn't `supported` on the GPU |
 | `--quiet` | Headless: don't mirror the engine log to stdout |
-| `--list presets\|engines\|models\|gpus\|provider` | Print and exit (`provider` = what `/v1/models` offers) |
+| `--versions` · `--update [V]` · `--rollback [V]` · `--channel stable\|rc\|beta` | Versions of the CLI itself (see below); `--yes` accepts the changelog |
+| `--list presets\|engines\|models\|gpus\|provider\|recommend` | Print and exit (`provider` = what `/v1/models` offers; `recommend` = what to run here, per application) |
 
 Headless refuses to start when the engine isn't supported on the GPU (unless
 `--force`), isn't installed, or the preset's model isn't downloaded. It exits
@@ -37,7 +38,7 @@ with code 2 and says how to fix it.
 | `Enter` / `→` | Enter the highlighted view, or run the highlighted action |
 | `Esc` / `←` | Back (closes a dialog, or returns to the menu) |
 | `l` | Logs (full screen): `←/→` switch log (server / install / models per engine), `f` follow, `e` errors only, `c` clear |
-| `r` | Rescan (storage, engines) |
+| `r` | Rescan (storage, engines, recommendations) |
 | `q` / `Ctrl+C` | Quit. This also stops a server the UI started, and cancels running jobs. |
 
 Dialogs work the same way: arrows to choose, Enter to confirm, Esc to cancel,
@@ -68,7 +69,7 @@ PgUp/PgDn to scroll long text such as release notes.
   real numbers from Windows performance counters, streamed by one long-lived
   `powershell.exe` (`Get-Counter`).
 - **Server & presets:** Start / Stop / Restart, *Unload model now*, the *Auto-unload
-  when idle* setting, a GPU switch (with more than one registered GPU), and the presets
+  when idle* and *Safeguards* settings, a GPU switch (with more than one registered GPU), and the presets
   for the selected GPU from every engine, grouped by engine with its support status.
   - **Preset details:** the model and whether it's downloaded, anything blocking a start, the settings, the endpoint and the equivalent `--headless` command.
   - **Custom presets** are marked ✎.
@@ -85,7 +86,108 @@ PgUp/PgDn to scroll long text such as release notes.
   updates now* forces it. Anything not `supported` on the GPU asks first.
 - **Models & storage:** the models folder, disk space, each model manifest's size and
   files, and engine source/build sizes.
+- **Recommended:** what to run on this machine, per application (see below).
+- **Benchmarks:** opens and closes the local benchmark page (see below).
 - **Logs:** live tails of each engine's `server.log`, `install.log` and `models.log`.
+
+## Versions of the CLI
+
+The CLI is versioned with [SemVer](https://semver.org/) and three channels:
+
+| Channel | Versions | Offers |
+|---|---|---|
+| beta | `0.2.0-beta.3` | everything (beta, rc, stable) |
+| rc | `0.2.0-rc.1` | release candidates and stable releases |
+| stable | `0.2.0` | stable releases only |
+
+`0.2.0-beta.3` < `0.2.0-rc.1` < `0.2.0`. A clone follows the channel of the version
+it runs until you pick another one (saved in `~/.local/share/ik-local-ai/cli-state.json`).
+
+- **In the UI:** Engines → *ik-local-ai-cli … versions*. It fetches the release tags
+  and lists the releases in your channel, plus *Roll back to the previous version*.
+  The detail shows what you gain, or what a rollback loses, from `CHANGELOG.md`.
+  Accept runs the switch in the terminal; restart the UI afterwards.
+- **Headless:** `ik-local-ai-cli --versions`, `--update` (newest in the channel),
+  `--update 0.2.0-rc.1`, `--rollback` (the previous version), `--rollback 0.1.0-beta.1`,
+  `--channel stable|rc|beta`. `./install.sh versions|update|rollback` do the same.
+- **How a switch works:** `git checkout` of the tag `v<version>`, then the Python
+  requirements are reinstalled if they changed and the new code must import. If any
+  step fails, it goes back to the version you had.
+- **Refused:** a clone on a branch (a development checkout: use git, or
+  `--force-detach`) and a clone with modified tracked files. Your `_custom.toml`
+  presets and everything in `~/.config` and `~/.local/share` are untouched.
+- **Releases** are published on GitHub from the same tags, with the changelog
+  section as notes; beta and rc are marked as pre-releases.
+
+## Recommended
+
+Ranks the presets for every registered GPU, per application: agents & tool use,
+coding, chat & writing, math & reasoning, long documents (≥120K tokens), images,
+and several clients at once. The *This machine* entry shows what it looked at:
+platform (WSL or Linux), CPU and its vector features, host RAM, and each GPU.
+
+- **Left out:** presets whose engine isn't supported on the card, that need more
+  VRAM than the card has, or more host RAM than is visible (on WSL, `.wslconfig`
+  sets it). The last entry lists them with the reason.
+- **Ranking:** presets curated for that use on the card (`uses` in the GPU
+  profile) first, then supported engines, then what's installed and downloaded,
+  then measured speed (or the window for long documents, or slots for parallel use).
+- **Enter** selects the preset. Entries that still need an install or a download
+  are greyed, and the detail says the next step.
+
+Everything comes from the data files (support matrices, manifests, and the
+presets' measured `vram_gib`, `decode_tps`, `prefill_tps` and `uses`), so a new
+card or model only needs its data. `--list recommend` prints the same list.
+
+## Safeguards
+
+Off by default. Server & presets → *Safeguards* turns them on and sets the limits
+(VRAM 80–98 % of the GPU, host RAM 70–95 %, and how many seconds over a limit
+count). When on:
+
+- **Before a load:** a preset is refused if its VRAM need (measured `vram_gib`, else
+  the model's `min_vram_gib`) is over the VRAM limit, or if host RAM is already over
+  the RAM limit. This applies to Start, the model provider and reloads after an
+  idle unload, with the reason in the error.
+- **While loading or running:** if RAM or VRAM stays over its limit, a load in
+  progress is stopped and a running model is unloaded. That preset is then refused
+  until you change the limits, so it can't load, cross the limit and unload in a loop.
+- **VRAM in use** is read from the Windows GPU counters on WSL. Where it can't be
+  read, only the pre-load VRAM check applies.
+
+Engines that size their KV cache to fill the card (xe-serve's multi-slot Qwen4
+presets) sit near 97 % VRAM by design; use the 98 % limit for them.
+
+## Benchmarks
+
+Benchmarks → *Open benchmark server* starts a local web page
+(`http://127.0.0.1:18745/`, or a free port if that one is taken) and *Open the page
+in a browser* opens it (on WSL it opens in Windows). It measures **raw model
+output** through the model provider; there are no tools or agent harness.
+
+| Category | Graded by | What |
+|---|---|---|
+| Math | the page | Final-answer problems; the reply must end with `ANSWER: …` |
+| Time & dates | the page | Time-zone and DST edges, weekdays, ISO weeks, durations |
+| Proofs | you | *Correct* / *Flawed* per reply, or A/B between two models |
+| Visual | you, A/B | SVG drawings and an HTML canvas animation, rendered side by side |
+| Speed | measured | TTFT, prefill and decode tok/s, with an 8K and a 32K-token prompt |
+
+- **Runs:** pick models and prompts; they run one model at a time. Each model is
+  loaded first, so load time isn't counted as TTFT.
+- **Measurements:** TTFT is the first streamed token (answer or reasoning); decode
+  = completion tokens ÷ time after it; prefill = prompt tokens ÷ TTFT.
+- **Results and votes** are saved in `~/.local/share/ik-local-ai/bench/` (one JSON
+  file per run, `votes.jsonl`), so they survive restarts and can be compared later.
+- **Prompts** live in `localai_cli/bench/prompts.toml`. Every expected answer was
+  checked with Python; borrowed prompts cite their source in `REFERENCES.MD`.
+- **Lifetime:** the server is part of the UI process. It stops when the UI quits,
+  with the page's *Close server* button, with *Close* in the UI, or after 30 minutes
+  without page activity while no run is going.
+- **Isolation:** the module (`localai_cli/bench/`) talks to models only through the
+  provider's HTTP API and is imported only when opened. It listens on 127.0.0.1,
+  accepts requests only from its own page, and shows generated SVG/HTML in sandboxed
+  frames that can run their own scripts but can't reach the network or the page.
 
 ## Model provider
 
@@ -242,7 +344,7 @@ cli/
     ├── __main__.py        flags: UI, --headless, --list
     ├── app.py             Textual UI (views, navigation)
     ├── engines_ui.py      Engines view: deps, install/update/rollback, models, custom presets
-    ├── screens.py         log view, confirm / pick dialogs, idle picker
+    ├── screens.py         log view, confirm / pick dialogs, idle and safeguard pickers
     ├── config.py          user config, GPU registry, engine modules, profiles, manifests
     ├── updates.py         GitHub releases, changelogs, install state
     ├── models.py          manifest status, download, verify, delete
@@ -256,5 +358,13 @@ cli/
     ├── server.py          bound start/stop, unload, external server detection
     ├── idle.py            auto-unload settings + wake-on-request proxy
     ├── stats.py           /metrics, /proc, Windows GPU counters
-    └── storage.py         model and engine storage
+    ├── storage.py         model and engine storage
+    ├── recommend.py       Recommended view and --list recommend
+    ├── selfupdate.py      versions of the CLI: channels, update, rollback
+    ├── guard.py           hardware safeguards (limits, pre-load check, watchdog)
+    └── bench/             benchmark web page (separate module, opened on demand)
+        ├── server.py      HTTP server bound to the UI, JSON API, sandboxed /artifact
+        ├── runner.py      runs through the provider, timing, grading
+        ├── prompts.toml   the prompt set
+        └── static/        index.html + app.js (plain HTML and JavaScript)
 ```

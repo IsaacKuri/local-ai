@@ -106,6 +106,8 @@ class ServerManager:
         self.last_activity = time.time()
         # set by the app: blocking call that loads the model again (main-thread start)
         self.wake_cb = lambda: "not available"
+        # set by the app when safeguards are on: preset -> reason to refuse the load, or None
+        self.guard = lambda preset: None
 
     @property
     def engines(self) -> dict[str, Engine]:
@@ -186,6 +188,8 @@ class ServerManager:
         """
         if self.state.phase in ("starting", "ready", "stopping"):
             return f"{self.state.engine.name if self.state.engine else 'A server'} is already running"
+        if err := self.guard(preset):
+            return err
         reload = self.state.phase == "unloaded"
         if reload and self.state.preset and self.state.preset.id != preset.id:
             self.close_proxy()          # a different preset may use a different port
