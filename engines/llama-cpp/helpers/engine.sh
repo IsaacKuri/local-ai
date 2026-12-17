@@ -529,6 +529,12 @@ done
 set -- "${_args[@]}"
 case "${1:-}" in
   install|build|version|info|check|args|download|serve|start|stop|restart|status|bench|env|paths|models|uninstall)
-     c="$1"; shift; "cmd_$c" "$@" ;;
+     c="$1"; shift
+     case "$c" in
+       install)   ik_log_on_exit install llama-cpp "${1:-latest}" ;;
+       uninstall) ik_log_on_exit uninstall llama-cpp "$LLAMA_DIR" ;;
+       download)          ik_log_on_exit download llama-cpp "${MODEL_FILE:-Qwen4-35B-A3B $QUANT}" ;;
+     esac
+     "cmd_$c" "$@" ;;
   *) sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

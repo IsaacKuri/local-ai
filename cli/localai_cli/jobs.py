@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from . import activity
+
 
 @dataclass
 class Job:
@@ -92,6 +94,9 @@ class JobRunner:
             else:
                 job.status = "ok"
             job.log(f"=== {job.status.upper()}{': ' + job.message if job.message else ''}")
+            action, _, what = job.title.partition(" ")
+            activity.record(action, what or job.engine, engine=job.engine, size=job.total_bytes or None,
+                            result=job.status, detail=job.message)
             self.on_change(job)
 
         threading.Thread(target=run, name=f"job-{job.id}", daemon=True).start()

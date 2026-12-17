@@ -34,6 +34,13 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
   Intel Arc on native Linux. Checked end to end with Strata's mock engine.
 
 ### Added
+- **Activity log** (`~/.local/share/ik-local-ai/activity.log`): one line per engine install,
+  update and uninstall, model download, verify and delete, and CLI update or rollback, with
+  time, where it came from (UI, CLI, an engine helper run by hand), size, path and result.
+  Shown in Logs → *Activity* and as "Last change" in Models & storage.
+- Every install, download or delete refreshes all the views that show it (Engines, Models &
+  storage, Recommended, the server menu and the provider's model list). Models & storage
+  rescans when opened if its last scan is older than 30 s, so files changed outside the UI show up.
 - **Models & storage** works on its own: sizes and status (downloaded, partial, in use) in
   the table, biggest first; **Enter** for download / verify / delete, **d** to delete,
   **Space** to mark several and delete them together, **a** to show models that aren't

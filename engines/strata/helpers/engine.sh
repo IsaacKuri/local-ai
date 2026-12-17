@@ -261,6 +261,12 @@ done
 set -- "${_args[@]}"
 case "${1:-}" in
   install|version|info|check|plan|serve|start|stop|restart|status|download|models|uninstall)
-     c="$1"; shift; "cmd_$c" "$@" ;;
+     c="$1"; shift
+     case "$c" in
+       install)   ik_log_on_exit install strata "${1:-latest}" ;;
+       uninstall) ik_log_on_exit uninstall strata "$STRATA_HOME" ;;
+       download)          ik_log_on_exit download strata "${STRATA_MODEL_PATH:-$STRATA_FAMILY $STRATA_MODEL}" ;;
+     esac
+     "cmd_$c" "$@" ;;
   *) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

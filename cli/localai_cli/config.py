@@ -640,7 +640,8 @@ class Context:
     def env_for(self, engine: Engine, preset: Preset | None = None) -> dict[str, str]:
         """Environment for an engine helper: GPU, paths, model env, then preset env."""
         env = {**os.environ, "ENGINE_SRC": str(engine.src_dir(self.cfg)), "MODELS_DIR": str(self.cfg.models_dir),
-               "LOG_DIR": str(engine.log_dir), "PYTHONUNBUFFERED": "1"}
+               "LOG_DIR": str(engine.log_dir), "PYTHONUNBUFFERED": "1",
+               "IK_ACTIVITY_BY_CLI": "1"}   # the CLI logs the job itself; the helper's own line would repeat it
         if self.gpu:
             env.update(GPU_VENDOR=self.gpu.vendor, GPU_ARCH=self.gpu.arch, GPU_PCI=self.gpu.pci, GPU_NAME=self.gpu.name,
                        GPU_VRAM_GIB=f"{self.gpu.vram_gib:g}")

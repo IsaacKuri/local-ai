@@ -220,3 +220,27 @@ ik_vk_index() {
     tolower($0) ~ "deviceid *= *" d { print g; exit }'
   true
 }
+
+# Activity log shared with the CLI (cli/localai_cli/activity.py): one line per install, update,
+# uninstall or download, so later it is clear what changed on disk and when. When the CLI runs a
+# helper it logs the job itself (IK_ACTIVITY_BY_CLI=1), so the helper stays quiet.
+IK_ACTIVITY_LOG="${IK_ACTIVITY_LOG:-$IK_DATA_DIR/activity.log}"   # same file as the CLI's
+
+# ik_activity <result> <action> <engine> <what>
+ik_activity() {
+  [[ -n "${IK_ACTIVITY_BY_CLI:-}" ]] && return 0
+  mkdir -p "$(dirname "$IK_ACTIVITY_LOG")" 2>/dev/null || return 0
+  printf '%s  %-8s  %-9s  %-10s  %-10s  %s\n' "$(date '+%F %T')" helper "$1" "$2" "$3" "$4" \
+    >> "$IK_ACTIVITY_LOG" 2>/dev/null || true
+}
+
+# ik_log_on_exit <action> <engine> <what>: record the command's result when the script exits,
+# including failures that end it through die().
+ik_log_on_exit() {
+  _IK_ACT=("$@")
+  trap _ik_log_exit EXIT
+}
+_ik_log_exit() {
+  local rc=$?
+  ik_activity "$([[ $rc == 0 ]] && echo ok || echo "failed($rc)")" "${_IK_ACT[@]}"
+}

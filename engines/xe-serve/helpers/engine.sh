@@ -309,6 +309,12 @@ done
 set -- "${_args[@]}"
 case "${1:-}" in
   install|version|info|download|check|serve|args|start|stop|restart|status|bench|paths|models|uninstall)
-     c="$1"; shift; "cmd_$c" "$@" ;;
+     c="$1"; shift
+     case "$c" in
+       install)   ik_log_on_exit install xe-serve "${1:-latest}" ;;
+       uninstall) ik_log_on_exit uninstall xe-serve "$XS_DIR" ;;
+       download)          ik_log_on_exit download xe-serve "${MODEL_DIR:-$TIER}" ;;
+     esac
+     "cmd_$c" "$@" ;;
   *) sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

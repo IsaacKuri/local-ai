@@ -18,6 +18,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 
+from . import activity
 from .config import CLI_DIR, DATA_DIR, REPO_ROOT
 
 CHANNELS = ("stable", "rc", "beta")          # each channel also offers the more stable ones
@@ -194,7 +195,16 @@ def _imports_ok() -> bool:
 
 
 def switch(target: Version, force: bool = False, log=print) -> str | None:
-    """Check out `target`; returns an error or None. Restores the old version on failure."""
+    """Check out `target`; returns an error or None. Restores the old version on failure.
+    Every attempt goes to the activity log."""
+    before = code_version()
+    err = _switch(target, force, log)
+    activity.record("switch", f"ik-local-ai-cli {before} -> {target}", engine="cli",
+                    result="failed" if err else "ok", detail=err or "", source="cli")
+    return err
+
+
+def _switch(target: Version, force: bool, log) -> str | None:
     if err := can_switch(force):
         return err
     if _git("rev-parse", "--verify", "--quiet", f"refs/tags/{target.tag}").returncode:

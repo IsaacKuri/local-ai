@@ -577,8 +577,7 @@ class EnginesMixin:
             self._on_ui(self.notify, f"Deleted {len(removed)} files of {m.name}")
         except Exception as exc:
             self._on_ui(self.notify, f"Delete failed: {exc}", severity="error")
-        self._on_ui(self.refresh_engines, False)
-        self.storage = None
+        self._on_ui(self.disk_changed)
 
     # ---------------------------------------------------- custom presets --
     def act_custom(self, eng: Engine) -> None:

@@ -86,11 +86,30 @@ PgUp/PgDn to scroll long text such as release notes.
 
   Updates are checked against GitHub at startup (cached for an hour); *Check for
   updates now* forces it. Anything not `supported` on the GPU asks first.
-- **Models & storage:** the models folder, disk space, each model manifest's size and
-  files, and engine source/build sizes.
+- **Models & storage:** the models folder, disk space, and a table of what is stored, biggest
+  first: models (✓ downloaded / ◐ partial / ● in use), files in the models folder that no model
+  uses, and engine builds. **Enter** on a row: download, verify, delete, mark several for one
+  delete, show models that aren't downloaded (shortcuts: d, Space, a). Engines are removed only
+  through Enter → Uninstall. The last change is shown under the totals.
 - **Recommended:** what to run on this machine, per application (see below).
 - **Benchmarks:** opens and closes the local benchmark page (see below).
-- **Logs:** live tails of each engine's `server.log`, `install.log` and `models.log`.
+- **Logs:** live tails of each engine's `server.log`, `install.log` and `models.log`, and
+  **Activity**: every install, update, uninstall, download, verify and delete.
+
+### Activity log
+
+`~/.local/share/ik-local-ai/activity.log` keeps one line per change to what is installed or
+stored, from the UI, `--update`/`--rollback`, and the engine helpers when you run them by hand:
+
+```
+2026-12-16 22:06:04  ui        ok         delete      strata      Qwen3.8-Flash-Next · IQ2_XS (Strata pack)  [64.8 GiB]  ~/models/strata/models/IQ2_XS  — 4 files
+2026-12-16 21:54:12  helper    ok         install     xe-serve    v0.15.0
+```
+
+Columns: time, source (`ui`, `cli`, `helper`), result, action, engine, what, then size, path
+and details when known. It rotates at 2 MiB (one previous file, `activity.log.1`).
+After any install, download or delete every view that shows it is rebuilt; Models & storage
+also rescans when opened if its last scan is older than 30 s.
 
 ## Versions of the CLI
 

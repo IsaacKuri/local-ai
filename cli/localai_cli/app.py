@@ -24,6 +24,7 @@ from textual.widgets import (ContentSwitcher, DataTable, Footer, Header, Label, 
 from textual.widgets.option_list import Option
 from textual_plotext import PlotextPlot
 
+from . import activity
 from . import models as mdl
 from . import recommend as rec
 from .config import DATA_DIR, REPO_ROOT, SUPPORTED, Context, Engine, Preset, is_wsl
@@ -357,12 +358,25 @@ class LocalAIApp(StorageMixin, EnginesMixin, App):
         elif job.status in ("failed", "cancelled"):
             self.notify(f"{job.engine}: {job.title} {job.status}: {job.message}", severity="error", timeout=15)
         if job.status != "running":
-            self.recs = None            # installs and downloads change what is ready
-            self._invalidate_catalog()
-            self._provider_scan_at = 0.0
-            self.storage = None
-            self.manager.clear_cache()
-            self.refresh_engines(releases=False)
+            self.disk_changed()
+        self.tick()
+
+    def disk_changed(self) -> None:
+        """Something was installed, downloaded or deleted: every view that shows it rebuilds
+        (Engines, Models & storage, Recommended, the server menu and the provider's model list)."""
+        self._engines_built_for = None
+        self.recs = None
+        self._invalidate_catalog()
+        self._provider_scan_at = 0.0
+        self.manager.clear_cache()
+        self.refresh_engines(releases=False)
+        self.storage = None
+        scr = self.screen if isinstance(self.screen, MainScreen) else None
+        view = scr.query_one("#content", ContentSwitcher).current if scr else ""
+        if view == "storage":
+            self.refresh_storage(force=True)
+        elif view == "recommend":
+            self.refresh_recommendations()
         self.tick()
 
     # ------------------------------------------------------------- actions --
@@ -378,6 +392,7 @@ class LocalAIApp(StorageMixin, EnginesMixin, App):
             sources.append((f"{eng.name} server", Path(lf)))
             sources.append((f"{eng.name} install", eng.log_dir / "install.log"))
             sources.append((f"{eng.name} models", eng.log_dir / "models.log"))
+        sources.append(("Activity: installs, updates, deletes", activity.LOG))
         busy = self.jobs.active()
         if busy:
             start = next((i for i, (_, p) in enumerate(sources) if p == busy[0].log_file), start)

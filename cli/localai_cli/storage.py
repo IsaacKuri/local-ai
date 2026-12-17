@@ -8,6 +8,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import activity
 from . import models as mdl
 from .config import Context, Engine, ModelManifest
 human = mdl.fmt_size   # re-exported for the UI
@@ -153,8 +154,18 @@ def collect(ctx: Context) -> StorageReport:
     return StorageReport(items=items, root=md, unique_model_bytes=unique, disks=disks, other_bytes=other)
 
 
-def delete_other(ctx: Context, path: Path) -> None:
-    """Delete a file or folder in the models folder that no manifest claims."""
+def delete_other(ctx: Context, path: Path, source: str = "ui") -> None:
+    """Delete a file or folder in the models folder that no manifest claims (logged)."""
+    size = dir_size(path) if path.is_dir() else (path.stat().st_size if path.exists() else 0)
+    try:
+        _delete_other(ctx, path)
+    except Exception as exc:
+        activity.record("delete", f"{path.name} (unused files)", path=path, result="failed", detail=str(exc), source=source)
+        raise
+    activity.record("delete", f"{path.name} (unused files)", size=size, path=path, source=source)
+
+
+def _delete_other(ctx: Context, path: Path) -> None:
     md = ctx.cfg.models_dir.resolve()
     rp = path.resolve() if not path.is_symlink() else path.parent.resolve() / path.name
     if md not in rp.parents:

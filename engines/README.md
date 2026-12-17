@@ -83,6 +83,7 @@ The CLI calls the helper with this environment:
 | model env | The `[env]` table of the preset's model manifest, with `{models}` expanded. |
 | preset env | The preset's `env` table. Overrides the model env. |
 | `PORT` | For `serve`: the port to listen on (public port + 1 behind the CLI's proxy). |
+| `IK_ACTIVITY_BY_CLI` | `1` when the CLI runs the helper: the CLI writes the activity-log line itself. |
 
 | Command | Must |
 |---|---|
@@ -95,7 +96,8 @@ The CLI calls the helper with this environment:
 
 The helpers also read `~/.config/ik-local-ai/{config,gpus}.toml` through
 `lib/common.sh` (`ik_conf`, `ik_gpu`, `ik_engine_src`), so they work without
-the CLI too.
+the CLI too. Run by hand, `install`, `uninstall` and `download` add a line to the activity log
+(`ik_log_on_exit` in the dispatcher records the result, failures included).
 
 ## GPU profiles
 

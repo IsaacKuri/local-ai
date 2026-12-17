@@ -15,6 +15,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import activity
 from .config import Context, Engine, ModelManifest
 from .jobs import Job
 
@@ -177,22 +178,39 @@ def verify(ctx: Context, eng: Engine, m: ModelManifest, job: Job) -> str | None:
     return None
 
 
-def delete(ctx: Context, eng: Engine, m: ModelManifest) -> list[Path]:
-    """Delete this manifest's files, keeping files another downloaded manifest still uses."""
+def delete(ctx: Context, eng: Engine, m: ModelManifest, source: str = "ui") -> list[Path]:
+    """Delete this manifest's files, keeping files another downloaded manifest still uses.
+    Records the result in the activity log (also when it fails part-way)."""
+    try:
+        removed, freed, kept = _delete(ctx, m)
+    except Exception as exc:
+        activity.record("delete", m.name, engine=eng.id, path=m.dirs(ctx.cfg.models_dir)[0], result="failed",
+                        detail=str(exc), source=source)
+        raise
+    activity.record("delete", m.name, engine=eng.id, size=freed, path=m.dirs(ctx.cfg.models_dir)[0], source=source,
+                    detail=f"{len(removed)} file{'s' if len(removed) != 1 else ''}"
+                    + (f", kept {kept} shared with another model" if kept else ""))
+    return removed
+
+
+def _delete(ctx: Context, m: ModelManifest) -> tuple[list[Path], int, int]:
     md = ctx.cfg.models_dir.resolve()
     keep: set[Path] = set()
     for other_eng in ctx.engines.values():
         for o in other_eng.models.values():
             if o.id != m.id and status(o, ctx.cfg.models_dir).present:
                 keep.update(p.resolve() for p in _local_files(o, ctx.cfg.models_dir))
-    removed = []
+    removed, freed, kept = [], 0, 0
     for p in _local_files(m, ctx.cfg.models_dir):
         rp = p.resolve()
         if md not in rp.parents:
             raise PermissionError(f"refusing to delete outside the models folder: {rp}")
         if rp not in keep:
+            freed += p.stat().st_size
             p.unlink()
             removed.append(p)
+        else:
+            kept += 1
     _marker(m, ctx.cfg.models_dir).unlink(missing_ok=True)
     for d in m.dirs(ctx.cfg.models_dir):          # remove now-empty folders, deepest first
         if d.is_dir():
@@ -201,7 +219,7 @@ def delete(ctx: Context, eng: Engine, m: ModelManifest) -> list[Path]:
                     sub.rmdir()
             if not any(d.iterdir()):
                 d.rmdir()
-    return removed
+    return removed, freed, kept
 
 
 def _write_marker(m: ModelManifest, md: Path) -> None:

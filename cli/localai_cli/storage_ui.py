@@ -5,6 +5,7 @@ models that aren't downloaded). The keys d / Delete, Space and a are shortcuts f
 """
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from rich.text import Text
@@ -12,10 +13,12 @@ from textual import work
 from textual.binding import Binding
 from textual.widgets import DataTable, Static
 
+from . import activity
 from . import models as mdl
 from .screens import ConfirmScreen
 from .storage import StorageItem, collect, delete_other, human
 
+RESCAN_S = 30
 KIND_ORDER = {"model": 0, "other": 1, "engine": 2}
 
 
@@ -49,10 +52,13 @@ class StorageMixin:
     def _storage_init(self) -> None:
         self.storage_marked: set[str] = set()
         self.storage_rows: list[StorageItem] = []
+        self._storage_at = 0.0
 
     # ------------------------------------------------------------- scan --
     def refresh_storage(self, force: bool = False) -> None:
-        if self._storage_busy or (self.storage is not None and not force):
+        # a scan older than RESCAN_S is redone when the view opens: files may have changed outside the UI
+        stale = time.time() - self._storage_at > RESCAN_S
+        if self._storage_busy or (self.storage is not None and not force and not stale):
             return
         self._storage_busy = True
         scr = self._storage_screen()
@@ -79,6 +85,7 @@ class StorageMixin:
 
     def _show_storage(self, rep) -> None:
         self.storage = rep
+        self._storage_at = time.time()
         scr = self._storage_screen()
         if not scr:
             return
@@ -108,6 +115,11 @@ class StorageMixin:
                  f"{'' if self.storage_show_all or not hidden else f' ({hidden})'} · ", style="dim")
         s.append("r", style="bold")
         s.append(" rescan", style="dim")
+        last = activity.tail(1)
+        if last:
+            s.append("\nLast change: ", style="dim")
+            s.append(" ".join(last[0].split()[:2]) + "  " + "  ".join(x for x in last[0].split("  ")[2:] if x.strip())[:110])
+            s.append("   (all changes: Logs → Activity)", style="dim")
         scr.query_one("#storage-summary", Static).update(s)
         self._fill_storage_table()
 
@@ -319,6 +331,4 @@ class StorageMixin:
         self.storage_marked -= {i.key for i in sel}
         msg = f"Deleted {done} of {len(sel)}" + (f" · {errors[0]}" if errors else "")
         self._on_ui(self.notify, msg, severity="error" if errors else "information")
-        self._on_ui(self.refresh_engines, False)
-        self.storage = None
-        self._on_ui(self.refresh_storage, True)
+        self._on_ui(self.disk_changed)
