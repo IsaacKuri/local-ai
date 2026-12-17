@@ -34,11 +34,12 @@ import threading
 import time
 import urllib.request
 from concurrent.futures import Future
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Callable
 
 from . import __version__
+from . import describe
 from . import models as mdl
 from . import toolemu
 from . import updates
@@ -83,7 +84,8 @@ def _slug(s: str) -> str:
 
 @dataclass
 class ModelEntry:
-    id: str                       # what clients put in "model": <base model>-<preset id>
+    id: str                       # what clients put in "model": the preset title as a slug
+                                  # (qwen4-35b-a3b-128k-xebit4.3-int8-4slots); older names stay as aliases
     engine: Engine
     profile: GpuProfile
     preset: Preset
@@ -97,20 +99,22 @@ class ModelEntry:
     manifest: ModelManifest | None = None
     size_bytes: int = 0
     modified: float = 0.0
+    summary: str = ""             # describe.summary(): capabilities, context, preset note, where the weights are from
+    aliases: list[str] = field(default_factory=list)   # older ids (<base>-<preset id>, <base>:<preset id>) that still resolve
 
     # ------------------------------------------------------------ naming --
     @property
     def display_name(self) -> str:
-        # e.g. "Qwen4-35B-A3B · Agents · 4 slots · 128K (xe-serve)"
-        name = f"{self.base_model} · {self.preset.name}" if self.base_model else self.preset.name
-        return name if self.engine.name.lower() in self.preset.name.lower() else f"{name} ({self.engine.name})"
+        # the preset title, e.g. "Qwen4-35B-A3B · 128K · XeBit4.3+INT8 · 4 slots"
+        return self.preset.name
 
     @property
     def ollama_name(self) -> str:
-        """Ollama-style `model:tag`: the base model with the preset as the tag."""
+        """Ollama-style `model:tag`: the base model, then context, quant and slots as the tag
+        (qwen4-35b-a3b:128k-xebit4.3-int8-4slots)."""
         prefix = _slug(self.base_model)
         if prefix and self.id.startswith(prefix + "-"):
-            return f"{prefix}:{self.preset.id}"
+            return f"{prefix}:{self.id[len(prefix) + 1:]}"
         return f"{self.id}:latest"
 
     # ------------------------------------------------------- capabilities --
@@ -205,7 +209,7 @@ class ModelEntry:
         """OpenAI /v1/models entry, with capabilities for agents (OpenRouter-style fields)."""
         inputs = ["text", "image"] if self.vision else ["text"]
         card = {"id": self.id, "object": "model", "created": int(self.modified), "owned_by": OWNER,
-                "name": self.display_name, "description": f"{self.model_name}. {self.preset.description}".strip(),
+                "name": self.display_name, "description": self.summary or self.preset.description,
                 "capabilities": self.capabilities(efforts),
                 "supported_parameters": self.supported_parameters(),
                 "architecture": {"input_modalities": inputs, "output_modalities": ["text"],
@@ -219,11 +223,12 @@ class ModelEntry:
                                "base_model": self.base_model, "model": self.model_id, "model_name": self.model_name,
                                "architecture": m.arch if m else "", "parameters": m.params if m else "",
                                "quantization": m.quant if m else "", "format": m.format if m else "",
-                               "preset_id": self.preset.id, "preset": self.preset.name,
+                               "preset_id": self.preset.id, "preset": self.preset.variant, "title": self.preset.name,
+                               "aliases": self.aliases,
                                "ollama_name": self.ollama_name,
                                "origin": self.preset.origin, "gpu_support": self.support, "slots": self.slots,
                                "vision": self.vision, "state": state, "size_bytes": self.size_bytes,
-                               "description": self.preset.description}
+                               "description": self.summary}
         return card
 
 
@@ -265,15 +270,21 @@ def catalog(ctx: Context) -> list[ModelEntry]:
         env = {**(m.env(ctx.cfg.models_dir) if m else {}), **p.env}
         base = m.base_model if m else ""
         prefix = _slug(base)
+        legacy = p.id if not prefix or p.id.startswith(prefix) else f"{prefix}-{p.id}"   # ids before 0.1.0-beta.2
+        mid = p.model_key or legacy
+        if any(e.id == mid for e in out):          # titles are unique per card; this is only a safety net
+            mid = f"{mid}-{p.id}"
+        aliases = [a for a in dict.fromkeys([legacy, f"{prefix}:{p.id}" if prefix else ""]) if a and a != mid]
         out.append(ModelEntry(
-            id=p.id if not prefix or p.id.startswith(prefix) else f"{prefix}-{p.id}",
+            id=mid, aliases=aliases,
             engine=eng, profile=prof, preset=p, model_id=m.id if m else "", model_name=m.name if m else p.name,
             support=sup.status,
             context_length=(_int(env.get(eng.context_env)) if eng.context_env else 0) or eng.context_default,
             slots=_int(env.get(eng.slots_env)) if eng.slots_env else 0,
             base_model=base,
             vision=bool(m and m.has_vision(ctx.cfg.models_dir)) and env.get("VISION", "1") != "0",
-            manifest=m, size_bytes=st.size if st else 0, modified=_mtime(m, ctx.cfg.models_dir)))
+            manifest=m, size_bytes=st.size if st else 0, modified=_mtime(m, ctx.cfg.models_dir),
+            summary=describe.summary(describe.facts(eng, p, ctx.gpu, ctx.cfg.models_dir))))
     return out
 
 
@@ -307,13 +318,14 @@ def has_tools(data: dict) -> bool:
 
 def resolve(model: str | None, entries: list[ModelEntry], loaded: str | None, default: str | None
             ) -> ModelEntry | None:
-    """'model' from a request -> entry. Accepts the model id, the bare preset id
-    (the older name), the Ollama name (`qwen4-35b-a3b:xe-agents`, `<id>:latest`),
+    """'model' from a request -> entry. Accepts the model id, the bare preset id,
+    the older ids (`qwen4-35b-a3b-xe-agents`, `qwen4-35b-a3b:xe-agents`), the Ollama
+    name (`qwen4-35b-a3b:128k-xebit4.3-int8-4slots`, `<id>:latest`),
     `ik-local-ai/<id>` or `<publisher>/<id>`, the display name, or a model manifest
     id (prefers the loaded preset, then the profile default). With no model: the
     loaded preset, else the default. `loaded` / `default` are preset ids."""
     by_preset = {e.preset.id.lower(): e for e in entries}
-    by_id = {**by_preset, **{e.id.lower(): e for e in entries},
+    by_id = {**by_preset, **{a.lower(): e for e in entries for a in e.aliases}, **{e.id.lower(): e for e in entries},
              **{e.ollama_name.lower(): e for e in entries}, **{e.display_name.lower(): e for e in entries}}
     if not model:
         for pid in (loaded, default):
@@ -403,13 +415,13 @@ class Controller:
     def _backend_busy(self) -> bool:
         """Requests running on the engine that did not come through the provider
         (e.g. clients using the engine's own port)."""
-        from .stats import METRIC_NAMES, parse_prometheus
+        from .stats import parse_prometheus
         st = self.mgr.state
-        names = METRIC_NAMES.get(st.engine.metrics, {}) if st.engine else {}
+        names = st.engine.metric_names if st.engine else {}
         if st.phase != "ready" or not names.get("running"):
             return False
         try:
-            with urllib.request.urlopen(f"http://{st.host}:{st.port}/metrics", timeout=2) as r:
+            with urllib.request.urlopen(f"http://{st.host}:{st.port}{st.engine.metrics_path}", timeout=2) as r:
                 raw = parse_prometheus(r.read().decode())
             return bool(raw.get(names["running"], 0))
         except Exception:
@@ -526,6 +538,7 @@ class ProviderRouter:
         self.last_model = ""
         self.live_efforts: dict[str, list[str]] = {}   # preset id -> efforts reported by the running engine
         self.live_default: dict[str, str] = {}         # preset id -> the engine's default effort
+        self.served_name: dict[str, str] = {}          # preset id -> the model name the engine insists on
         self.responses: dict = {}                       # LM Studio stateful chats (api_lmstudio)
         self._lock: asyncio.Lock | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -629,7 +642,22 @@ class ProviderRouter:
             return err, 0.0
         if e.engine.live_caps and e.preset.id not in self.live_efforts:
             await self._fetch_live_caps(e)
+        if e.engine.served_model and e.preset.id not in self.served_name:
+            await self._fetch_served_name(e)
         return None, (0.0 if loaded_before else time.time() - t0)
+
+    async def _fetch_served_name(self, e: ModelEntry) -> None:
+        """Engines that reject any other model name (Strata) get the one their /v1/models lists."""
+        host, port = self.engine_addr()
+        try:
+            resp = await asyncio.wait_for(engine_request(host, port, "GET", "/v1/models"), 5)
+            data = await asyncio.wait_for(resp.json(), 5)
+            resp.close()
+            name = (data.get("data") or [{}])[0].get("id")
+        except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, ValueError, AttributeError, IndexError):
+            return
+        if isinstance(name, str) and name:
+            self.served_name[e.preset.id] = name
 
     def release(self) -> None:
         self.inflight = max(0, self.inflight - 1)
@@ -672,8 +700,10 @@ class ProviderRouter:
             self.live_efforts[e.preset.id] = ([] if any(x in EFFORT_OFF for x in live) else off) + live
 
     def prepare_openai(self, e: ModelEntry, path: str, data: dict) -> dict:
-        """Adapt a request to what the engine accepts: reasoning effort names,
+        """Adapt a request to what the engine accepts: the model name, reasoning effort names,
         /tokenize field names."""
+        if e.preset.id in self.served_name and "model" in data:
+            data["model"] = self.served_name[e.preset.id]
         levels = self.efforts(e)
         if e.thinking_always:           # nothing to switch: drop the knobs instead of tripping the engine
             data.pop("reasoning_effort", None)

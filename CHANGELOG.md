@@ -17,6 +17,81 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
 ## [Unreleased]
 
+### Highlights
+- **NVIDIA and AMD cards (experimental).** llama.cpp installs llama.cpp's prebuilt CUDA
+  release on NVIDIA (CUDA 13.5 with driver R580+, else 12.8; only the driver is needed, the
+  Windows one under WSL), the prebuilt ROCm release on AMD with native Linux, and builds
+  against ROCm under WSL. `BACKEND=vulkan` works on any vendor, `BACKEND=cpu` for tests. The
+  selected card is pinned with `CUDA_VISIBLE_DEVICES`, `HIP_VISIBLE_DEVICES` or
+  `GGML_VK_VISIBLE_DEVICES` from its PCI id.
+- **Cards and presets:** headers for RTX 30/40/50 (12–32 GB) and RX 6800–9070 / R9700, chip
+  families from pci.ids, and presets per memory class (12/16/24/32 GB) with new llama.cpp
+  models: Gemma-4-26B-A4B (UD-Q4_K_XL, UD-IQ4_XS), gpt-oss-20b (MXFP4) and Qwen4-35B-A3B
+  UD-Q4_K_XL. They are estimates until measured; see `engines/TESTING-GPUS.md`.
+- **Strata** is installable: the Strata Terminal pinned to a release plus the signed engine
+  for the card, with presets for Qwen3.8-Flash-Next, Flash-Next Coder, Qwen3.6-35B-A3B and
+  Inkling-2-Mini. NVIDIA on WSL2/Linux, AMD on native Linux (its HIP engines hang under WSL),
+  Intel Arc on native Linux. Checked end to end with Strata's mock engine.
+
+### Added
+- **Models & storage** works on its own: sizes and status (downloaded, partial, in use) in
+  the table, biggest first; **Enter** for download / verify / delete, **d** to delete,
+  **Space** to mark several and delete them together, **a** to show models that aren't
+  downloaded. Files in the models folder that no model uses (leftovers, partial downloads)
+  are listed and can be deleted too. Engines are only removed through Enter → Uninstall.
+- Live VRAM and GPU % from `nvidia-smi` on NVIDIA and from amdgpu sysfs on AMD (native Linux).
+- VRAM detection when several cards share a PCI id (RX 7900 GRE/XT/XTX): Windows registry
+  under WSL, `nvidia-smi`, or sysfs.
+- An unknown card gets the presets of its vendor and architecture with the largest memory
+  class that fits; `[profile] cards = [...]` lets one profile serve several cards.
+- Recommended understands engines that size themselves to the card (Strata) and models
+  that only run on some vendors.
+- Preset details show CPU offload ("experts of 17 layers in host RAM") and the VRAM it saves.
+- `engine.sh args` prints the llama-server command line a preset would run.
+
+- llama.cpp's prebuilt downloads resume after an interruption and are checked against the
+  release's size and sha256 (GitHub asset digest).
+- Strata pins the selected card on PCs with several cards of one make (`CUDA_VISIBLE_DEVICES`,
+  `HIP_VISIBLE_DEVICES`), like llama.cpp.
+- Strata's uninstall also removes the folders its install created (`~/.local/share/strata`,
+  `~/.local/state/strata`), and keeps them when a separate Strata app had them first.
+
+### Fixed
+- A llama.cpp model that shares only its vision projector with a downloaded one no longer
+  counts as downloaded (it was listed in Models & storage and offered by the provider).
+- Deleting Strata's Qwen3.8-Flash-Next also deletes the copy Strata builds for Intel cards
+  (`strata/packs/iq2_xs`).
+
+### Changed
+- Engine modules declare their live-statistics metric names in `engine.toml` `[metrics]`
+  instead of the CLI knowing them (module format in `engines/README.md`).
+- Strata models take tools through the provider's prompt emulation until native tool calls are
+  tested on a real model.
+- **Recommended** is now a list of models grouped by engine and sorted into *Fits on
+  GPU*, *Partially fits* and *Doesn't fit*. The detail shows what each model is good
+  for and, per quantization (including published ones not packaged yet), the largest
+  recommended context and the GPU and RAM it needs. `--list recommend` matches.
+- `wsl-settings.MD` is generic: placeholders for user paths, RAM sizing per host,
+  the maintainer's values marked as examples. User-specific paths and "measured here"
+  wording removed from scripts and presets.
+
+- **Preset names** follow one pattern everywhere, `<model> · <context> · <quant> · <slots>`
+  (e.g. `Qwen4-35B-A3B · 128K · XeBit4.3+INT8 · 4 slots`), in the UI and the provider's
+  model names. Provider model ids follow the title too
+  (`qwen4-35b-a3b-128k-xebit4.3-int8-4slots`, Ollama `qwen4-35b-a3b:128k-xebit4.3-int8-4slots`);
+  the older ids (`qwen4-35b-a3b-xe-agents`, `qwen4-35b-a3b:xe-agents`, `xe-agents`) keep working. The preset's own `name` is now its
+  purpose ("Agents", "Long context").
+- **Preset details** use one generated layout: capabilities (tool calling, reasoning,
+  vision, JSON mode), context, memory and comfortable fit, speed, where the weights come
+  from. The provider's model descriptions use the same facts. Curated descriptions are
+  shortened to what is specific to each preset.
+- **Server & presets** shows only the actions that apply; auto-unload and safeguards
+  moved under *Settings*.
+
+### Added
+- Model manifests: `[fit]` memory data (measured on the B60) and `[[fit.quant]]`
+  alternatives. llama.cpp: `CPU_MOE` keeps MoE experts of N layers in host RAM.
+
 ## [0.1.0-beta.1] - 2026-12-16
 
 First public beta.

@@ -1,0 +1,50 @@
+# Gemma-4 26B-A4B (Google, Apache-2.0) as Unsloth's UD-Q4_K_XL GGUF + the F16 vision projector.
+# For 24 GB and larger cards. Sizes from the Hugging Face API [ref: hf-quant-sizes]; memory estimated from
+# the files and config.json until measured (overhead_gib, kv_kib_per_token).
+
+[model]
+id          = "gemma-4-26b-a4b-ud-q4_k_xl"
+name        = "Gemma-4-26B-A4B · UD-Q4_K_XL GGUF"
+family      = "Gemma-4-26B-A4B"
+arch        = "gemma4"
+params      = "26B-A4B"
+quant       = "UD-Q4_K_XL"
+bits        = 4.8
+format      = "gguf"
+publisher   = "unsloth"
+capabilities = ["tools", "reasoning"]
+thinking    = "off-by-default"          # reasons only when a request asks for it
+description = """Google Gemma-4 26B MoE (4B active, 128 experts), Unsloth dynamic 4-bit. Sliding-window
+attention on 25 of 30 layers keeps the KV cache small, so long windows are cheap. Images through
+the F16 projector (1.1 GiB)."""
+size_gib    = 17.0
+min_vram_gib = 20
+min_ram_gib  = 16
+vision      = ["{models}/gemma-4-26B-A4B-it-GGUF/mmproj-F16.gguf"]
+
+[[source]]
+repo    = "unsloth/gemma-4-26B-A4B-it-GGUF"
+dest    = "gemma-4-26B-A4B-it-GGUF"
+include = ["gemma-4-26B-A4B-it-UD-Q4_K_XL.gguf", "mmproj-F16.gguf"]
+
+[env]
+MODEL_FILE  = "{models}/gemma-4-26B-A4B-it-GGUF/gemma-4-26B-A4B-it-UD-Q4_K_XL.gguf"
+MMPROJ_FILE = "{models}/gemma-4-26B-A4B-it-GGUF/mmproj-F16.gguf"
+
+[fit]
+file_gib         = 16.95     # GGUF 15.84 + projector 1.11
+overhead_gib     = 1.0       # estimate: compute buffers + the sliding-window cache (25 layers x 1024 tokens)
+host_gib         = 0
+kv_kib_per_token = 11        # estimate: 5 global layers x 2 KV heads x 512 dims x K+V, q8_0
+max_context      = 262144
+layers           = 30
+uses             = ["chat", "coding", "reasoning", "long-context", "vision"]
+
+[[fit.quant]]
+name = "UD-Q5_K_M"
+file_gib = 20.81
+repo = "unsloth/gemma-4-26B-A4B-it-GGUF"
+[[fit.quant]]
+name = "Q8_0"
+file_gib = 26.13
+repo = "unsloth/gemma-4-26B-A4B-it-GGUF"

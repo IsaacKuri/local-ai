@@ -30,3 +30,14 @@ include = ["*"]
 [env]     # passed to helpers/engine.sh serve
 MODEL_DIR = "{models}/gemma-4-26B-A4B-it-HF-INT4-G16-GPTQ"
 MAX_ALLOC_MB = "2048"     # 1.38 GiB embedding table > the 1 GiB WSL default (see helpers/engine.sh)
+
+# Memory model for Recommended (format: engines/README.md). VRAM = gpu_gib + kv_kib_per_token x context;
+# gpu_gib and kv_kib_per_token measured on an Arc Pro B60 [ref: m-fit-calibration].
+[fit]
+gpu_gib          = 13.88     # 14.50 GiB at 32K minus its KV
+file_gib         = 14.69
+host_gib         = 0
+kv_kib_per_token = 20        # measured: 14.50 GiB at 32K, 18.87 GiB at 256K
+max_context      = 262144
+layers           = 30
+uses             = ["chat", "coding", "reasoning", "long-context"]

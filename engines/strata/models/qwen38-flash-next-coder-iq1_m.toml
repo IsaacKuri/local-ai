@@ -1,0 +1,33 @@
+# Sizes and memory from Strata's catalog (`strata launch --plan`) and docs/MODELS.md [ref: strata-docs].
+# Strata downloads, checks and prepares the files itself (method = "helper": engine.sh download).
+
+[model]
+id          = "qwen38-flash-next-coder-iq1_m"
+name        = "Qwen3.8-Flash-Next Coder · IQ1_M (Strata pack)"
+family      = "Qwen3.8-Flash-Next Coder"
+arch        = "qwen3next"
+params      = ""                  # not published by Strata
+quant       = "IQ1_M"
+format      = "gguf"
+publisher   = "ISTA-DASLab"
+origin      = "https://huggingface.co/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF"
+capabilities = ["reasoning"]   # tools: through the provider until tested on a real model
+description = """Flash-Next with experts pruned for coding: about 32 GB of RAM with a suitable card; weaker outside
+code. 64.5 GB download."""
+size_gib    = 60.1
+min_vram_gib = 12
+min_ram_gib  = 40
+method      = "helper"
+paths       = ["{models}/strata/models/coder-IQ1_M"]
+
+[env]
+STRATA_FAMILY    = "coder"
+STRATA_MODEL     = "IQ1_M"
+STRATA_MODEL_DIR = "{models}/strata/models/coder-IQ1_M"
+
+[fit]                      # Strata sizes its expert cache to the card (engine.toml [fit] adaptive)
+file_gib         = 8         # the least VRAM it needs (dense layers + a small expert cache)
+overhead_gib     = 2
+host_gib         = 28        # experts kept in host RAM
+max_context      = 262144
+uses             = ["agents", "coding"]

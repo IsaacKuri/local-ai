@@ -24,7 +24,7 @@ from .config import SUPPORTED, Context, Engine, Preset
 from .idle import Settings, fmt_minutes, parse_minutes
 from .provider import Controller, MainThreadQueue, catalog, make_router, pick_default
 from .server import ServerManager, port_pid
-from .stats import METRIC_NAMES, parse_prometheus
+from .stats import parse_prometheus
 
 
 def say(msg: str) -> None:
@@ -187,11 +187,11 @@ def run(args) -> int:
                 elif st.phase == "unloaded":
                     say(f"{name} unloaded (idle); VRAM freed. The next request loads it again.")
             # activity: proxy bytes touch the timer; long prefills move no bytes, so read the gauge
-            names = METRIC_NAMES.get(st.engine.metrics, {}) if st.engine else {}
+            names = st.engine.metric_names if st.engine else {}
             if st.phase == "ready" and names and time.time() - last_metrics > 2:
                 last_metrics = time.time()
                 try:
-                    with urllib.request.urlopen(f"http://{st.host}:{st.port}/metrics", timeout=1.5) as r:
+                    with urllib.request.urlopen(f"http://{st.host}:{st.port}{st.engine.metrics_path}", timeout=1.5) as r:
                         raw = parse_prometheus(r.read().decode())
                     if raw.get(names.get("running", ""), 0) or raw.get(names.get("waiting", ""), 0):
                         mgr.touch()

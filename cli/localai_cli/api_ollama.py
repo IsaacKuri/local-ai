@@ -7,8 +7,8 @@ Served: GET /api/tags, /api/ps, /api/version; POST /api/show, /api/chat,
 (/api/create, /api/copy, /api/delete, /api/push, /api/blobs) is refused:
 ik-local-ai-cli manages models.
 
-Model names: `qwen4-35b-a3b:xe-agents` (base model : preset). The ids from
-/v1/models work too.
+Model names: `qwen4-35b-a3b:128k-xebit4.3-int8-4slots` (base model : context, quant,
+slots). The ids from /v1/models and the older `qwen4-35b-a3b:xe-agents` work too.
 """
 from __future__ import annotations
 

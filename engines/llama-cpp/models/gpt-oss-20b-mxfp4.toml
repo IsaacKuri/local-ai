@@ -1,0 +1,38 @@
+# gpt-oss-20b (OpenAI, Apache-2.0) as ggml-org's MXFP4 GGUF: the native 4-bit format it was
+# trained for. For 16 GB cards. Sizes from the Hugging Face API [ref: hf-quant-sizes]; memory estimated.
+
+[model]
+id          = "gpt-oss-20b-mxfp4"
+name        = "gpt-oss-20b · MXFP4 GGUF"
+family      = "gpt-oss-20b"
+arch        = "gpt-oss"
+params      = "21B-A3.6B"
+quant       = "MXFP4"
+bits        = 4.25
+format      = "gguf"
+publisher   = "ggml-org"
+capabilities = ["tools", "reasoning"]
+thinking    = "always"                  # reasons on every request; reasoning_effort sets how much
+description = """OpenAI's open-weight MoE (21B, 3.6B active) in its native MXFP4. Fast agent and tool
+use model for 16 GB cards; text only, 128K window."""
+size_gib    = 11.3
+min_vram_gib = 13
+min_ram_gib  = 16
+
+[[source]]
+repo    = "ggml-org/gpt-oss-20b-GGUF"
+dest    = "gpt-oss-20b-GGUF"
+include = ["gpt-oss-20b-MXFP4.gguf"]
+
+[env]
+MODEL_FILE = "{models}/gpt-oss-20b-GGUF/gpt-oss-20b-MXFP4.gguf"
+
+[fit]
+file_gib         = 11.28
+overhead_gib     = 0.75
+host_gib         = 0
+kv_kib_per_token = 13        # estimate: 12 full-attention layers x 8 KV heads x 64 dims x K+V, q8_0
+max_context      = 131072
+layers           = 24
+offload_share    = 0.9
+uses             = ["agents", "coding", "chat", "reasoning"]

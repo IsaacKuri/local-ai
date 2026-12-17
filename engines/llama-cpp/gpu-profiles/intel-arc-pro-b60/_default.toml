@@ -6,17 +6,16 @@ default_preset = "llama-agent"
 
 [[preset]]
 id          = "llama-agent"
-name        = "llama.cpp · 64K · MTP 2"
+name        = "MTP 2"
 model       = "qwen4-35b-a3b-ud-iq4_xs"
-description = """Fallback engine. UD-IQ4_XS + Q8_0 engram in RAM, q8_0 KV, MTP depth 2.
-Measured here: ~44 tok/s decode, 1.0-1.7K tok/s prefill."""
+description = "Fallback engine. Q8_0 engram table in host RAM, q8_0 KV, MTP depth 2. Prefill 1.0-1.7K tok/s."
 env = { CTX = "65536", PARALLEL = "1", MTP = "1", MTP_DEPTH = "2" }
 decode_tps  = 44
 prefill_tps = 1000
 
 [[preset]]
 id          = "llama-2slots"
-name        = "llama.cpp · 2 slots · 32K each"
+name        = "Agent + subagent"
 model       = "qwen4-35b-a3b-ud-iq4_xs"
-description = "Two parallel slots for an agent plus one subagent."
+description = "Two parallel slots of 32K each, for an agent plus one subagent."
 env = { CTX = "32768", PARALLEL = "2", MTP = "1", MTP_DEPTH = "2" }

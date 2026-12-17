@@ -11,8 +11,11 @@ Engines are **modules** in [`engines/`](engines/README.md), one folder each:
 | Engine | Status | Measured (Intel Arc Pro B60, WSL2) |
 |---|---|---|
 | [xe-serve](https://github.com/SergiioB/xe-serve) (native Level Zero) | supported, recommended | ~104 tok/s one stream, ~149 tok/s with 4 chats, ~4,800 tok/s prompt processing (Qwen4-35B-A3B) |
-| [llama.cpp](https://github.com/ggml-org/llama.cpp) (SYCL / CUDA / HIP) | supported on Battlemage; experimental elsewhere | ~44 tok/s decode, 1,000–1,750 tok/s prompt processing |
-| [Strata](https://github.com/Niko1221/Strata) | scaffold (not installable yet) | — |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) (SYCL / CUDA / HIP / Vulkan) | supported on Battlemage; experimental on NVIDIA and AMD (prebuilt CUDA/ROCm releases) | ~44 tok/s decode, 1,000–1,750 tok/s prompt processing |
+| [Strata](https://github.com/Niko1221/Strata) (large MoE, experts in RAM) | experimental: NVIDIA (WSL2, Linux), AMD (native Linux), Intel Arc (native Linux) | — |
+
+NVIDIA (RTX 30/40/50, 12–32 GB) and AMD (RX 6800–9070, R9700) cards get presets per memory
+class, estimated from file sizes until someone measures them ([test recipe](engines/TESTING-GPUS.md)).
 
 Models with curated presets (Intel Arc Pro B60 so far): **Qwen4-35B-A3B** (xe-serve and llama.cpp; text + images),
 **Gemma-4-26B-A4B** (xe-serve; ~75 tok/s, 256K, tools) and **Inkling-2-Mini** (xe-serve;
@@ -99,8 +102,9 @@ Engines → *ik-local-ai-cli … versions*, or with `ik-local-ai-cli --update` /
 
 - **GPU registry:** the installer detects GPUs (through Windows on WSL, `lspci` on Linux) and maps PCI ids to architectures using `gpu-db/`. When a card isn't in the database, it asks you to confirm the architecture. You choose which GPUs to use and which is the default.
 - **Engine support:** each engine declares a support matrix per vendor/architecture. The CLI warns before installing dependencies, building or starting an engine that isn't `supported` on the selected GPU.
-- **Dependencies:** they're tracked per vendor, architecture and platform. For example, llama.cpp needs oneAPI on Intel, the CUDA toolkit on NVIDIA and ROCm on AMD.
+- **Dependencies:** they're tracked per vendor, architecture and platform. For example, llama.cpp needs oneAPI on Intel, only the driver on NVIDIA (its prebuilt release bundles CUDA), and ROCm on AMD under WSL.
 - **Cards:** each supported card has a header, `gpu-db/cards/<card>.toml` (name, PCI ids, archs, VRAM). Every engine's `gpu-profiles/<card>/` needs it; nothing else in the code knows about specific cards. Multi-GPU machines pick the selected card by PCI id.
+- **Memory classes:** a profile can serve several cards (`cards = [...]`, e.g. RTX 3090 uses the RTX 4090's presets). An unknown card gets the presets of its vendor + arch with the largest memory class that fits its VRAM.
 - **Presets:** each card has `_default.toml` presets (curated; these will move to their own repository) and an optional `_custom.toml` of your own, which is git-ignored and never overwritten.
 
 ## Contributing: secret scanning
@@ -127,7 +131,9 @@ Every commit is scanned for tokens, keys and credentials with
 [MIT](LICENSE). The engines and models the CLI downloads have their own licenses:
 - xe-serve: Apache-2.0
 - llama.cpp: MIT
-- Strata: see its repository
+- Strata: MIT
 - Qwen4 weights: Apache-2.0
 - Gemma-4 weights: Apache-2.0 (Google); the INT4 conversion is published under the Gemma license
 - Inkling-2-Mini weights: Apache-2.0 (Thinking Machines)
+- gpt-oss-20b weights: Apache-2.0 (OpenAI)
+- Qwen3.6-35B-A3B and Qwen3.8-Flash-Next weights (Strata): Apache-2.0 (Qwen; GGUF packs by Unsloth and ISTA-DASLab)

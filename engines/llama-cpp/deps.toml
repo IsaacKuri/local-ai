@@ -35,19 +35,45 @@ sudo      = true
 notes     = "~5 GB. Pinned release so the SYCL compiler, MKL and oneDNN never mix."
 
 [[dep]]
+id        = "nvidia-driver"
+name      = "NVIDIA driver (nvidia-smi)"
+vendors   = ["nvidia"]
+archs     = ["*"]
+platforms = ["wsl", "linux"]
+sudo      = false
+notes     = "WSL: the Windows driver (never a Linux one inside WSL). The prebuilt CUDA 13 build needs R580 or newer; older drivers get the CUDA 12.8 build."
+
+[[dep]]
 id        = "cuda-toolkit"
-name      = "NVIDIA CUDA toolkit (nvcc)"
+name      = "NVIDIA CUDA toolkit (nvcc) — only for INSTALL_METHOD=source"
 vendors   = ["nvidia"]
 archs     = ["*"]
 platforms = ["wsl", "linux"]
 sudo      = true
-notes     = "On WSL the driver comes from Windows; only the toolkit is installed."
+notes     = "Optional: the default install is llama.cpp's prebuilt CUDA release, which bundles the runtime."
+
+[[dep]]
+id        = "amdgpu-kfd"
+name      = "AMD compute device (/dev/kfd) + render group"
+vendors   = ["amd"]
+archs     = ["*"]
+platforms = ["linux"]
+sudo      = true
 
 [[dep]]
 id        = "rocm"
 name      = "AMD ROCm (hipcc)"
 vendors   = ["amd"]
 archs     = ["*"]
-platforms = ["linux", "wsl"]
+platforms = ["wsl"]
 sudo      = true
-notes     = "Manual: AMD's amdgpu-install. The CLI checks for it and links the docs."
+notes     = "WSL builds llama.cpp from source against AMD's ROCm for WSL (RDNA3/RDNA4). Manual install; the CLI checks for it and links AMD's guide."
+
+[[dep]]
+id        = "vulkan"
+name      = "Vulkan runtime (BACKEND=vulkan)"
+vendors   = ["amd", "nvidia"]
+archs     = ["*"]
+platforms = ["linux"]
+sudo      = true
+notes     = "Optional: only for the Vulkan backend."

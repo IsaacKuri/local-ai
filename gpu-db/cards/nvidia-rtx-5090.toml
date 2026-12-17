@@ -1,0 +1,11 @@
+# gpu-db/cards/nvidia-rtx-5090.toml — card header (see _template.toml). Specs from the vendor;
+# PCI ids from pci.ids [ref: pci-ids]. Presets for it are estimates until verified = true.
+
+[card]
+name          = "NVIDIA GeForce RTX 5090"
+vendor        = "nvidia"
+archs         = ["sm_120"]
+pci_ids       = ["10de:2b85", "10de:2b87"]
+vram_gib      = 32
+bandwidth_gbs = 1792
+verified      = false

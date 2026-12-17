@@ -1,70 +1,118 @@
-# WSL settings for local-ai (Intel Arc Pro B60)
+# WSL settings for local-ai
 
-Settings WSL2 needs to run local models on the Arc Pro B60. They apply to every engine module in this repo. Script references below point to the engine helpers `engines/xe-serve/helpers/engine.sh` and `engines/llama-cpp/helpers/engine.sh`.
+How to set up WSL2 (Windows Subsystem for Linux) to run local models with this
+repo. It applies to every engine module. Values marked *example* come from the
+maintainer's machine (Intel Arc Pro B60 24 GB, 64 GB RAM); adjust them to yours.
 
-## 1. `C:\Users\isaac\.wslconfig` (Windows side)
+Paths below use these placeholders:
+
+| Placeholder | Meaning | Find it with |
+|---|---|---|
+| `%UserProfile%` | Your Windows profile folder, e.g. `C:\Users\<you>` | `echo %UserProfile%` (cmd) |
+| `<repo>` | Where you cloned this repository inside WSL | `pwd` in the clone |
+| `<models>` | The models folder chosen in `./install.sh` (default `~/models`) | `models_dir` in `~/.config/ik-local-ai/config.toml` |
+
+## 1. `%UserProfile%\.wslconfig` (Windows side)
+
+By default WSL gets 50 % of the host RAM. Raise it when a model keeps large data
+in system RAM (for example Qwen4's ~22 GB n-gram table, "engram", which is read
+from the model file through the page cache), and leave enough for Windows.
 
 ```ini
 [wsl2]
-# By default WSL gets 50% of host RAM (31 GB of 64 GB).
-# Qwen4 keeps its 20.5B-value n-gram table ("engram", ~22 GB as Q8_0) in
-# system RAM, read lazily from the mmap'd GGUF, so it needs page-cache room
-# on top of the OS and your other work. Leaves ~12 GB for Windows.
-memory=52GB
-# Safety net so a big prompt / second model doesn't OOM-kill llama-server.
+# Host RAM WSL may use. Rule of thumb: the model's host-RAM need (min_ram_gib in
+# its manifest) + ~8 GB for Linux and your tools, while leaving Windows >= 8-12 GB.
+memory=52GB        # example: 64 GB host, Qwen4 with its Q8_0 engram
+# Safety net so a large prompt or a second model doesn't get OOM-killed.
 swap=16GB
 ```
 
-Apply it with `wsl --shutdown` from PowerShell/cmd. That stops **every** running distro, including tmux sessions and Hermes inside WSL. Then reopen Ubuntu and check that `free -g` shows about 51 GB total.
+| Host RAM | Suggested `memory=` | Notes |
+|---|---|---|
+| 32 GB | 24GB | Models that keep little in host RAM (Gemma-4, Inkling-2); Qwen4 with `ENGRAM=IQ4_NL` |
+| 64 GB | 48–52GB | Everything in this repo, including Qwen4 with the Q8_0 engram |
+| 96 GB+ | host − 16GB | Room for page cache and other work |
+
+Apply it with `wsl --shutdown` from PowerShell or cmd. That stops **every**
+running distro and everything inside it (tmux sessions, servers, agents). Reopen
+your distro and check `free -g` shows the new total.
 
 Notes:
-- Leave `networkingMode` at its default (NAT). WSL forwards `localhost` ports, so Windows apps (IDE agents, browsers) reach the server at `http://127.0.0.1:8080`.
-- Don't set `autoMemoryReclaim=dropCache`. Dropping the page cache evicts the engram, and the next tokens have to read it back from disk.
-- Lower `memory=` if Windows feels starved. The floor is about 40 GB with the Q8_0 engram, or about 30 GB with `ENGRAM=IQ4_NL`.
+- Leave `networkingMode` at its default (NAT). WSL forwards `localhost`, so
+  Windows apps (IDEs, agents, browsers) reach the servers at `http://127.0.0.1:<port>`.
+- Don't set `autoMemoryReclaim=dropCache`. Dropping the page cache evicts model data
+  read through mmap, and it then has to be read from disk again.
+- Lower `memory=` if Windows feels starved. The **Recommended** view in the UI
+  shows which presets fit the RAM WSL sees.
 
 ## 2. GPU access inside WSL
 
-- **Windows driver:** WSL uses the Windows Arc driver. There is no Linux kernel driver to install. Keep the Windows Arc Pro driver current (tested here: 32.0.101.8976).
-- **Devices:** the GPU appears as `/dev/dxg` and `/dev/dri/renderD128`. Your user must be in the `render` and `video` groups. The `intel-gpu-runtime` dependency (ik-local-ai-cli → Engines → Dependencies) adds them, and they take effect in a new shell.
-- **User-space runtime:** the Level Zero / OpenCL user-space runtime comes from Ubuntu packages (`libze1`, `libze-intel-gpu1`, `intel-opencl-icd`). The `intel-gpu-runtime` dependency installs them.
-- **`intel-ocloc`** (the offline kernel compiler) is required for AOT builds (`SYCL_ARCH=bmg-g21`). Without it the build reports success, but the binary has no usable GPU kernels and segfaults on the first op. It is the llama.cpp dependency `intel-ocloc`; without it the helper now builds JIT kernels automatically.
-- **Vulkan:** WSL has no Intel Vulkan driver, so use **SYCL** inside WSL. Vulkan only makes sense on native Windows (for example LM Studio).
-- **Choosing the right GPU:** the Core Ultra 7 270K Plus iGPU may enumerate too. The llama.cpp helper auto-selects the B60 through `ONEAPI_DEVICE_SELECTOR=level_zero:<idx>`. Check the choice with `engines/llama-cpp/helpers/engine.sh check`. Register only the dGPU in `./install.sh gpus`.
+- **Windows driver:** WSL uses the GPU driver installed on Windows; there is no
+  Linux kernel driver to install. Keep the Windows driver current (*example:* Arc
+  Pro driver 32.0.101.8976 was used for the B60 measurements).
+- **Devices:** the GPU appears as `/dev/dxg` and `/dev/dri/renderD*`. Your user must
+  be in the `render` and `video` groups. The GPU runtime dependency
+  (ik-local-ai-cli → Engines → Dependencies) adds them; they apply in a new shell.
+- **Intel user-space runtime:** Level Zero / OpenCL come from distro packages
+  (`libze1`, `libze-intel-gpu1`, `intel-opencl-icd`); the `intel-gpu-runtime`
+  dependency installs them.
+- **`intel-ocloc`** (the offline kernel compiler) is needed for ahead-of-time SYCL
+  builds (`SYCL_ARCH=<arch>`, e.g. `bmg-g21` for Battlemage). Without it a build can
+  report success but have no usable GPU kernels, so the llama.cpp helper falls back
+  to JIT kernels.
+- **Vulkan:** WSL has no Intel Vulkan driver, so use **SYCL** (or Level Zero
+  engines) inside WSL. Vulkan only makes sense on native Windows.
+- **Several GPUs:** an integrated GPU usually enumerates too. Engines pick the GPU
+  registered in `./install.sh gpus` by its PCI id, so register only the card(s) you
+  want to use. Check the choice with `engines/<engine>/helpers/engine.sh check`.
 
 ## 3. Filesystem
 
-- Keep models on the WSL ext4 disk (`~/models`), **never under `/mnt/c`**. The engram is read lazily through mmap, and 9P reads from the Windows drive are far slower.
-- Engine sources/builds live outside this repo (default `~/.local/share/ik-local-ai/engines/<id>/src`; existing `~/src/...` builds are adopted by `./install.sh`). The models folder is chosen in `./install.sh`. Model files and logs are git-ignored.
+- Keep `<models>` on the WSL ext4 disk (e.g. `~/models`), **never under `/mnt/c`**
+  or another Windows drive: reads over 9P are far slower, and models read through
+  mmap suffer most. `./install.sh` warns if you pick a Windows drive.
+- Keep the clone (`<repo>`) on ext4 too. Editing it from Windows through
+  `\\wsl.localhost\<distro>\...` works, but such writes can reset file modes; run
+  `git status` and restore executable bits if scripts stop running.
+- Engine sources and builds live outside the repo, by default in
+  `~/.local/share/ik-local-ai/engines/<id>/src`. Config is in
+  `~/.config/ik-local-ai/`. Model files and logs are git-ignored.
 
-## 4. llama.cpp SYCL runtime environment (set by `engines/llama-cpp/helpers/engine.sh`, documented here for reference)
+## 4. Intel SYCL runtime environment (llama.cpp)
+
+Set by `engines/llama-cpp/helpers/engine.sh`; listed for reference.
 
 | Variable | Value | Why |
 |---|---|---|
-| `ONEAPI_DEVICE_SELECTOR` | `level_zero:<B60 idx>` | Pins the dGPU and skips the iGPU. In WSL the B60 is listed only as `Intel(R) Graphics [0xe211]` and the iGPU as `[0x7d67]`, so the script matches on the PCI id. |
-| `ZE_ENABLE_ALT_DRIVERS` | `libze_intel_gpu.so.1` | **Required in WSL.** Ubuntu's `intel-opencl-icd` also installs `libze-intel-gpu-legacy1` (the Alchemist driver). When the Level Zero loader loads it, `sycl-ls` and llama.cpp segfault. This loads only the current driver. |
+| `ONEAPI_DEVICE_SELECTOR` | `level_zero:<idx>` | Pins the registered GPU and skips others. In WSL Intel GPUs are listed only by PCI id (e.g. `Intel(R) Graphics [0xe211]`), so the helper matches on it. |
+| `ZE_ENABLE_ALT_DRIVERS` | `libze_intel_gpu.so.1` | **Required in WSL.** `intel-opencl-icd` also installs the legacy (Alchemist) Level Zero driver; when the loader picks it up, `sycl-ls` and llama.cpp segfault. This loads only the current driver. |
 | `SYCL_CACHE_PERSISTENT` | `0` | `1` crashes on Battlemage [ref: intel-llvm-21972]. Many guides set it anyway. |
 | `ZES_ENABLE_SYSMAN` | `1` | Lets llama.cpp query free VRAM |
-| `GGML_SYCL_MMID_SCHED` | `3` | Runs the MoE experts on the grouped XMX path, the biggest prefill gain |
+| `GGML_SYCL_MMID_SCHED` | `3` | Runs MoE experts on the grouped XMX path, the biggest prefill gain |
 | `GGML_SYCL_SPARSE_FA` | `1` | Sparse flash attention; large decode gain past 32K context |
-| `GGML_SYCL_FA_ONEDNN` | default `1` | oneDNN flash attention. **Don't** pass `-fa on`: it overrides this path and costs about 20% prefill. |
+| `GGML_SYCL_FA_ONEDNN` | default `1` | oneDNN flash attention. **Don't** pass `-fa on`: it overrides this path and costs about 20 % prefill. |
+
+Card-specific values (arch, VRAM, extra environment) come from the card header in
+`gpu-db/cards/<card>.toml`, not from these scripts.
 
 ## 5. Order of operations
 
 ```bash
-cd ~/repositories/local-ai
+cd <repo>
 ./install.sh              # GPUs, models folder, packages, ~/.local/bin/ik-local-ai-cli
-# PowerShell: wsl --shutdown   (applies .wslconfig; later also new GPU group membership)
+# PowerShell: wsl --shutdown   (applies .wslconfig and new group membership)
 ik-local-ai-cli           # Engines -> <engine> -> Dependencies, Install engine, Models
 ```
 
-Per engine, the UI installs only what the selected GPU needs:
-- **xe-serve:** build tools plus the Intel GPU runtime. No oneAPI: it ships its own Xe2 kernels. The `ZE_ENABLE_ALT_DRIVERS` fix above is set by its helper.
-- **llama.cpp (Intel):** build tools, the Intel GPU runtime, `intel-ocloc` (AOT kernels) and oneAPI 2026.2.
+Per engine, the UI installs only what the registered GPU needs, for example:
+- **xe-serve (Intel Arc):** build tools plus the Intel GPU runtime. No oneAPI: it
+  ships its own kernels. Its helper sets `ZE_ENABLE_ALT_DRIVERS`.
+- **llama.cpp (Intel):** build tools, the Intel GPU runtime, `intel-ocloc` and oneAPI.
 
 The engine helpers also work on their own (tmux, no UI):
 
 ```bash
-engines/xe-serve/helpers/engine.sh check      # B60 must show as arch=bmg_g21
+engines/xe-serve/helpers/engine.sh check      # lists devices; the registered GPU must be found
 engines/xe-serve/helpers/engine.sh start      # tmux "ik-xe-serve", OpenAI API on 127.0.0.1:18742
 engines/xe-serve/helpers/engine.sh bench
 engines/llama-cpp/helpers/engine.sh start     # tmux "ik-llama-cpp", 127.0.0.1:8080
@@ -72,12 +120,17 @@ engines/llama-cpp/helpers/engine.sh start     # tmux "ik-llama-cpp", 127.0.0.1:8
 
 ## 6. Day-to-day, storage and removal
 
-- **Day to day:** `ik-local-ai-cli` (see `cli/README.md`) starts and stops servers with GPU presets, and shows live graphs, storage and logs. A server started from the UI stops when the UI exits. For services, use `ik-local-ai-cli --headless --preset <id>`.
+- **Day to day:** `ik-local-ai-cli` (see `cli/README.md`) starts and stops servers
+  with GPU presets, and shows live graphs, storage and logs. A server started from
+  the UI stops when the UI exits. For services, use
+  `ik-local-ai-cli --headless --preset <id>`.
 - **Models:** download, verify and delete in Engines → Models.
 - **Engines:** uninstall in Engines → Uninstall engine (models are kept).
 - **Dependencies:** remove in Engines → Dependencies → Remove.
-- **The CLI itself:** `./install.sh uninstall` (add `--purge` to also delete `~/.config/ik-local-ai`).
-- **WSL memory setting:** to undo it, delete `C:\Users\<you>\.wslconfig` and run `wsl --shutdown`.
+- **The CLI itself:** `./install.sh uninstall` (add `--purge` to also delete
+  `~/.config/ik-local-ai`).
+- **WSL memory setting:** to undo it, delete `%UserProfile%\.wslconfig` and run
+  `wsl --shutdown`.
 
 ## Sources
 In [REFERENCES.MD](REFERENCES.MD), with the date each was referenced:

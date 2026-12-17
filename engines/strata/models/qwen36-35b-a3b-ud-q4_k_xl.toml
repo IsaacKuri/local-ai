@@ -1,0 +1,34 @@
+# Sizes and memory from Strata's catalog (`strata launch --plan`) and docs/MODELS.md [ref: strata-docs].
+# Strata downloads, checks and prepares the files itself (method = "helper": engine.sh download).
+
+[model]
+id          = "qwen36-35b-a3b-ud-q4_k_xl"
+name        = "Qwen3.6-35B-A3B · UD-Q4_K_XL (Strata)"
+family      = "Qwen3.6-35B-A3B"
+arch        = "qwen3moe"
+params      = "35B-A3B"
+quant       = "UD-Q4_K_XL"
+format      = "gguf"
+publisher   = "unsloth"
+origin      = "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF"
+capabilities = ["reasoning"]   # tools: through the provider until tested on a real model
+vendors     = ["nvidia", "amd"]     # Strata's Intel engine does not run this family
+description = """A smaller MoE for Strata on NVIDIA and AMD: 22.9 GB of files, hot experts on the card and the rest
+in RAM (32-52 GB of RAM)."""
+size_gib    = 21.3
+min_vram_gib = 8
+min_ram_gib  = 32
+method      = "helper"
+paths       = ["{models}/strata/models/qwen36-UD-Q4_K_XL"]
+
+[env]
+STRATA_FAMILY    = "qwen36"
+STRATA_MODEL     = "UD-Q4_K_XL"
+STRATA_MODEL_DIR = "{models}/strata/models/qwen36-UD-Q4_K_XL"
+
+[fit]                      # Strata sizes its expert cache to the card (engine.toml [fit] adaptive)
+file_gib         = 6         # the least VRAM it needs (dense layers + a small expert cache)
+overhead_gib     = 1
+host_gib         = 18        # experts kept in host RAM
+max_context      = 262144
+uses             = ["agents", "coding", "chat", "reasoning"]

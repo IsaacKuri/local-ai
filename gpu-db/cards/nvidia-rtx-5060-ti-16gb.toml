@@ -1,0 +1,11 @@
+# gpu-db/cards/nvidia-rtx-5060-ti-16gb.toml — card header (see _template.toml). Specs from the vendor;
+# PCI ids from pci.ids [ref: pci-ids]. Presets for it are estimates until verified = true.
+
+[card]
+name          = "NVIDIA GeForce RTX 5060 Ti 16GB"
+vendor        = "nvidia"
+archs         = ["sm_120"]
+pci_ids       = ["10de:2d04"]
+vram_gib      = 16
+bandwidth_gbs = 448
+verified      = false

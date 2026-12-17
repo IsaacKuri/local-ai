@@ -1,40 +1,83 @@
-# engines/strata/engine.toml — SCAFFOLD. Metadata and support matrix only;
-# install/serve are not implemented yet (helpers/engine.sh says so).
-# Strata ships release AppImages instead of a source build.
+# engines/strata/engine.toml — module metadata read by the CLI (contract: engines/README.md)
+#
+# Strata (https://github.com/Niko1221/Strata, MIT) runs large MoE models on 12-32 GB cards by
+# keeping the hot experts in VRAM, the rest in RAM and lookup tables on the SSD. Its Terminal
+# (`strata`) fetches a signed, prebuilt engine for the card (CUDA, HIP or SYCL) and the models;
+# this module drives that CLI. Sources: REFERENCES.MD [ref: strata-docs].
 
 [engine]
 id          = "strata"
 name        = "Strata"
-summary     = "Scaffold only — not installable yet"
+summary     = "Large MoE models on 12-32 GB cards: hot experts in VRAM, the rest in RAM (prebuilt CUDA, HIP, SYCL engines)"
 homepage    = "https://github.com/Niko1221/Strata"
 helper      = "helpers/engine.sh"
 deps_helper = "helpers/deps.sh"
-metrics     = "none"
 health      = "/health"
 default_port = 18752
-priority    = 0
-default_src = "{data}/engines/strata/src"
-scaffold    = true          # the CLI lists it but disables install/start
+priority    = 3
+default_src = "{data}/engines/strata/src"   # the Strata Terminal (strata CLI); models go to <models>/strata
+
+# Live statistics: Strata serves llama-server's names at /metrics/prometheus [ref: strata-docs].
+[metrics]
+path = "/metrics/prometheus"
+live_tokens     = "llamacpp:tokens_predicted_total"
+gen_tokens      = "llamacpp:tokens_predicted_total"
+decode_tokens   = "llamacpp:tokens_predicted_total"
+decode_seconds  = "llamacpp:tokens_predicted_seconds_total"
+prefill_tokens  = "llamacpp:prompt_tokens_total"
+prefill_seconds = "llamacpp:prompt_seconds_total"
+prompt_tokens   = "llamacpp:prompt_tokens_total"
+running         = "llamacpp:requests_processing"
+waiting         = "llamacpp:requests_deferred"
+
+[provider]
+context_env     = "STRATA_CONTEXT"
+context_default = 32768
+slots_env       = "STRATA_PARALLEL"
+# Verified through the provider with Strata's mock engine (chat, Responses, Anthropic messages,
+# reasoning; Ollama and LM Studio chats on top). Native tool calls are not: the mock never emits
+# them, so the provider handles tools through the prompt until a real model confirms them.
+features        = ["chat", "responses", "messages", "reasoning"]
+reasoning_efforts = ["off", "low", "high", "xhigh"]
+served_model    = true             # Strata answers only to its own model name (e.g. "qwen3.8-flash-next")
+
+[fit]
+context_per_slot = false
+adaptive = true                    # Strata fills the card with hot experts and keeps the rest in RAM:
+                                   # a model fits when VRAM >= its [fit] minimum and RAM holds host_gib
 
 [source]
 github      = "Niko1221/Strata"
 prereleases = false
-build_time  = "download only (AppImage)"
+build_time  = "download only (~100 MB Terminal, then the engine for the card)"
+
+# GPU support matrix: first entry matching vendor + arch wins.
+[[support]]
+vendor = "nvidia"
+archs  = ["sm_75", "sm_86", "sm_89", "sm_120", "sm_121"]
+status = "experimental"
+notes  = """Prebuilt CUDA 12/13 engines for RTX 20-50 (RTX 50 needs a driver with CUDA 13).
+Strata's docs say WSL works with ~1 GB of pinned memory (slower prompts). Not yet tested by this
+project."""
+
+[[support]]
+vendor = "amd"
+archs  = ["gfx1030", "gfx1031", "gfx1100", "gfx1101", "gfx1102", "gfx1151", "gfx1200", "gfx1201"]
+status = "experimental"
+notes  = """Prebuilt HIP engines (RX 6000, 7000, 9000, R9700, Strix Halo) on native Linux: only the
+amdgpu kernel driver is needed. Under WSL Strata's HIP engines hang (no /dev/kfd): use native
+Linux. Not yet tested by this project."""
 
 [[support]]
 vendor = "intel"
-archs  = ["*"]
+archs  = ["bmg-g21", "bmg-g31", "acm-g10", "acm-g11"]
 status = "experimental"
-notes  = "Strata's Intel path uses an older engine and is untested on WSL2 (see Strata docs/INTEL_ARC.md)."
-
-[[support]]
-vendor = "nvidia"
-archs  = ["*"]
-status = "experimental"
-notes  = "Not integrated yet."
+notes  = """Native Linux only. Under WSL (tested on an Arc Pro B60, Strata 0.2.33 / engine 0.1.83 sycl)
+install, download and the Intel model pack work, but the engine segfaults right after Level Zero's
+zesInit, before it loads the model."""
 
 [[support]]
 vendor = "*"
 archs  = ["*"]
 status = "unsupported"
-notes  = "Not integrated yet."
+notes  = "No Strata engine for this GPU."

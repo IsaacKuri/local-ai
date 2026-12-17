@@ -1,0 +1,32 @@
+# engines/llama-cpp/gpu-profiles/amd-rx-9070-xt/_default.toml — presets for 16-20 GB AMD cards.
+# ESTIMATES: not yet measured on these cards (memory from the model manifests' [fit]); the
+# card header stays verified = false until a preset was started and measured (AGENTS.md).
+# Titles are built from data; `name` is what the preset is for (format: engines/README.md).
+
+[profile]
+default_preset = "llama-gptoss"
+cards = ["amd-rx-9070", "amd-rx-9060-xt-16gb", "amd-rx-7800-xt", "amd-rx-7900-gre", "amd-rx-7900-xt", "amd-rx-7600-xt", "amd-rx-6800-xt"]   # same memory class: these cards use these presets too
+
+[[preset]]
+id          = "llama-gptoss"
+name        = "Fast agents"
+model       = "gpt-oss-20b-mxfp4"
+description = "Native MXFP4 fits a 16 GB card whole with a 128K window."
+env         = { CTX = "131072", PARALLEL = "1" }
+uses        = ["agents", "coding", "reasoning"]
+
+[[preset]]
+id          = "llama-gemma"
+name        = "Gemma · text"
+model       = "gemma-4-26b-a4b-ud-iq4_xs"
+description = "Gemma-4 IQ4_XS without the vision projector, to fit 16 GB."
+env         = { CTX = "32768", PARALLEL = "1", VISION = "0" }
+uses        = ["chat", "coding"]
+
+[[preset]]
+id          = "llama-agent"
+name        = "Agent · offload"
+model       = "qwen4-35b-a3b-ud-iq4_xs"
+description = "Qwen4 with the experts of 17 layers in host RAM (about 29 GB of RAM in all): slower decode."
+env         = { CTX = "32768", PARALLEL = "1", CPU_MOE = "17", VISION = "0" }
+uses        = ["agents", "coding"]

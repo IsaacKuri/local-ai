@@ -1,0 +1,34 @@
+# Sizes and memory from Strata's catalog (`strata launch --plan`) and docs/MODELS.md [ref: strata-docs].
+# Strata downloads, checks and prepares the files itself (method = "helper": engine.sh download).
+
+[model]
+id          = "inkling-2-mini-gsq-rco-iq3_s"
+name        = "Inkling-2-Mini · GSQ-RCO IQ3_S (Strata)"
+family      = "Inkling-2-Mini"
+arch        = "inkling2"
+params      = "26B"
+quant       = "GSQ-RCO-IQ3_S"
+format      = "gguf"
+publisher   = "ISTA-DASLab"
+capabilities = ["reasoning"]   # tools: through the provider until tested on a real model
+thinking    = "always"
+vendors     = ["nvidia", "amd"]     # Strata ships Linux Inkling engines for CUDA and HIP only
+description = """Inkling-2-Mini on Strata's strata-inkling engine with the DFlash 2 drafter: 12.1 GB of files,
+fully on a 16 GB card (8-24 GB cards keep some experts in RAM)."""
+size_gib    = 11.3
+min_vram_gib = 8
+min_ram_gib  = 16
+method      = "helper"
+paths       = ["{models}/strata/models/inkling-2-mini"]
+
+[env]
+STRATA_FAMILY    = "inkling-2-mini"
+STRATA_MODEL     = "GSQ-RCO-IQ3_S"
+STRATA_MODEL_DIR = "{models}/strata/models/inkling-2-mini"
+
+[fit]                      # Strata sizes its expert cache to the card (engine.toml [fit] adaptive)
+file_gib         = 6         # the least VRAM it needs (dense layers + a small expert cache)
+overhead_gib     = 1
+host_gib         = 6        # experts kept in host RAM
+max_context      = 131072
+uses             = ["agents", "chat", "reasoning"]

@@ -80,7 +80,7 @@ class EnginesMixin:
                 old = self.engine_info[eng.id]
                 info.releases, info.updates, info.rel_error = old.releases, old.updates, old.rel_error
             out[eng.id] = info
-        self.call_from_thread(self._engines_refreshed, out)
+        self._on_ui(self._engines_refreshed, out)
 
     def _engines_refreshed(self, out: dict[str, EngineInfo]) -> None:
         self.engine_info = out
@@ -291,7 +291,7 @@ class EnginesMixin:
     def _fetch_self_versions(self) -> None:
         err = su.fetch()
         rels = su.releases()
-        self.call_from_thread(self._pick_self_version, rels, err)
+        self._on_ui(self._pick_self_version, rels, err)
 
     def _pick_self_version(self, rels, fetch_err: str | None) -> None:
         cur, chan = su.code_version(), su.channel()
@@ -574,10 +574,10 @@ class EnginesMixin:
     def _delete_model(self, eng: Engine, m) -> None:
         try:
             removed = mdl.delete(self.ctx, eng, m)
-            self.call_from_thread(self.notify, f"Deleted {len(removed)} files of {m.name}")
+            self._on_ui(self.notify, f"Deleted {len(removed)} files of {m.name}")
         except Exception as exc:
-            self.call_from_thread(self.notify, f"Delete failed: {exc}", severity="error")
-        self.call_from_thread(self.refresh_engines, False)
+            self._on_ui(self.notify, f"Delete failed: {exc}", severity="error")
+        self._on_ui(self.refresh_engines, False)
         self.storage = None
 
     # ---------------------------------------------------- custom presets --
@@ -594,7 +594,7 @@ class EnginesMixin:
                      "# a preset with the same id as a default one replaces it, a new id adds one.",
                      "# Preset ids must be unique across engines (used by --preset).", ""]
             if base:
-                lines += ["[[preset]]", f'id          = "{base.id}-custom"', f'name        = "{base.name} (custom)"',
+                lines += ["[[preset]]", f'id          = "{base.id}-custom"', f'name        = "{base.variant} (custom)"',
                           f'model       = "{base.model}"', f'description = "Copy of {base.id}; edit freely."',
                           "env = { " + ", ".join(f'{k} = "{v}"' for k, v in base.env.items()) + " }", ""]
             f.write_text("\n".join(lines))

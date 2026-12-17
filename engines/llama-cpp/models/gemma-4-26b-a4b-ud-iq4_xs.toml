@@ -1,0 +1,39 @@
+# Gemma-4 26B-A4B as Unsloth's UD-IQ4_XS GGUF: the size for 16 GB cards (text; the projector adds
+# 1.1 GiB when VISION=1). Sizes from the Hugging Face API [ref: hf-quant-sizes]; memory estimated.
+
+[model]
+id          = "gemma-4-26b-a4b-ud-iq4_xs"
+name        = "Gemma-4-26B-A4B · UD-IQ4_XS GGUF"
+family      = "Gemma-4-26B-A4B"
+arch        = "gemma4"
+params      = "26B-A4B"
+quant       = "UD-IQ4_XS"
+bits        = 4.25
+format      = "gguf"
+publisher   = "unsloth"
+capabilities = ["tools", "reasoning"]
+thinking    = "off-by-default"
+description = """Google Gemma-4 26B MoE (4B active), Unsloth dynamic IQ4_XS: fits a 16 GB card with a
+64K window. The vision projector is downloaded too; presets for 16 GB cards leave it off."""
+size_gib    = 13.8
+min_vram_gib = 14
+min_ram_gib  = 16
+vision      = ["{models}/gemma-4-26B-A4B-it-GGUF/mmproj-F16.gguf"]
+
+[[source]]
+repo    = "unsloth/gemma-4-26B-A4B-it-GGUF"
+dest    = "gemma-4-26B-A4B-it-GGUF"
+include = ["gemma-4-26B-A4B-it-UD-IQ4_XS.gguf", "mmproj-F16.gguf"]
+
+[env]
+MODEL_FILE  = "{models}/gemma-4-26B-A4B-it-GGUF/gemma-4-26B-A4B-it-UD-IQ4_XS.gguf"
+MMPROJ_FILE = "{models}/gemma-4-26B-A4B-it-GGUF/mmproj-F16.gguf"
+
+[fit]
+file_gib         = 12.66     # the GGUF; +1.11 with VISION=1
+overhead_gib     = 1.0
+host_gib         = 0
+kv_kib_per_token = 11
+max_context      = 262144
+layers           = 30
+uses             = ["chat", "coding", "reasoning", "long-context"]

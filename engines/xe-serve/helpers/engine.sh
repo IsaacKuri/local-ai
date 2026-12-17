@@ -28,7 +28,7 @@
 #
 # Every setting below can be overridden from the environment, e.g.
 #   MAX_SEQ=65536 MTP_K=2 ./engine.sh start
-#   MODEL_DIR=~/models/Inkling-2-Mini DSPARK=5 MAX_SEQ=65536 ./engine.sh start
+#   MODEL_DIR=<models>/Inkling-2-Mini DSPARK=5 MAX_SEQ=65536 ./engine.sh start
 #
 # The model family comes from MODEL_DIR/config.json (model_type). Qwen4 gets the
 # n-gram (PLE) table, MTP, prefill slicing and multi-slot batching; the other
@@ -301,7 +301,11 @@ cmd_uninstall() {
 }
 
 # -y / --yes anywhere on the command line answers every confirmation
-_args=(); for a in "$@"; do case "$a" in -y|--yes) YES=1 ;; *) _args+=("$a") ;; esac; done
+_args=()
+for a in "$@"; do
+  # shellcheck disable=SC2034  # YES is read by confirm() in lib/common.sh
+  case "$a" in -y|--yes) YES=1 ;; *) _args+=("$a") ;; esac
+done
 set -- "${_args[@]}"
 case "${1:-}" in
   install|version|info|download|check|serve|args|start|stop|restart|status|bench|paths|models|uninstall)

@@ -1,0 +1,11 @@
+# gpu-db/cards/nvidia-rtx-4070-ti.toml — card header (see _template.toml). Specs from the vendor;
+# PCI ids from pci.ids [ref: pci-ids]. Presets for it are estimates until verified = true.
+
+[card]
+name          = "NVIDIA GeForce RTX 4070 Ti"
+vendor        = "nvidia"
+archs         = ["sm_89"]
+pci_ids       = ["10de:2782"]
+vram_gib      = 12
+bandwidth_gbs = 504
+verified      = false

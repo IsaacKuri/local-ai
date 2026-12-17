@@ -159,6 +159,41 @@ class ModelSource:
 
 
 @dataclass
+class QuantFit:
+    """One quantization of a model, for the fit estimate (manifest [fit] / [[fit.quant]])."""
+    name: str
+    file_gib: float                       # weights that go on the GPU, as files
+    host_gib: float = 0                   # what stays in host RAM (n-gram/engram tables, CPU-side embeddings)
+    repo: str = ""                        # where it is published (alternatives without a manifest)
+    model_id: str = ""                    # the manifest that installs it, if any
+
+
+@dataclass
+class ModelFit:
+    """Memory model of a model on its engine: VRAM = file + overhead + kv_kib_per_token x context."""
+    gpu_gib: float = 0                    # measured VRAM before any context, for the manifest's own quant
+    file_gib: float = 0                   # that quant's GPU files (overhead = gpu_gib - file_gib)
+    host_gib: float = 0
+    kv_kib_per_token: float = 0           # KV cache per token, one sequence, engine default KV type
+    max_context: int = 0                  # model / engine limit
+    layers: int = 0                       # for CPU offload advice (engines with cpu_offload)
+    label: str = ""                       # short name of this manifest's quant when the family has several
+    offload_share: float = 0.8            # share of a layer's weights that CPU offload moves (MoE experts)
+    uses: list[str] = field(default_factory=list)       # good applications (recommend.USES ids)
+    quants: list[QuantFit] = field(default_factory=list)  # other quantizations for this engine
+    overhead_est: float = 0.75            # [fit] overhead_gib: compute buffers etc. until gpu_gib is measured
+
+    @property
+    def overhead_gib(self) -> float:
+        return self.gpu_gib - self.file_gib if self.gpu_gib else self.overhead_est
+
+    @property
+    def base_gib(self) -> float:
+        """VRAM before any context: measured, else files + estimated overhead."""
+        return self.gpu_gib or ((self.file_gib + self.overhead_est) if self.file_gib else 0.0)
+
+
+@dataclass
 class ModelManifest:
     id: str
     engine: str
@@ -172,6 +207,7 @@ class ModelManifest:
     sources: list[ModelSource] = field(default_factory=list)
     env_raw: dict[str, str] = field(default_factory=dict)
     paths_raw: list[str] = field(default_factory=list)
+    origin_raw: list[str] = field(default_factory=list)   # where the weights come from, when not [[source]]
     family: str = ""                      # base model, e.g. "Qwen4-35B-A3B" (model provider ids/names)
     vision_raw: list[str] = field(default_factory=list)  # files that enable image input
     # model card for the provider's Ollama / LM Studio style listings
@@ -185,6 +221,8 @@ class ModelManifest:
     features_off: list[str] = field(default_factory=list)  # engine [provider] features this model lacks
     thinking: str = ""                    # "always" = the model reasons on every request (can't be turned off)
     tool_mode: str = ""                   # "" = native when capabilities has "tools", else "prompt"; or "off"
+    fit: ModelFit | None = None           # [fit]: memory model for recommendations
+    vendors: list[str] = field(default_factory=list)   # GPU makes this model runs on with its engine ([] = all)
 
     @property
     def base_model(self) -> str:
@@ -196,6 +234,13 @@ class ModelManifest:
     def has_vision(self, models_dir: Path) -> bool:
         files = self.vision_files(models_dir)
         return bool(files) and all(f.is_file() for f in files)
+
+    @property
+    def origins(self) -> list[str]:
+        """Where the weights are downloaded from (Hugging Face repos as URLs)."""
+        if self.origin_raw:
+            return self.origin_raw
+        return list(dict.fromkeys(f"https://huggingface.co/{s.repo}" for s in self.sources))
 
     def env(self, models_dir: Path) -> dict[str, str]:
         return {k: v.replace("{models}", str(models_dir)) for k, v in self.env_raw.items()}
@@ -210,7 +255,7 @@ class ModelManifest:
 class Preset:
     id: str
     engine: str
-    name: str
+    name: str                             # display title, built from data: "<model> · <ctx> · <quant> · <slots>"
     description: str = ""
     model: str = ""
     env: dict[str, str] = field(default_factory=dict)
@@ -221,6 +266,10 @@ class Preset:
     decode_tps: float = 0
     prefill_tps: float = 0
     uses: list[str] = field(default_factory=list)   # applications this preset is curated for (see USES)
+    variant: str = ""                     # the profile's `name`: what this preset is for ("Agents", "DSpark")
+    context: int = 0                      # tokens per request (engine context env, else its default)
+    slots: int = 1                        # parallel requests
+    model_key: str = ""                   # provider model id, the title as a slug: qwen4-35b-a3b-128k-xebit4.3-int8-4slots
 
 
 @dataclass
@@ -261,6 +310,7 @@ class GpuProfile:
     card: Card
     default_preset: str = ""
     presets: list[Preset] = field(default_factory=list)
+    also: list[Card] = field(default_factory=list)   # other cards of the same memory class ([profile] cards)
 
     # card facts, read through so callers don't care where they live
     name = property(lambda self: self.card.name)
@@ -274,15 +324,23 @@ class GpuProfile:
     def custom_file(self) -> Path:
         return self.dir / "_custom.toml"
 
+    @property
+    def cards(self) -> list[Card]:
+        return [self.card, *self.also]
+
     def score(self, gpu: Gpu | None) -> int:
         if gpu is None:
             return 0
-        if gpu.profile and gpu.profile == self.card.id:
+        cards = self.cards
+        if gpu.profile and gpu.profile in {c.id for c in cards}:
             return 3
-        if gpu.pci and gpu.pci.lower() in self.pci_ids:
+        if gpu.pci and any(gpu.pci.lower() in c.pci_ids for c in cards):
             return 2
-        if self.vendor == gpu.vendor and gpu.arch in self.archs:
-            return 1
+        # same vendor and arch: only when the GPU has about as much memory as the card (a 12 GB
+        # card must not get presets made for 24 GB); unknown memory still matches
+        if self.vendor == gpu.vendor and any(gpu.arch in c.archs for c in cards):
+            if not gpu.vram_gib or not self.vram_gib or gpu.vram_gib >= 0.9 * self.vram_gib:
+                return 1
         return 0
 
     def preset(self, pid: str) -> Preset | None:
@@ -298,7 +356,8 @@ class Engine:
     homepage: str = ""
     helper: Path = Path()
     deps_helper: Path = Path()
-    metrics: str = "none"
+    metrics_path: str = "/metrics"        # where the Prometheus text is ([metrics] path)
+    metric_names: dict[str, str] = field(default_factory=dict)   # logical key -> Prometheus name ([metrics])
     health: str = "/health"
     default_port: int = 0
     default_src: str = ""
@@ -310,16 +369,25 @@ class Engine:
     context_env: str = ""                 # preset/model env var holding the per-request context length
     context_default: int = 0
     slots_env: str = ""                   # env var holding the number of parallel slots
+    cpu_offload: str = ""                 # env var that keeps part of the weights in host RAM ("" = can't)
     # model provider: what the engine's HTTP server can do (engine.toml [provider])
     features: list[str] = field(default_factory=list)           # chat, completions, responses, messages, ...
     reasoning_efforts: list[str] = field(default_factory=list)  # accepted reasoning_effort values, low -> high
     live_caps: str = ""                   # GET path with runtime capabilities (refines reasoning_efforts)
+    served_model: bool = False            # [provider] served_model: the engine only accepts its own model name
+                                          # (from its /v1/models); the provider rewrites "model" before forwarding
     live_efforts: str = ""                # dotted key of the effort list in that JSON
     live_default: str = ""                # dotted key of the default effort (when it is "off", "on" picks a level)
     support: list[Support] = field(default_factory=list)
     deps: list[DepSpec] = field(default_factory=list)
     models: dict[str, ModelManifest] = field(default_factory=dict)
     profiles: list[GpuProfile] = field(default_factory=list)
+    # memory estimates (engine.toml [fit])
+    context_per_slot: bool = False        # the context setting is per slot (KV = context x slots)
+    kv_env: str = ""                      # env var choosing the KV cache type
+    kv_scale: dict[str, float] = field(default_factory=dict)   # KV size per type, relative to the default
+    fit_adaptive: bool = False            # the engine sizes its expert cache to the card (Strata): a model fits
+                                          # when VRAM >= its [fit] minimum and host RAM holds the rest
 
     # ---- source / build location
     def src_dir(self, cfg: UserConfig) -> Path:
@@ -339,7 +407,13 @@ class Engine:
         return Support("*", ["*"], UNSUPPORTED, "No support entry matches this GPU.")
 
     def profile_for(self, gpu: Gpu | None) -> GpuProfile | None:
-        best = max(self.profiles, key=lambda p: p.score(gpu), default=None)
+        """Best match first; among equal matches (cards of one PCI id or arch with different
+        memory), the largest memory class that fits the GPU, else the smallest."""
+        def key(p: GpuProfile) -> tuple:
+            g, v = (gpu.vram_gib if gpu else 0), p.vram_gib
+            room = v if g and v <= g * 1.05 else -v - (1000 if g else 0)
+            return p.score(gpu), room
+        best = max(self.profiles, key=key, default=None)
         return best if best is not None and best.score(gpu) > 0 else None
 
     def deps_for(self, gpu: Gpu | None) -> list[DepSpec]:
@@ -369,6 +443,14 @@ def _load_profiles(engine_id: str, d: Path, cards: dict[str, Card], warnings: li
         if not base and not custom:
             continue
         meta = {**base.get("profile", {}), **custom.get("profile", {})}
+        also = []
+        for cid in meta.get("cards", []):
+            if cid == pdir.name:
+                continue
+            if cid in cards:
+                also.append(cards[cid])
+            else:
+                warnings.append(f"{engine_id}/gpu-profiles/{pdir.name}: [profile] cards: no header gpu-db/cards/{cid}.toml")
         presets: dict[str, Preset] = {}
         for origin, data in (("default", base), ("custom", custom)):
             for p in data.get("preset", []):
@@ -382,9 +464,21 @@ def _load_profiles(engine_id: str, d: Path, cards: dict[str, Card], warnings: li
                     vram_gib=float(p.get("vram_gib", 0) or 0), decode_tps=float(p.get("decode_tps", 0) or 0),
                     prefill_tps=float(p.get("prefill_tps", 0) or 0), uses=[str(u) for u in p.get("uses", [])])
         profiles.append(GpuProfile(
-            engine=engine_id, dir=pdir, card=card,
+            engine=engine_id, dir=pdir, card=card, also=also,
             default_preset=meta.get("default_preset", next(iter(presets), "")), presets=list(presets.values())))
     return profiles
+
+
+def _parse_fit(f) -> ModelFit | None:
+    if not isinstance(f, dict):
+        return None
+    return ModelFit(
+        gpu_gib=float(f.get("gpu_gib", 0)), file_gib=float(f.get("file_gib", 0)), host_gib=float(f.get("host_gib", 0)),
+        kv_kib_per_token=float(f.get("kv_kib_per_token", 0)), max_context=int(f.get("max_context", 0)),
+        layers=int(f.get("layers", 0)), uses=[str(u) for u in f.get("uses", [])], label=str(f.get("label", "")),
+        offload_share=float(f.get("offload_share", 0.8)), overhead_est=float(f.get("overhead_gib", 0.75)),
+        quants=[QuantFit(str(q["name"]), float(q["file_gib"]), float(q.get("host_gib", f.get("host_gib", 0))),
+                         str(q.get("repo", ""))) for q in f.get("quant", [])])
 
 
 def _load_models(engine_id: str, d: Path, warnings: list[str]) -> dict[str, ModelManifest]:
@@ -401,16 +495,50 @@ def _load_models(engine_id: str, d: Path, warnings: list[str]) -> dict[str, Mode
                 sources=[ModelSource(s["repo"], s["dest"], list(s.get("include", ["*"]))) for s in data.get("source", [])],
                 env_raw={k: str(v) for k, v in data.get("env", {}).items()},
                 paths_raw=list(m.get("paths", [])), family=str(m.get("family", "")),
+                origin_raw=[str(x) for x in (m.get("origin") if isinstance(m.get("origin"), list)
+                                             else [m["origin"]] if m.get("origin") else [])],
                 vision_raw=list(m.get("vision", [])),
                 arch=str(m.get("arch", "")), params=str(m.get("params", "")), quant=str(m.get("quant", "")),
                 bits=float(m.get("bits", 0) or 0), format=str(m.get("format", "")),
                 publisher=str(m.get("publisher", "") or (data.get("source") or [{}])[0].get("repo", "/").split("/")[0]),
                 capabilities=[str(x) for x in m.get("capabilities", [])],
                 features_off=[str(x) for x in m.get("features_off", [])], thinking=str(m.get("thinking", "")),
-                tool_mode=str(m.get("tool_mode", "")))
-        except (tomllib.TOMLDecodeError, KeyError) as exc:
+                tool_mode=str(m.get("tool_mode", "")), fit=_parse_fit(data.get("fit")),
+                vendors=[str(v) for v in m.get("vendors", [])])
+        except (tomllib.TOMLDecodeError, KeyError, ValueError, TypeError) as exc:
             warnings.append(f"{engine_id}/models/{f.name}: {exc}")
     return out
+
+
+def quant_label(m: ModelManifest) -> str:
+    """Short quantization name; `[fit] label` tells apart manifests that share `quant`."""
+    return (m.fit.label if m.fit and m.fit.label else "") or m.quant or m.id
+
+
+def _name_preset(eng: Engine, p: Preset) -> None:
+    """Title every preset the same way: <model> · <ctx> · <quant> · <slots>."""
+    m = eng.models.get(p.model)
+    env = {**(m.env_raw if m else {}), **p.env}
+    def num(key: str) -> int:
+        try:
+            return int(str(env.get(key, "")).strip()) if key else 0
+        except ValueError:
+            return 0
+    p.variant = p.variant or p.name
+    p.context = num(eng.context_env) or eng.context_default
+    p.slots = max(1, num(eng.slots_env))
+    parts = [m.base_model if m else (p.model or p.id)]
+    if p.context:
+        parts.append(f"{p.context // 1024}K" if p.context % 1024 == 0 else f"{p.context / 1024:.0f}K")
+    if m:
+        parts.append(quant_label(m))
+    parts.append(f"{p.slots} slot" + ("s" if p.slots > 1 else ""))
+    p.name = " · ".join(parts)
+    p.model_key = "-".join(slug(x) for x in parts[:-1]) + f"-{p.slots}slot" + ("s" if p.slots > 1 else "")
+
+
+def slug(s: str) -> str:
+    return re.sub(r"[^a-z0-9._]+", "-", s.lower()).strip("-")
 
 
 def load_engines(warnings: list[str] | None = None) -> dict[str, Engine]:
@@ -430,36 +558,61 @@ def load_engines(warnings: list[str] | None = None) -> dict[str, Engine]:
             eng = Engine(
                 id=eid, name=e.get("name", eid), dir=d, summary=e.get("summary", ""), homepage=e.get("homepage", ""),
                 helper=d / e.get("helper", "helpers/engine.sh"), deps_helper=d / e.get("deps_helper", "helpers/deps.sh"),
-                metrics=e.get("metrics", "none"), health=e.get("health", "/health"),
+                metrics_path=str(data.get("metrics", {}).get("path", "/metrics")),
+                metric_names={k: str(v) for k, v in data.get("metrics", {}).items() if k != "path"},
+                health=e.get("health", "/health"),
                 default_port=int(e.get("default_port", 0)), default_src=e.get("default_src", "{data}/engines/" + eid + "/src"),
                 scaffold=bool(e.get("scaffold", False)), priority=int(e.get("priority", 0)),
                 github=src.get("github", ""),
                 prereleases=bool(src.get("prereleases", False)), build_time=src.get("build_time", ""),
                 context_env=prov.get("context_env", ""), context_default=int(prov.get("context_default", 0)),
-                slots_env=prov.get("slots_env", ""),
+                slots_env=prov.get("slots_env", ""), cpu_offload=str(e.get("cpu_offload", "")),
                 features=[str(x) for x in prov.get("features", [])],
                 reasoning_efforts=[str(x) for x in prov.get("reasoning_efforts", [])],
-                live_caps=prov.get("live_caps", ""), live_efforts=prov.get("live_efforts", ""),
+                live_caps=prov.get("live_caps", ""), served_model=bool(prov.get("served_model", False)), live_efforts=prov.get("live_efforts", ""),
                 live_default=prov.get("live_default", ""),
                 support=[Support(s.get("vendor", "*"), list(s.get("archs", ["*"])), s.get("status", UNSUPPORTED),
                                  str(s.get("notes", "")).strip()) for s in data.get("support", [])],
                 deps=[DepSpec(x["id"], x.get("name", x["id"]), list(x.get("vendors", ["*"])), list(x.get("archs", ["*"])),
                               list(x.get("platforms", ["*"])), bool(x.get("sudo", True)), str(x.get("notes", "")).strip())
                       for x in deps_data.get("dep", [])],
-                models=_load_models(eid, d, warnings), profiles=_load_profiles(eid, d, cards, warnings))
+                models=_load_models(eid, d, warnings), profiles=_load_profiles(eid, d, cards, warnings),
+                context_per_slot=bool(data.get("fit", {}).get("context_per_slot", False)),
+                kv_env=str(data.get("fit", {}).get("kv_env", "")),
+                kv_scale={str(k): float(v) for k, v in data.get("fit", {}).get("kv_scale", {}).items()},
+                fit_adaptive=bool(data.get("fit", {}).get("adaptive", False)))
+            for prof in eng.profiles:
+                for p in prof.presets:
+                    _name_preset(eng, p)
             engines[eid] = eng
         except (tomllib.TOMLDecodeError, KeyError, ValueError) as exc:
             warnings.append(f"engines/{d.name}/engine.toml: {exc}")
     # runnable engines first, preferred (priority) first
     engines = dict(sorted(engines.items(), key=lambda kv: (kv[1].scaffold, -kv[1].priority, kv[0])))
-    # preset ids must be unique across engines (--preset <id>)
-    seen: dict[str, str] = {}
+    # preset ids must be unique on a card (--preset <id> picks the one for the selected GPU); the
+    # same id on other cards is the same role there (llama-agent on a B60 and on an RTX 4090)
+    seen: dict[tuple[str, str], str] = {}
+    for eng in engines.values():
+        for prof in eng.profiles:
+            for card in prof.cards:
+                for p in prof.presets:
+                    key = (p.id, card.id)
+                    if key in seen and seen[key] != f"{eng.id}/{prof.dir.name}":
+                        warnings.append(f"preset id '{p.id}' is used twice for {card.id}: "
+                                        f"{seen[key]} and {eng.id}/{prof.dir.name}")
+                    seen.setdefault(key, f"{eng.id}/{prof.dir.name}")
+    # titles must tell presets of one card apart: add the variant where two coincide
+    by_card: dict[str, list[Preset]] = {}
     for eng in engines.values():
         for prof in eng.profiles:
             for p in prof.presets:
-                if p.id in seen and seen[p.id] != f"{eng.id}/{prof.dir.name}":
-                    warnings.append(f"preset id '{p.id}' is used by {seen[p.id]} and {eng.id}/{prof.dir.name}")
-                seen.setdefault(p.id, f"{eng.id}/{prof.dir.name}")
+                by_card.setdefault(prof.dir.name, []).append(p)
+    for group in by_card.values():
+        titles = [p.name for p in group]
+        for p in group:
+            if titles.count(p.name) > 1 and p.variant and p.variant != p.name:
+                p.name = f"{p.name} · {p.variant}"
+                p.model_key = f"{p.model_key}-{slug(p.variant)}"
     return engines
 
 
@@ -513,6 +666,12 @@ class Context:
         return out
 
     def find_preset(self, pid: str) -> tuple[Engine, GpuProfile, Preset] | None:
+        """The preset for the selected GPU first (ids repeat across cards), then any card."""
+        for eng in self.engines.values():
+            prof = eng.profile_for(self.gpu)
+            p = prof.preset(pid) if prof else None
+            if p:
+                return eng, prof, p
         for eng in self.engines.values():
             for prof in eng.profiles:
                 p = prof.preset(pid)

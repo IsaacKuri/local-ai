@@ -1,0 +1,11 @@
+# gpu-db/cards/nvidia-rtx-3060-12gb.toml — card header (see _template.toml). Specs from the vendor;
+# PCI ids from pci.ids [ref: pci-ids]. Presets for it are estimates until verified = true.
+
+[card]
+name          = "NVIDIA GeForce RTX 3060 12GB"
+vendor        = "nvidia"
+archs         = ["sm_86"]
+pci_ids       = ["10de:2504", "10de:2509", "10de:2544", "10de:2487"]
+vram_gib      = 12
+bandwidth_gbs = 360
+verified      = false

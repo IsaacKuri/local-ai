@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # lib/common.sh — helpers shared by install.sh and the engine modules
 # (engines/*/helpers/*.sh). Sourced, not executed. The server helpers below
 # expect SESSION, HOST and PORT to be set by the caller.
@@ -119,14 +120,14 @@ stop_server() {
   fi
   if tmux has-session -t "$SESSION" 2>/dev/null; then
     tmux send-keys -t "$SESSION" C-c 2>/dev/null || true
-    for i in $(seq 1 20); do [[ -z "$(port_pids)" ]] && break; sleep 0.5; done
+    for _ in $(seq 1 20); do [[ -z "$(port_pids)" ]] && break; sleep 0.5; done
     tmux kill-session -t "$SESSION" 2>/dev/null || true
     stopped=1
   fi
   pids="$(port_pids)"
   if [[ -n "$pids" ]]; then
     kill $pids 2>/dev/null || true
-    for i in $(seq 1 20); do [[ -z "$(port_pids)" ]] && break; sleep 0.5; done
+    for _ in $(seq 1 20); do [[ -z "$(port_pids)" ]] && break; sleep 0.5; done
     pids="$(port_pids)"; [[ -n "$pids" ]] && kill -9 $pids 2>/dev/null || true
     stopped=1
   fi
@@ -139,8 +140,8 @@ status_server() {
   if tmux has-session -t "$SESSION" 2>/dev/null; then log "tmux session '$SESSION': running"
   else log "tmux session '$SESSION': not running"; fi
   if [[ -n "$pids" ]]; then
-    log "Listening on $HOST:$PORT (pid $(echo $pids))"
-    ps -o pid,etime,rss,cmd -p $(echo $pids | tr ' ' ',') | sed 's/^/  /' | cut -c1-160
+    log "Listening on $HOST:$PORT (pid $(echo "$pids" | tr '\n' ' '))"
+    ps -o pid,etime,rss,cmd -p "$(echo "$pids" | tr -s ' \n' ',' | sed 's/,$//')" | sed 's/^/  /' | cut -c1-160
     curl -sf -m 5 "http://$HOST:$PORT/health" >/dev/null && log "Health: ok" || warn "health check failed (still loading?)"
   else
     log "Nothing listening on port $PORT"
@@ -175,4 +176,47 @@ move_dirs() {
     log "Moving $d -> $target"
     mv "$d" "$target" && ln -s "$target" "$d"
   done
+}
+
+# Runtime device index of the selected card (GPU_PCI = vendor:device), for engines that pick
+# devices by index. Each prints nothing when it can't tell, so the runtime's default is used.
+#
+# CUDA: the selected card's index: nvidia-smi lists cards in PCI bus order, the same order as
+# CUDA with CUDA_DEVICE_ORDER=PCI_BUS_ID. pci.device_id is 0x<device><vendor>.
+ik_cuda_index() {
+  local pci="${GPU_PCI:-}" dev i d
+  dev="${pci#*:}"
+  [[ -n "$dev" && "$pci" == *:* ]] || return 0
+  command -v nvidia-smi >/dev/null || return 0
+  while IFS=', ' read -r i d; do
+    [[ "${d,,}" == "0x${dev,,}"* ]] && { echo "$i"; return 0; }
+  done < <(nvidia-smi --query-gpu=index,pci.device_id --format=csv,noheader 2>/dev/null)
+  true
+}
+
+# HIP index: ROCm numbers the GPU nodes of the KFD topology in node order (CPU nodes have
+# gpu_id 0). device_id there is decimal. Native Linux only (WSL has no KFD topology).
+ik_hip_index() {
+  local pci="${GPU_PCI:-}" dev n i=0 want
+  dev="${pci#*:}"
+  [[ -n "$dev" && -d /sys/class/kfd/kfd/topology/nodes ]] || return 0
+  want=$((16#$dev))
+  for n in $(find /sys/class/kfd/kfd/topology/nodes -mindepth 1 -maxdepth 1 -printf "%f\n" | sort -n); do
+    [[ "$(cat "/sys/class/kfd/kfd/topology/nodes/$n/gpu_id" 2>/dev/null || echo 0)" != 0 ]] || continue
+    if awk -v w="$want" '$1 == "device_id" && $2 == w { f = 1 } END { exit !f }' \
+         "/sys/class/kfd/kfd/topology/nodes/$n/properties" 2>/dev/null; then echo "$i"; return 0; fi
+    i=$((i + 1))
+  done
+  true
+}
+
+# Vulkan index from vulkaninfo's device list (deviceID = 0x<device>).
+ik_vk_index() {
+  local pci="${GPU_PCI:-}" dev
+  dev="${pci#*:}"
+  [[ -n "$dev" ]] && command -v vulkaninfo >/dev/null || return 0
+  vulkaninfo --summary 2>/dev/null | awk -v d="0x${dev,,}" '
+    /^GPU[0-9]+:/ { g = substr($1, 4); sub(":", "", g) }
+    tolower($0) ~ "deviceid *= *" d { print g; exit }'
+  true
 }

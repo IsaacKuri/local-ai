@@ -32,3 +32,41 @@ include = ["ngram_int8_row128.bin"]
 MODEL_DIR = "{models}/Qwen4-35B-A3B-XeBit4.3"
 PLE_DIR   = "{models}/Qwen4-35B-A3B-PLE"
 PLE_FILE  = "ngram_int8_row128.bin"
+
+# Memory model for Recommended (format: engines/README.md). VRAM = gpu_gib + kv_kib_per_token x context;
+# gpu_gib and kv_kib_per_token measured on an Arc Pro B60 [ref: m-fit-calibration].
+[fit]
+label            = "XeBit4.3+INT8"     # with the INT8 n-gram table
+gpu_gib          = 17.87     # weights 16.26 + arena 0.61 + vision 1.0
+file_gib         = 19.04     # checkpoint + vision files
+host_gib         = 19.37     # INT8 n-gram (PLE) table
+kv_kib_per_token = 20        # 10 full-attention layers x 2 KV heads x 256 x K,V x bf16
+max_context      = 262144
+layers           = 40
+uses             = ["agents", "coding", "chat", "reasoning", "long-context", "vision", "parallel"]
+
+# Other XeBit quantizations published for xe-serve (no manifest yet; estimated from file sizes [ref: hf-quant-sizes]).
+[[fit.quant]]
+name = "XeBit3"
+file_gib = 16.25
+repo = "SergiioB/Qwen4-35B-A3B-XeBit3"
+[[fit.quant]]
+name = "XeBit3.6m"
+file_gib = 17.50
+repo = "SergiioB/Qwen4-35B-A3B-XeBit3.6m"
+[[fit.quant]]
+name = "XeBit4"
+file_gib = 20.10
+repo = "SergiioB/Qwen4-35B-A3B-XeBit4"
+[[fit.quant]]
+name = "XeBit4.9"
+file_gib = 21.54
+repo = "SergiioB/Qwen4-35B-A3B-XeBit4.9"
+[[fit.quant]]
+name = "XeBit6.1"
+file_gib = 26.46
+repo = "SergiioB/Qwen4-35B-A3B-XeBit6.1"
+[[fit.quant]]
+name = "XeBit8.6"
+file_gib = 36.42
+repo = "SergiioB/Qwen4-35B-A3B-XeBit8.6"

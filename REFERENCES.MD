@@ -79,8 +79,30 @@ MTP results on two Arc B60s (jaredgibb gist) — https://gist.github.com/jaredgi
 ### strata
 Strata (Niko1221) — https://github.com/Niko1221/Strata
 - Referenced: 2026-12-13 · Checked: 2026-12-16
-- Used for: the scaffold engine module.
+- Used for: the engine module (Terminal installer, `strata install` / `launch` flags, engine packages per vendor).
 - Cited in: `engines/strata/engine.toml`, `README.md`.
+
+### strata-docs
+Strata docs: install.sh, docs/MODELS.md, docs/CAPABILITIES.md, release v0.2.33 — https://github.com/Niko1221/Strata/tree/main/docs
+- Referenced: 2026-12-16 · Checked: 2026-12-16
+- Used for: model sizes and RAM needs (Flash-Next IQ2_XS: 35.5 GB experts in RAM + ~10 GB), which families run on which
+  vendor (Qwen3.6 and Inkling: NVIDIA/AMD only), engine packages (cuda12/13, hip-rx6000/rx7900/rx9070/halo, sycl),
+  `/metrics/prometheus` in llama-server's names, the mock engine used in tests. Also a sandbox install of v0.2.33:
+  the HIP engines hang under WSL (no `/dev/kfd`).
+- Cited in: `engines/strata/engine.toml`, `engines/strata/models/*.toml`, `engines/strata/helpers/engine.sh`.
+
+### llama-cpp-releases
+llama.cpp release builds — https://github.com/ggml-org/llama.cpp/releases
+- Referenced: 2026-12-16 · Checked: 2026-12-16
+- Used for: the prebuilt Ubuntu archives (`llama-<tag>-bin-ubuntu-{cuda-12.8,cuda-13.5,rocm-10.0,vulkan,sycl-fp16}-x64.tar.gz`,
+  `cudart-*` with the CUDA runtime) installed for NVIDIA, AMD (native Linux) and Vulkan. b13401 checked.
+- Cited in: `engines/llama-cpp/helpers/engine.sh`.
+
+### pci-ids
+The PCI ID Repository (pci.ids) — https://pci-ids.ucw.cz/
+- Referenced: 2026-12-16 · Checked: 2026-12-16
+- Used for: NVIDIA and AMD device ids per card and per chip family.
+- Cited in: `gpu-db/known-gpus.tsv`, `gpu-db/pci-families.tsv`, `gpu-db/cards/*.toml`.
 
 ## Models
 
@@ -153,6 +175,19 @@ ROCm installation on Linux — https://rocm.docs.amd.com/projects/install-on-lin
 - Referenced: 2026-12-13 · Checked: 2026-12-16
 - Used for: the AMD dependency instructions.
 - Cited in: `lib/deps.sh`.
+
+### rocm-wsl
+ROCm on WSL (Radeon) — https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/compatibility/compatibilityrad/wsl/wsl_compatibility.html
+- Referenced: 2026-12-16 · Checked: 2026-12-16
+- Used for: AMD under WSL is RDNA3/RDNA4 only, with AMD's own ROCm for WSL; the reason llama.cpp HIP is built from
+  source there instead of using the prebuilt ROCm release.
+- Cited in: `lib/deps.sh`, `engines/llama-cpp/engine.toml`.
+
+### nvidia-wsl-cuda
+CUDA on WSL user guide — https://docs.nvidia.com/cuda/wsl-user-guide/
+- Referenced: 2026-12-16 · Checked: 2026-12-16
+- Used for: the Windows driver provides CUDA inside WSL (`/usr/lib/wsl/lib`); never install a Linux driver there.
+- Cited in: `lib/deps.sh`, `engines/llama-cpp/deps.toml`.
 
 ## Client APIs
 
@@ -241,6 +276,21 @@ Benchmark page, first live run, xe-serve 0.15.0 — 2026-12-16
 - Qwen4-35B-A3B (`xe-agents`) and Gemma-4-26B-A4B (`xe-gemma4`): 5/5 math and time answers correct each (default thinking).
 - Short prompts: ~170 tok/s decode on Qwen4 (MTP) and ~85 on Gemma-4. 13K-token prompt: prefill ~4,450 tok/s (Qwen4) and ~1,640 tok/s (Gemma-4).
 - Gemma-4 at 256K with the GPU's other users: 87–88 % of the 24 GB in use (Windows counters); xe-single (Qwen4, 1 slot, 128K) ~83 %.
+
+### m-fit-calibration
+VRAM before context and KV cache per token, Intel Arc Pro B60 (WSL2) — 2026-12-16
+- xe-serve 0.15, one sequence: Qwen4-35B-A3B XeBit4.3 weights 16.26 GiB + 0.61 arena + ~1.0 vision; KV 20 KiB/token (bf16, 10 full-attention layers).
+- Gemma-4-26B-A4B INT4-G16: 14.50 GiB at 32K, 18.87 at 256K → 20 KiB/token, 13.88 GiB before context.
+- Inkling-2-Mini: 19.85 GiB at 64K, 21.72 at 124K → 32 KiB/token, 17.85 GiB before context.
+- llama.cpp (KV q8_0, MTP off) Qwen4 UD-IQ4_XS: 20.53 GiB at 16K, 20.81 at 64K, 20.99 at 96K (Windows GPU counters, 2.13 GiB in use by other apps at idle) → ~6 KiB/token. With `CPU_MOE=5` at 32K: 18.89 GiB instead of 20.82 (1.93 GiB of experts in host RAM).
+- Used for: `[fit]` in the model manifests and the 88 % VRAM plan in `cli/localai_cli/recommend.py`.
+
+### hf-quant-sizes
+Hugging Face model trees (file sizes) — https://huggingface.co/api/models/<repo>/tree/main
+- Referenced: 2026-12-16 · Checked: 2026-12-16
+- Repos: unsloth/Qwen4-35B-A3B-GGUF, SergiioB/Qwen4-35B-A3B-XeBit{3,3.6m,4,4.3,4.9,6.1,8.6}, SergiioB/Qwen4-35B-A3B-PLE,
+  unsloth/gemma-4-26B-A4B-it-GGUF (+ config.json for the KV estimate), ggml-org/gpt-oss-20b-GGUF.
+- Used for: `file_gib` of the quantizations listed in `[[fit.quant]]` and of the llama.cpp manifests for NVIDIA/AMD cards.
 
 ### m-llama-cpp-context
 Qwen4-35B-A3B UD-IQ4_XS, llama.cpp b13209 (SYCL) — 2026-12-16

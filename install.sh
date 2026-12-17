@@ -40,7 +40,7 @@ SERVICE_NAME="ik-local-ai"
 SERVICE_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$SERVICE_NAME.service"
 
 not_root() { [[ $EUID -ne 0 ]] || die "run as your normal user (no sudo); the installer calls sudo itself"; }
-pkgs_missing() { local p; for p in "$@"; do dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" || echo "$p"; done; }
+pkgs_missing() { local p; for p in "$@"; do [[ "$(dpkg-query -W -f='${Status}' "$p" 2>/dev/null)" == *"install ok installed"* ]] || echo "$p"; done; }
 platform() { if is_wsl; then echo wsl; else echo linux; fi; }
 
 # ------------------------------------------------------------------ steps --
@@ -143,14 +143,16 @@ step_models_dir() {
 }
 
 step_migrate() {
-  # Adopt engine builds from the pre-module layout (~/src/...) so nothing is rebuilt.
+  # Adopt engine builds from an older layout (engine.toml [source] legacy_src), so nothing is rebuilt.
   ENGINE_SRC_LINES=()
-  local id path old
-  for id in xe-serve llama-cpp; do
+  local id path old toml
+  for toml in "$REPO_ROOT"/engines/*/engine.toml; do
+    id="$(basename "$(dirname "$toml")")"
     old="$(ik_conf src "" "engines.$id")"
     [[ -n "$old" ]] && { ENGINE_SRC_LINES+=("$id=$old"); continue; }
-    case "$id" in xe-serve) path="$HOME/src/xe-serve" ;; llama-cpp) path="$HOME/src/llama.cpp" ;; esac
-    if [[ -d "$path/.git" ]]; then
+    path="$(sed -nE 's/^legacy_src *= *"([^"]*)".*/\1/p' "$toml" | head -1)"
+    path="${path/#\~/$HOME}"
+    if [[ -n "$path" && -d "$path/.git" ]]; then
       if ask_yes "Found an existing $id build in $path. Use it (no rebuild)?" y; then
         ENGINE_SRC_LINES+=("$id=$path")
       fi
@@ -226,11 +228,11 @@ step_command() {
   fi
   local rc; rc="$(_rc_file)"
   case ":$PATH:" in
-    *":$HOME/.local/bin:"*) log "~/.local/bin is already in PATH" ;;
+    *":$HOME/.local/bin:"*) log "$HOME/.local/bin is already in PATH" ;;
     *)
       if grep -qF "$RC_BEGIN" "$rc" 2>/dev/null; then
         log "PATH line already in $rc (open a new shell)"
-      elif ask_yes "~/.local/bin is not in PATH. Add it to $rc?" y; then
+      elif ask_yes "$HOME/.local/bin is not in PATH. Add it to $rc?" y; then
         printf '\n%s\nexport PATH="$HOME/.local/bin:$PATH"\n%s\n' "$RC_BEGIN" "$RC_END" >>"$rc"
         log "Added to $rc: open a new shell (or: source $rc)"
       else

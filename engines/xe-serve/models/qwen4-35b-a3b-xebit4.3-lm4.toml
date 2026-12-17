@@ -29,3 +29,14 @@ include = ["ngram_lm4_row128.bin"]
 MODEL_DIR = "{models}/Qwen4-35B-A3B-XeBit4.3"
 PLE_DIR   = "{models}/Qwen4-35B-A3B-PLE"
 PLE_FILE  = "ngram_lm4_row128.bin"
+
+# Memory model for Recommended (format: engines/README.md). VRAM = gpu_gib + kv_kib_per_token x context;
+# gpu_gib and kv_kib_per_token measured on an Arc Pro B60 [ref: m-fit-calibration].
+[fit]
+label            = "XeBit4.3+LM4"      # with the 4-bit n-gram table
+gpu_gib          = 17.87
+file_gib         = 19.04
+host_gib         = 9.54      # 4-bit (LM4) n-gram table
+kv_kib_per_token = 20
+max_context      = 262144
+layers           = 40

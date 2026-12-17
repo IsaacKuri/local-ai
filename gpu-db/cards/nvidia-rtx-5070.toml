@@ -1,0 +1,11 @@
+# gpu-db/cards/nvidia-rtx-5070.toml — card header (see _template.toml). Specs from the vendor;
+# PCI ids from pci.ids [ref: pci-ids]. Presets for it are estimates until verified = true.
+
+[card]
+name          = "NVIDIA GeForce RTX 5070"
+vendor        = "nvidia"
+archs         = ["sm_120"]
+pci_ids       = ["10de:2c09", "10de:2f04"]
+vram_gib      = 12
+bandwidth_gbs = 672
+verified      = false

@@ -1,1 +1,28 @@
-# engines/strata/deps.toml — none yet (scaffold). Strata releases are self-contained AppImages.
+# engines/strata/deps.toml — Strata's engines bundle their CUDA / HIP / oneAPI runtimes, so only
+# the GPU driver is needed (format: engines/README.md).
+
+[[dep]]
+id        = "nvidia-driver"
+name      = "NVIDIA driver (CUDA 12 or 13 capable)"
+vendors   = ["nvidia"]
+archs     = ["*"]
+platforms = ["wsl", "linux"]
+sudo      = false
+notes     = "On WSL the driver is the Windows one; nothing is installed inside WSL. RTX 50 needs a driver with CUDA 13 (R580 or newer)."
+
+[[dep]]
+id        = "amdgpu-kfd"
+name      = "AMD amdgpu kernel driver (/dev/kfd) + render group"
+vendors   = ["amd"]
+archs     = ["*"]
+platforms = ["linux"]
+sudo      = false
+notes     = "Strata's HIP engines carry the ROCm runtime; the kernel driver is part of Linux."
+
+[[dep]]
+id        = "intel-gpu-runtime"
+name      = "Intel GPU compute runtime (Level Zero, OpenCL) + render group"
+vendors   = ["intel"]
+archs     = ["*"]
+platforms = ["linux", "wsl"]
+sudo      = true

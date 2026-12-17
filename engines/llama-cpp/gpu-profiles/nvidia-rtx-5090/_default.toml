@@ -1,0 +1,40 @@
+# engines/llama-cpp/gpu-profiles/nvidia-rtx-5090/_default.toml — presets for 32 GB NVIDIA cards.
+# ESTIMATES: not yet measured on these cards (memory from the model manifests' [fit]); the
+# card header stays verified = false until a preset was started and measured (AGENTS.md).
+# Titles are built from data; `name` is what the preset is for (format: engines/README.md).
+
+[profile]
+default_preset = "llama-agent"
+cards = []   # same memory class: these cards use these presets too
+
+[[preset]]
+id          = "llama-agent"
+name        = "Agent"
+model       = "qwen4-35b-a3b-ud-q4_k_xl"
+description = "Qwen4 dynamic 4-bit (closer to the full model), Q8_0 engram table in host RAM, MTP depth 2."
+env         = { CTX = "131072", PARALLEL = "1" }
+uses        = ["agents", "coding", "reasoning", "vision"]
+
+[[preset]]
+id          = "llama-long"
+name        = "Long context"
+model       = "qwen4-35b-a3b-ud-q4_k_xl"
+description = "Qwen4's full 256K window; MTP off."
+env         = { CTX = "262144", PARALLEL = "1", MTP = "0" }
+uses        = ["long-context", "agents"]
+
+[[preset]]
+id          = "llama-gemma"
+name        = "Gemma · vision"
+model       = "gemma-4-26b-a4b-ud-q4_k_xl"
+description = "Gemma-4 with its full 256K window and images."
+env         = { CTX = "262144", PARALLEL = "1" }
+uses        = ["chat", "long-context", "vision"]
+
+[[preset]]
+id          = "llama-gptoss"
+name        = "Fast agents"
+model       = "gpt-oss-20b-mxfp4"
+description = "Small MoE in native MXFP4 with four parallel requests for subagents."
+env         = { CTX = "131072", PARALLEL = "4" }
+uses        = ["agents", "coding", "parallel"]

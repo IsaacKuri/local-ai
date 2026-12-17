@@ -7,3 +7,33 @@
 8086	56??	acm-g10	xe-hpg-alchemist	discrete
 8086	7d??	xe-lpg	xe-lpg	integrated
 8086	64??	xe-lpg	xe-lpg	integrated
+# NVIDIA: device-id ranges per generation (pci.ids); nvidia-smi's compute capability wins when available
+10de	1e??	sm_75	turing	discrete
+10de	1f??	sm_75	turing	discrete
+10de	21??	sm_75	turing	discrete
+10de	22??	sm_86	ampere	discrete
+10de	24??	sm_86	ampere	discrete
+10de	25??	sm_86	ampere	discrete
+10de	26??	sm_89	ada	discrete
+10de	27??	sm_89	ada	discrete
+10de	28??	sm_89	ada	discrete
+10de	2b??	sm_120	blackwell	discrete
+10de	2c??	sm_120	blackwell	discrete
+10de	2d??	sm_120	blackwell	discrete
+10de	2f??	sm_120	blackwell	discrete
+10de	2e12	sm_121	blackwell	integrated
+# AMD: Navi chips (pci.ids); rocminfo's gfx name wins when available
+1002	73a?	gfx1030	rdna2	discrete
+1002	73b?	gfx1030	rdna2	discrete
+1002	73d?	gfx1031	rdna2	discrete
+1002	73e?	gfx1032	rdna2	discrete
+1002	73f?	gfx1032	rdna2	discrete
+1002	744?	gfx1100	rdna3	discrete
+1002	745?	gfx1100	rdna3	discrete
+1002	747?	gfx1101	rdna3	discrete
+1002	748?	gfx1102	rdna3	discrete
+1002	7550	gfx1201	rdna4	discrete
+1002	7551	gfx1201	rdna4	discrete
+1002	7590	gfx1200	rdna4	discrete
+1002	1586	gfx1151	rdna3.5	integrated
+1002	150e	gfx1150	rdna3.5	integrated

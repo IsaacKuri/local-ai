@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # lib/deps.sh — system dependencies shared by engine modules.
 # Sourced by engines/*/helpers/deps.sh, which map the ids in their deps.toml
 # to these functions:   dep_<id>_check | dep_<id>_install | dep_<id>_remove
@@ -13,7 +14,7 @@ ONEAPI_KEY=/usr/share/keyrings/oneapi-archive-keyring.gpg
 
 BUILD_PKGS=(build-essential cmake git curl libssl-dev)
 INTEL_GPU_PKGS=(ocl-icd-libopencl1 intel-opencl-icd libze1 libze-intel-gpu1 libze-dev clinfo)
-OCLOC_PKGS=(intel-ocloc)   # offline kernel compiler: ahead-of-time GPU kernels (llama.cpp SYCL)
+OCLOC_PKGS=(intel-ocloc)   # offline kernel compiler: ahead-of-time GPU kernels for SYCL builds
 ONEAPI_PKGS=("intel-oneapi-compiler-dpcpp-cpp-$ONEAPI_VER" "intel-oneapi-mkl-devel-$ONEAPI_VER"
              "intel-oneapi-dnnl-devel-$ONEDNN_VER" intel-oneapi-libdpstd-devel intel-oneapi-tbb-devel)
 CUDA_PKGS=(nvidia-cuda-toolkit)
@@ -82,13 +83,55 @@ dep_oneapi_remove() {
 }
 
 # ------------------------------------------------------------ NVIDIA CUDA --
-# On WSL the driver comes from Windows; only the toolkit (nvcc) is installed here.
+# On WSL the driver comes from Windows; only the toolkit (nvcc) is installed here. Only needed to
+# build llama.cpp from source (INSTALL_METHOD=source); the prebuilt release bundles the runtime.
 dep_cuda_toolkit_check() {
   command -v nvcc >/dev/null && { echo "installed ($(nvcc --version | grep -o 'release [0-9.]*'))"; return 0; }
   echo "missing: nvcc (CUDA toolkit)"; return 1
 }
 dep_cuda_toolkit_install() { apt_install "${CUDA_PKGS[@]}"; }
 dep_cuda_toolkit_remove()  { apt_purge_installed "${CUDA_PKGS[@]}"; }
+
+# ----------------------------------------------------------- NVIDIA driver --
+# Check only: on WSL the driver is the Windows one (nvidia-smi in /usr/lib/wsl/lib); a Linux driver
+# must never be installed inside WSL. Native Linux: Ubuntu's `ubuntu-drivers` picks the package.
+_nvidia_smi() { command -v nvidia-smi 2>/dev/null || { [[ -x /usr/lib/wsl/lib/nvidia-smi ]] && echo /usr/lib/wsl/lib/nvidia-smi; }; }
+dep_nvidia_driver_check() {
+  local smi v; smi="$(_nvidia_smi)"
+  [[ -n "$smi" ]] || { echo "missing: nvidia-smi (no NVIDIA driver visible)"; return 1; }
+  v="$("$smi" 2>/dev/null | sed -n 's/.*Driver Version: *\([0-9.]*\).*CUDA Version: *\([0-9.]*\).*/driver \1, CUDA \2/p' | head -1)"
+  [[ -n "$v" ]] || { echo "nvidia-smi found but no GPU answered"; return 1; }
+  echo "installed ($v)"
+}
+dep_nvidia_driver_install() {
+  if is_wsl; then
+    warn "Under WSL the NVIDIA driver comes from Windows: install or update it there (nvidia.com/drivers),"
+    warn "then run 'wsl --shutdown' from Windows. Never install a Linux NVIDIA driver inside WSL."
+    return 1
+  fi
+  not_root; sudo apt-get update && sudo apt-get install -y ubuntu-drivers-common && sudo ubuntu-drivers install
+  warn "Reboot to load the driver."
+}
+dep_nvidia_driver_remove() { warn "Remove the NVIDIA driver with your distribution's tools (not done here)."; }
+
+# --------------------------------------------------------- AMD kernel driver --
+dep_amdgpu_kfd_check() {
+  [[ -e /dev/kfd ]] || { echo "missing: /dev/kfd (amdgpu compute; WSL has none)"; return 1; }
+  id -nG | tr ' ' '\n' | grep -qx render || { echo "/dev/kfd ok, but $USER is not in the 'render' group"; return 1; }
+  echo "installed (/dev/kfd, render group)"
+}
+dep_amdgpu_kfd_install() {
+  is_wsl && { warn "WSL has no /dev/kfd: AMD compute under WSL needs AMD's ROCm for WSL (dependency 'rocm')."; return 1; }
+  not_root; log "Adding $USER to render + video groups"; sudo usermod -aG render,video "$USER"
+  warn "Group changes apply to new logins."
+}
+dep_amdgpu_kfd_remove() { log "Nothing to remove (part of the kernel)."; }
+
+# ---------------------------------------------------------- Vulkan runtime --
+VULKAN_PKGS=(libvulkan1 mesa-vulkan-drivers vulkan-tools)
+dep_vulkan_check()   { _pkgs_check "vulkan $(pkg_ver libvulkan1)" "${VULKAN_PKGS[@]}"; }
+dep_vulkan_install() { apt_install "${VULKAN_PKGS[@]}"; }
+dep_vulkan_remove()  { apt_purge_installed vulkan-tools; }
 
 # --------------------------------------------------------------- AMD ROCm --
 dep_rocm_check() {
@@ -97,7 +140,13 @@ dep_rocm_check() {
 }
 dep_rocm_install() {
   warn "ROCm needs AMD's own installer (amdgpu-install); it is not automated yet."
-  echo "See https://rocm.docs.amd.com/projects/install-on-linux/en/latest/ (WSL: 'ROCm on WSL')."
+  if is_wsl; then
+    echo "WSL: install AMD Adrenalin for WSL on Windows, then AMD's ROCm-for-WSL packages in Ubuntu"
+    echo "(RDNA3/RDNA4 only): https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/install/installrad/wsl/install-radeon.html"
+  else
+    echo "Linux: https://rocm.docs.amd.com/projects/install-on-linux/en/latest/ (amdgpu-install --usecase=rocm)."
+    echo "Engines that ship a prebuilt ROCm build bundle its runtime; only source builds need this."
+  fi
   return 1
 }
 dep_rocm_remove() { warn "Remove ROCm with: sudo amdgpu-install --uninstall"; }

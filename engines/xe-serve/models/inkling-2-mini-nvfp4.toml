@@ -29,3 +29,14 @@ include = ["*"]
 
 [env]     # passed to helpers/engine.sh serve
 MODEL_DIR = "{models}/Inkling-2-Mini"
+
+# Memory model for Recommended (format: engines/README.md). VRAM = gpu_gib + kv_kib_per_token x context;
+# gpu_gib and kv_kib_per_token measured on an Arc Pro B60 [ref: m-fit-calibration].
+[fit]
+gpu_gib          = 17.85     # 19.85 GiB at 64K minus its KV (DSpark adds ~1 GiB)
+file_gib         = 18.19     # model file (mtp.safetensors loads only with DSpark)
+host_gib         = 0
+kv_kib_per_token = 32        # 4 global layers x 8 KV heads x 128 x K,V x bf16, each visited twice
+max_context      = 262144    # the model allows 1M (model_max_length); capped at the longest window xe-serve has run here
+layers           = 24
+uses             = ["reasoning", "chat", "coding"]

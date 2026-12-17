@@ -3,15 +3,28 @@
 [engine]
 id          = "llama-cpp"
 name        = "llama.cpp"
-summary     = "General-purpose GGUF engine: SYCL on Intel, CUDA on NVIDIA, HIP on AMD"
+summary     = "General-purpose GGUF engine: SYCL on Intel, CUDA on NVIDIA, HIP on AMD, Vulkan anywhere"
 homepage    = "https://github.com/ggml-org/llama.cpp"
 helper      = "helpers/engine.sh"
 deps_helper = "helpers/deps.sh"
-metrics     = "llama.cpp"
 health      = "/health"
 default_port = 8080
 priority    = 5
 default_src = "{data}/engines/llama-cpp/src"
+cpu_offload = "CPU_MOE"     # env var: MoE layers whose experts stay in host RAM (models that don't fit the GPU)
+
+# Live statistics: llama-server's Prometheus names (needs --metrics) for the dashboard's keys.
+[metrics]
+path = "/metrics"
+live_tokens     = "llamacpp:tokens_predicted_total"
+gen_tokens      = "llamacpp:tokens_predicted_total"
+decode_tokens   = "llamacpp:tokens_predicted_total"
+decode_seconds  = "llamacpp:tokens_predicted_seconds_total"
+prefill_tokens  = "llamacpp:prompt_tokens_total"
+prefill_seconds = "llamacpp:prompt_seconds_total"
+prompt_tokens   = "llamacpp:prompt_tokens_total"
+running         = "llamacpp:requests_processing"
+waiting         = "llamacpp:requests_deferred"
 
 [provider]                        # how presets appear in ik-local-ai's /v1/models
 context_env     = "CTX"            # env var with the per-request context length
@@ -24,10 +37,16 @@ reasoning_efforts = ["none", "low", "high", "xhigh"]   # low -> high; requests a
 live_caps       = "/props"          # refines reasoning_efforts once a model is loaded
 live_efforts    = "chat_template_caps.reasoning_effort_levels"
 
+[fit]                             # memory estimates (Recommended, preset details)
+context_per_slot = true            # CTX is per slot: the KV cache holds CTX x PARALLEL tokens
+kv_env   = "KV_TYPE"
+kv_scale = { q8_0 = 1.0, f16 = 1.88, bf16 = 1.88, q4_0 = 0.53 }   # relative to the q8_0 default
+
 [source]
+legacy_src  = "~/src/llama.cpp"     # where earlier versions of this repo built it; install.sh offers to adopt it
 github      = "ggml-org/llama.cpp"
 prereleases = true          # every llama.cpp build (bNNNNN) is published as a prerelease
-build_time  = "10-25 min (SYCL), 5-15 min (CUDA)"
+build_time  = "download ~250-700 MB (prebuilt CUDA, ROCm, Vulkan); 10-25 min build (SYCL, HIP under WSL)"
 
 [[support]]
 vendor = "intel"
@@ -39,19 +58,21 @@ notes  = "SYCL backend, tested on Arc Pro B60 under WSL2 (~44 tok/s decode, 1.0-
 vendor = "intel"
 archs  = ["acm-g10", "acm-g11"]
 status = "experimental"
-notes  = "SYCL works on Alchemist upstream; no preset tuned or tested here."
+notes  = "SYCL works on Alchemist upstream; no preset tuned or tested by the maintainers yet."
 
 [[support]]
 vendor = "nvidia"
-archs  = ["*"]
+archs  = ["sm_75", "sm_86", "sm_89", "sm_120", "sm_121"]
 status = "experimental"
-notes  = "CUDA backend builds per arch (sm_XX); not tested by this project yet."
+notes  = """CUDA backend from llama.cpp's prebuilt Ubuntu release (runtime bundled; only the driver is
+needed, the Windows one under WSL). Presets are estimates until measured on a card."""
 
 [[support]]
 vendor = "amd"
-archs  = ["*"]
+archs  = ["gfx1030", "gfx1031", "gfx1032", "gfx1100", "gfx1101", "gfx1102", "gfx1150", "gfx1151", "gfx1200", "gfx1201"]
 status = "experimental"
-notes  = "HIP backend; ROCm must be installed with AMD's installer. Not tested here."
+notes  = """HIP backend: llama.cpp's prebuilt ROCm release on native Linux; under WSL a source build
+against AMD's ROCm for WSL (RDNA3/RDNA4). BACKEND=vulkan is the fallback. Presets are estimates."""
 
 [[support]]
 vendor = "*"

@@ -28,14 +28,16 @@ engines/<id>/
 |---|---|
 | `[engine] id, name, summary, homepage` | Identity, as shown in the UI. |
 | `helper`, `deps_helper` | Paths to the two helper scripts, relative to the module. |
-| `metrics` | `/metrics` parser in the CLI: `xe-serve`, `llama.cpp` or `none`. |
+| `[metrics] path` + names | Live statistics: where the Prometheus text is (default `/metrics`) and the engine's metric name for each dashboard key (`live_tokens`, `gen_tokens`, `decode_tokens`, `decode_seconds`, `prefill_tokens`, `prefill_seconds`, `prompt_tokens`, `cached_tokens`, `running`, `waiting`, `drafted`, `accepted`, `failed`). Leave out what the engine lacks; no `[metrics]` = no live statistics. |
 | `health` | Path polled until the server is ready. |
 | `default_port` | The engine's public port. With the CLI, the wake proxy listens here and the engine on port + 1. |
 | `default_src` | Where `install` clones and builds. `{data}` is `~/.local/share/ik-local-ai`. Users can override it per engine in `config.toml`. |
+| `[source] legacy_src` | Optional: where an older layout put this engine's checkout; `install.sh` offers to reuse it instead of rebuilding. |
 | `priority` | Preferred engine when several fit the GPU (higher wins). |
 | `scaffold` | `true` means listed but not installable or runnable. |
 | `[provider] context_env`, `context_default`, `slots_env` | How presets show up in the model provider's `/v1/models`: the env var holding the per-request context length (fallback `context_default`) and the parallel slot count. |
 | `[provider] features` | What the engine's HTTP server does, as verified through the provider: `chat`, `completions`, `responses`, `messages`, `count_tokens`, `tokenize`, `tools`, `json_schema`, `json_object`, `logprobs`, `reasoning`, `min_p`, `repeat_penalty`, `embeddings`, `rerank`. Endpoints and capabilities the engine lacks are refused or not advertised. |
+| `[provider] served_model` | `true` when the engine answers only to its own model name (Strata): the provider reads it from the engine's `/v1/models` and rewrites `model` before forwarding. |
 | `[provider] reasoning_efforts`, `live_caps`, `live_efforts` | The `reasoning_effort` values the engine accepts (low → high, plus its "off" word). `live_caps` is a GET path whose JSON has the live list at the dotted key `live_efforts`, read once a model is loaded. Requests are mapped onto these levels. |
 | `[source] github` | `owner/repo`. Its releases are the versions users can install or roll back to; release notes are the changelog. |
 | `prereleases` | Also offer prereleases (llama.cpp publishes every build as one). |
@@ -122,10 +124,10 @@ verified = true
 default_preset = "xe-agents"
 
 [[preset]]
-id = "xe-agents"               # unique across all engines (--preset <id>)
-name = "Agents · 4 slots · 128K"
+id = "xe-agents"               # unique per card (--preset <id> picks the selected GPU's)
+name = "Agents"                # what the preset is for; the title is built from data
 model = "qwen4-35b-a3b-xebit4.3"
-description = "…"
+description = "MTP depth 3; prefill is sliced so subagents keep decoding."   # only what is specific to it
 env = { MAX_SEQ = "131072", MAX_CONCURRENT = "4" }
 # optional, measured on this card (single stream); used by Recommended and Safeguards
 decode_tps  = 104
@@ -133,7 +135,27 @@ prefill_tps = 4800
 uses        = ["agents", "coding", "parallel"]   # agents coding chat reasoning long-context vision parallel
 ```
 
+- **Titles** are the same for every preset, built from data:
+  `<model> · <context> · <quant> · <slots>`, e.g. `Qwen4-35B-A3B · 128K · XeBit4.3+INT8 · 4 slots`
+  (context from the engine's `context_env`, quant from the manifest's `quant` or `[fit] label`,
+  slots from `slots_env`). The UI and the model provider show this title; `name` is shown
+  as the preset's purpose. If two presets of one card get the same title, `name` is appended.
+- **Description standard:** one to three sentences about **this preset only**: why its
+  settings, what it is good for, measurements that have no field (e.g. total speed with 4
+  chats). Don't repeat what is generated from data: capabilities (tool calling, reasoning,
+  vision, JSON mode, from the manifest and engine), context and slots, memory and whether it
+  fits comfortably (`vram_gib` or the manifest's `[fit]`), speed (`decode_tps`,
+  `prefill_tps`) and where the weights come from (`[[source]]` or `origin`).
+- **Comfortable fit:** a curated preset should stay within 88 % of the card's VRAM
+  (measured `vram_gib`, else the `[fit]` estimate). One that goes over is flagged in the
+  UI; keep it only as an explicit long-context variant and say so in its description.
 - **Matching:** the selected GPU's card id (`profile` in gpus.toml) first, then an exact PCI id, then vendor + arch.
+  Among equal matches the largest `vram_gib` class that fits the GPU wins (an unknown 20 GB card
+  gets the 16 GB presets, never the 24 GB ones).
+- **Memory classes:** `[profile] cards = ["nvidia-rtx-3090", ...]` lets one profile folder serve
+  several cards of the same memory; each listed card needs its header in `gpu-db/cards/`. The NVIDIA
+  and AMD profiles are classes (12/16/24/32 GB) and their presets are *estimates*: no `vram_gib` or
+  speeds until measured ([TESTING-GPUS.md](TESTING-GPUS.md)).
 - **Overrides:** `_custom.toml` has the same format (`[profile]` optional). A preset with the same `id` replaces the default; a new `id` adds a preset.
 - **Editing:** the UI creates the file from a copy of the default preset (Engines → Customize presets).
 - **Curated profiles:** these are meant to move to their own repository; only the `_default.toml` files would come from there.
@@ -167,11 +189,51 @@ include = ["*"]                # globs on repo paths
 
 [env]                          # passed to serve; {models} = models folder
 MODEL_DIR = "{models}/Qwen4-35B-A3B-XeBit4.3"
+
+# origin = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF"   # where the weights come from, for
+#                               method = "helper" manifests (otherwise taken from [[source]])
+
+[fit]                          # memory model for Recommended: VRAM = gpu_gib + kv_kib_per_token x context
+gpu_gib          = 17.87       # VRAM the engine uses before any context (measure it: see below)
+file_gib         = 19.04       # this quant's files that go on the GPU (overhead = gpu_gib - file_gib)
+host_gib         = 19.37       # what stays in host RAM (n-gram/engram tables, CPU-side embeddings)
+kv_kib_per_token = 20          # KV cache per token, one sequence, the engine's default KV type
+max_context      = 262144      # model / engine limit
+layers           = 40          # for offload advice on engines with cpu_offload
+uses             = ["agents", "coding", "chat", "reasoning", "long-context", "vision", "parallel"]
+# label = "XeBit4.3 + INT8 table"   # when two manifests of a family share `quant`
+
+[[fit.quant]]                  # other published quantizations for this engine (no manifest yet)
+name     = "XeBit4.9"
+file_gib = 21.54               # GPU files; the overhead above is added
+repo     = "SergiioB/Qwen4-35B-A3B-XeBit4.9"
 ```
 
+- **`[fit]`:** measure `gpu_gib` and `kv_kib_per_token` by loading the model at two
+  context lengths and fitting a line to the VRAM in use (the engine's log, or the
+  Windows GPU counters on WSL), and add the measurement to `REFERENCES.MD`. Without
+  `[fit]` a model is listed as *Doesn't fit* with "no memory data".
+- **Engines that can keep weights in host RAM** name the env var in `engine.toml`
+  (`[engine] cpu_offload = "CPU_MOE"`); Recommended then suggests a value for
+  models that only partially fit.
+- **Engine `[fit]`** (in `engine.toml`): `context_per_slot` (the context setting is per
+  slot, so the KV cache holds context x slots), `kv_env` (the env var choosing the KV
+  type) and `kv_scale` (KV size per type, relative to the default). Preset memory
+  estimates use them. `adaptive = true` (Strata) means the engine sizes its expert cache
+  to the card: a model fits when VRAM covers its `[fit]` minimum (`file_gib` +
+  `overhead_gib`) and host RAM holds `host_gib`.
+- **Not measured yet:** leave out `gpu_gib` and give `overhead_gib` (compute buffers etc.,
+  default 0.75) and a `kv_kib_per_token` estimate (2 × full-attention layers × KV heads ×
+  head dim × bytes per element, from `config.json`); the UI marks the numbers *estimated*.
+- **`vendors`** (`[model]`): the GPU makes this model runs on with this engine (Strata's
+  Qwen3.6 and Inkling families: `["nvidia", "amd"]`); empty = all.
+- **llama.cpp, any GGUF:** `[env] MODEL_FILE` (the first shard of a split GGUF) and
+  `MMPROJ_FILE` (vision projector), downloaded with `method = "hf"`. Sampling then comes
+  from the GGUF (`SAMPLING=model`); extra flags go in `EXTRA_ARGS`. Without `MODEL_FILE` the
+  helper serves its Qwen4 model (engram table, MTP, Qwen sampling).
 - **`hf` download:** files come from Hugging Face. Downloads resume and are size-checked; Verify also checks the sha256 against Hugging Face's LFS hash.
 - **`helper` method:** for models that need post-processing (llama.cpp's engram table). List what they occupy in `paths = [...]`.
-- **Model provider:** `family` names the base model in `/v1/models` (ids like `qwen4-35b-a3b-xe-agents`, names like `Qwen4-35B-A3B · Agents · …`); without it, the part of `name` before ` · ` is used. `vision` lists the files that make image input work (a vision tower, an `mmproj`); the model is advertised as `text+image` only when all of them exist and the preset doesn't set `VISION=0`.
+- **Model provider:** `family` names the base model in `/v1/models` (ids like `qwen4-35b-a3b-128k-xebit4.3-int8-4slots`, the title as a slug; names are the preset titles, e.g. `Qwen4-35B-A3B · 128K · XeBit4.3+INT8 · 4 slots`); without it, the part of `name` before ` · ` is used. `vision` lists the files that make image input work (a vision tower, an `mmproj`); the model is advertised as `text+image` only when all of them exist and the preset doesn't set `VISION=0`.
 - **Per-model limits:** an engine runs several model families, and not every family gets every feature. `capabilities` says what *this model on this engine* does natively, `features_off` removes engine features, and `thinking = "always"` marks a model whose reasoning can't be switched off. The provider advertises exactly that and refuses the rest with a 400 before loading anything.
 - **Tools for every model:** when `capabilities` lacks `tools` (Inkling-2 on xe-serve), the provider does tool calling itself through the prompt (`tool_mode` `prompt`, see `cli/README.md`). Set `tool_mode = "prompt"` to use that even on an engine with native tools, or `tool_mode = "off"` to refuse tools for a model.
 - **Model-specific engine settings** go in `[env]` too (e.g. Gemma-4's `MAX_ALLOC_MB`, see below).

@@ -9,7 +9,7 @@ v1 (LM Studio 0.4+):  GET  /api/v1/models          models with loaded instances 
 v0 (older):           GET  /api/v0/models[/{id}]   POST /api/v0/chat/completions, /completions,
                       /embeddings (OpenAI bodies, forwarded like /v1/...)
 
-The model key is the provider's model id (e.g. `qwen4-35b-a3b-xe-agents`).
+The model key is the provider's model id (e.g. `qwen4-35b-a3b-128k-xebit4.3-int8-4slots`).
 """
 from __future__ import annotations
 

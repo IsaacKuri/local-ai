@@ -12,6 +12,7 @@ quant       = "UD-IQ4_XS"
 bits        = 4.25
 format      = "gguf"
 publisher   = "unsloth"
+origin      = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF"   # helper downloads (no [[source]])
 capabilities = ["tools", "reasoning"]  # vision is detected from `vision`
 description = """Unsloth's pick for 24 GB cards (~21 GB on the GPU) with the Q8_0
 engram table in host RAM (~22 GB), plus the vision projector (0.9 GB) for image input."""
@@ -26,3 +27,53 @@ vision      = ["{models}/Qwen4-35B-A3B-GGUF/mmproj/mmproj-F16.gguf"]   # image i
 MODEL_DIR = "{models}/Qwen4-35B-A3B-GGUF"
 QUANT     = "UD-IQ4_XS"
 ENGRAM    = "Q8_0"
+
+# Memory model for Recommended (format: engines/README.md). VRAM = gpu_gib + kv_kib_per_token x context;
+# gpu_gib and kv_kib_per_token measured on an Arc Pro B60 [ref: m-fit-calibration].
+[fit]
+gpu_gib          = 20.44     # 20.53 GiB at 16K, 20.81 at 64K, 20.99 at 96K (MTP off)
+file_gib         = 19.95     # first GGUF shard + vision projector
+host_gib         = 22        # Q8_0 engram table + per-layer token embeddings (mmap)
+kv_kib_per_token = 6         # measured slope with KV q8_0
+max_context      = 262144
+layers           = 40
+offload_share    = 0.78      # CPU_MOE=5 freed 1.93 GiB of VRAM (experts only)
+uses             = ["agents", "coding", "chat", "reasoning", "vision"]
+
+# Other Unsloth quantizations (no manifest yet; estimated from file sizes [ref: hf-quant-sizes]: first shard + projector).
+[[fit.quant]]
+name = "UD-IQ2_M"
+file_gib = 14.90
+repo = "unsloth/Qwen4-35B-A3B-GGUF"
+[[fit.quant]]
+name = "UD-Q3_K_XL"
+file_gib = 18.87
+repo = "unsloth/Qwen4-35B-A3B-GGUF"
+[[fit.quant]]
+name = "UD-IQ4_NL"
+file_gib = 20.94
+repo = "unsloth/Qwen4-35B-A3B-GGUF"
+[[fit.quant]]
+name = "UD-Q4_K_M"
+file_gib = 22.88
+repo = "unsloth/Qwen4-35B-A3B-GGUF"
+[[fit.quant]]
+name = "UD-Q4_K_XL"
+file_gib = 23.86
+repo = "unsloth/Qwen4-35B-A3B-GGUF"
+[[fit.quant]]
+name = "UD-Q5_K_M"
+file_gib = 26.00
+repo = "unsloth/Qwen4-35B-A3B-GGUF"
+[[fit.quant]]
+name = "UD-Q6_K"
+file_gib = 28.02
+repo = "unsloth/Qwen4-35B-A3B-GGUF"
+[[fit.quant]]
+name = "Q8_0"
+file_gib = 36.44
+repo = "unsloth/Qwen4-35B-A3B-GGUF"
+[[fit.quant]]
+name = "BF16"
+file_gib = 67.75
+repo = "unsloth/Qwen4-35B-A3B-GGUF"

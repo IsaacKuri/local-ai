@@ -19,35 +19,10 @@ from .server import _bind_to_parent
 
 HISTORY = 180  # samples kept per series (1 per second -> 3 minutes)
 
-# metric name per engine flavour: logical key -> prometheus name
-METRIC_NAMES = {
-    "xe-serve": {
-        "live_tokens": "xe_serve_live_generation_tokens_total",
-        "gen_tokens": "xe_serve_generation_tokens_total",
-        "decode_tokens": "xe_serve_decode_tokens_total",
-        "decode_seconds": "xe_serve_decode_seconds_total",
-        "prefill_tokens": "xe_serve_prefill_tokens_total",
-        "prefill_seconds": "xe_serve_prefill_seconds_total",
-        "prompt_tokens": "xe_serve_prompt_tokens_total",
-        "cached_tokens": "xe_serve_cached_tokens_total",
-        "running": "xe_serve_num_requests_running",
-        "waiting": "xe_serve_num_requests_waiting",
-        "drafted": "xe_serve_spec_drafted_tokens_total",
-        "accepted": "xe_serve_spec_accepted_tokens_total",
-        "failed": "xe_serve_requests_failed_total",
-    },
-    "llama.cpp": {
-        "live_tokens": "llamacpp:tokens_predicted_total",
-        "gen_tokens": "llamacpp:tokens_predicted_total",
-        "decode_tokens": "llamacpp:tokens_predicted_total",
-        "decode_seconds": "llamacpp:tokens_predicted_seconds_total",
-        "prefill_tokens": "llamacpp:prompt_tokens_total",
-        "prefill_seconds": "llamacpp:prompt_seconds_total",
-        "prompt_tokens": "llamacpp:prompt_tokens_total",
-        "running": "llamacpp:requests_processing",
-        "waiting": "llamacpp:requests_deferred",
-    },
-}
+# Logical metric keys an engine can map to its Prometheus names in engine.toml [metrics].
+METRIC_KEYS = ("live_tokens", "gen_tokens", "decode_tokens", "decode_seconds", "prefill_tokens",
+               "prefill_seconds", "prompt_tokens", "cached_tokens", "running", "waiting",
+               "drafted", "accepted", "failed")
 
 
 def parse_prometheus(text: str) -> dict[str, float]:
@@ -135,6 +110,7 @@ class Series:
 class WindowsGpuSampler:
     """Streams GPU counters from Windows (WSL only) via one long-lived
     powershell.exe running Get-Counter -Continuous; no per-sample spawn."""
+    label = "Windows GPU counters"
 
     # Get-Counter is called once per loop (not -Continuous) so the wildcard
     # instances are re-resolved every sample: GPU engine instances are per
@@ -214,6 +190,114 @@ while ($true) {
             self._proc.terminate()
 
 
+class NvidiaSmiSampler:
+    """VRAM in use and GPU % of the selected NVIDIA card from one long-lived `nvidia-smi -lms`
+    (works on native Linux and under WSL, where nvidia-smi is in /usr/lib/wsl/lib)."""
+    label = "nvidia-smi"
+
+    def __init__(self, pci: str = "") -> None:
+        self.vram_bytes: float | None = None
+        self.util: float | None = None
+        self.updated = 0.0
+        self._want = f"0x{pci.split(':')[-1].lower()}10de" if ":" in pci else ""
+        self._smi = shutil.which("nvidia-smi") or ("/usr/lib/wsl/lib/nvidia-smi"
+                                                     if Path("/usr/lib/wsl/lib/nvidia-smi").exists() else "")
+        self.available = bool(self._smi)
+        self._proc: subprocess.Popen | None = None
+        self._stopped = False
+
+    def start(self) -> None:
+        if self.available:
+            threading.Thread(target=self._supervise, daemon=True).start()
+
+    def _supervise(self) -> None:
+        while not self._stopped:
+            self._proc = subprocess.Popen(
+                [self._smi, "--query-gpu=pci.device_id,memory.used,utilization.gpu", "--format=csv,noheader,nounits",
+                 "-lms", "1000"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                text=True, bufsize=1, preexec_fn=_bind_to_parent)
+            assert self._proc.stdout
+            for line in self._proc.stdout:
+                self.parse(line)
+            if not self._stopped:
+                time.sleep(2)
+
+    def parse(self, line: str) -> None:
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 3 or (self._want and parts[0].lower() != self._want):
+            return
+        try:
+            self.vram_bytes = float(parts[1]) * 2**20
+            self.util = float(parts[2])
+        except ValueError:
+            return
+        self.updated = time.time()
+
+    def stop(self) -> None:
+        self._stopped = True
+        if self._proc and self._proc.poll() is None:
+            self._proc.terminate()
+
+
+class AmdSysfsSampler:
+    """VRAM in use and GPU % of the selected AMD card from amdgpu's sysfs files (native Linux)."""
+    label = "amdgpu sysfs"
+
+    def __init__(self, pci: str = "", root: str = "/sys/bus/pci/devices") -> None:
+        self.vram_bytes: float | None = None
+        self.util: float | None = None
+        self.updated = 0.0
+        self._dev: Path | None = None
+        want = pci.split(":")[-1].lower() if ":" in pci else ""
+        for d in sorted(Path(root).glob("*")) if Path(root).is_dir() else []:
+            try:
+                if (d / "vendor").read_text().strip() == "0x1002" and (d / "mem_info_vram_used").exists() \
+                        and (not want or (d / "device").read_text().strip() == f"0x{want}"):
+                    self._dev = d
+                    break
+            except OSError:
+                continue
+        self.available = self._dev is not None
+        self._stopped = False
+
+    def start(self) -> None:
+        if self.available:
+            threading.Thread(target=self._loop, daemon=True).start()
+
+    def sample(self) -> None:
+        assert self._dev
+        try:
+            self.vram_bytes = float((self._dev / "mem_info_vram_used").read_text())
+            busy = self._dev / "gpu_busy_percent"
+            self.util = float(busy.read_text()) if busy.exists() else None
+            self.updated = time.time()
+        except (OSError, ValueError):
+            pass
+
+    def _loop(self) -> None:
+        while not self._stopped:
+            self.sample()
+            time.sleep(1)
+
+    def stop(self) -> None:
+        self._stopped = True
+
+
+def gpu_sampler(gpu=None):
+    """The best live source for the selected GPU: nvidia-smi (NVIDIA), amdgpu sysfs (AMD, native
+    Linux), else Windows' GPU counters (WSL, any vendor)."""
+    vendor, pci = (gpu.vendor, gpu.pci) if gpu else ("", "")
+    if vendor == "nvidia":
+        s = NvidiaSmiSampler(pci)
+        if s.available:
+            return s
+    if vendor == "amd" and not is_wsl():
+        s = AmdSysfsSampler(pci)
+        if s.available:
+            return s
+    return WindowsGpuSampler()
+
+
 def _weighted(pairs) -> float | None:
     pairs = [(v, n) for v, n in pairs if v is not None and n > 0]
     tot = sum(n for _, n in pairs)
@@ -223,12 +307,12 @@ def _weighted(pairs) -> float | None:
 class StatsCollector:
     """Background thread sampling once a second."""
 
-    def __init__(self, manager, vram_total_gib: float = 0) -> None:
+    def __init__(self, manager, vram_total_gib: float = 0, gpu=None) -> None:
         self.manager = manager
         self.vram_total_gib = vram_total_gib
         self.snap = Snapshot()
         self.series = Series()
-        self.gpu = WindowsGpuSampler()
+        self.gpu = gpu_sampler(gpu)
         self._prev: dict[str, float] | None = None
         self._prev_t = 0.0
         self._prev_cpu: tuple[float, float] | None = None
@@ -257,7 +341,7 @@ class StatsCollector:
             return None
         if names.get("decode_tokens") != names.get("gen_tokens"):
             n = int(round(d.get("gen_tokens", 0) - d.get("decode_tokens", 0)))
-        else:            # llama.cpp has no per-request counter: assume one request per event
+        else:            # engines without a per-request counter: assume one request per event
             n = 1
         n = max(n, 1)
         pre_tok = d.get("prefill_tokens", 0.0)
@@ -331,10 +415,10 @@ class StatsCollector:
         else:
             self._prev_cpu = None
         # ---- engine metrics
-        names = METRIC_NAMES.get(st.engine.metrics if st.engine else "", {})
+        names = st.engine.metric_names if st.engine else {}
         if names and st.port and st.phase in ("ready", "external", "starting"):
             try:
-                with urllib.request.urlopen(f"http://{st.host}:{st.port}/metrics", timeout=1.5) as r:
+                with urllib.request.urlopen(f"http://{st.host}:{st.port}{st.engine.metrics_path}", timeout=1.5) as r:
                     raw = parse_prometheus(r.read().decode())
                 cur = {k: raw.get(v, 0.0) for k, v in names.items()}
                 s.metrics_ok = True
@@ -381,7 +465,7 @@ class StatsCollector:
         if self.gpu.available and time.time() - self.gpu.updated < 5 and self.gpu.vram_bytes is not None:
             s.vram_used_gib = self.gpu.vram_bytes / 2**30
             s.gpu_util = self.gpu.util
-            s.vram_source = "Windows GPU counters"
+            s.vram_source = self.gpu.label
         s.vram_total_gib = self.vram_total_gib or None
         self.snap = s
         se = self.series

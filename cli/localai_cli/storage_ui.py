@@ -1,0 +1,324 @@
+"""Models & storage view: sizes, what is downloaded, and delete / verify from the table.
+
+Enter on a row opens its actions (download, verify, delete, mark for a batch delete, show or hide
+models that aren't downloaded). The keys d / Delete, Space and a are shortcuts for the same actions.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from rich.text import Text
+from textual import work
+from textual.binding import Binding
+from textual.widgets import DataTable, Static
+
+from . import models as mdl
+from .screens import ConfirmScreen
+from .storage import StorageItem, collect, delete_other, human
+
+KIND_ORDER = {"model": 0, "other": 1, "engine": 2}
+
+
+class StorageTable(DataTable):
+    BINDINGS = [
+        Binding("d", "delete", "Delete"),
+        Binding("delete", "delete", "Delete", show=False),
+        Binding("space", "mark", "Mark"),
+        Binding("a", "toggle_all", "All / downloaded"),
+        Binding("v", "verify", "Verify", show=False),
+    ]
+
+    def action_delete(self) -> None:
+        self.app.storage_delete()
+
+    def action_mark(self) -> None:
+        self.app.storage_mark()
+
+    def action_toggle_all(self) -> None:
+        self.app.storage_toggle_all()
+
+    def action_verify(self) -> None:
+        self.app.storage_verify()
+
+
+class StorageMixin:
+    """Mixed into the app; needs self.ctx, self.manager, self.jobs, self.storage, self.screen."""
+
+    storage_show_all = False
+
+    def _storage_init(self) -> None:
+        self.storage_marked: set[str] = set()
+        self.storage_rows: list[StorageItem] = []
+
+    # ------------------------------------------------------------- scan --
+    def refresh_storage(self, force: bool = False) -> None:
+        if self._storage_busy or (self.storage is not None and not force):
+            return
+        self._storage_busy = True
+        scr = self._storage_screen()
+        if scr:
+            scr.query_one("#storage-summary", Static).update(Text("Scanning model folders…", style="yellow"))
+        self._scan_storage()
+
+    @work(thread=True, exclusive=True, group="storage")
+    def _scan_storage(self) -> None:
+        try:
+            rep = collect(self.ctx)
+        finally:
+            self._storage_busy = False
+        self._on_ui(self._show_storage, rep)
+
+    def _storage_screen(self):
+        from .app import MainScreen
+        return self.screen if isinstance(self.screen, MainScreen) else None
+
+    def _visible(self, rep) -> list[StorageItem]:
+        rows = [i for i in rep.items if self.storage_show_all or i.kind != "model" or i.size]
+        rows = [i for i in rows if i.kind != "engine" or i.present or self.storage_show_all]
+        return sorted(rows, key=lambda i: (KIND_ORDER[i.kind], -(i.size or 0), i.label))
+
+    def _show_storage(self, rep) -> None:
+        self.storage = rep
+        scr = self._storage_screen()
+        if not scr:
+            return
+        keys = {i.key for i in rep.items}
+        self.storage_marked &= keys
+        engines = sum(i.size or 0 for i in rep.items if i.kind == "engine")
+        n_models = sum(1 for i in rep.items if i.kind == "model" and i.size)
+        hidden = sum(1 for i in rep.items if i.kind == "model" and not i.size)
+        s = Text()
+        s.append("Models folder: ", style="bold")
+        s.append(f"{rep.root}")
+        s.append("   (change: models_dir in ~/.config/ik-local-ai/config.toml)\n", style="dim")
+        s.append(f"{n_models} models use {human(rep.unique_model_bytes)}")
+        if rep.other_bytes:
+            s.append(f"   ·   other files {human(rep.other_bytes)}", style="yellow")
+        s.append(f"   ·   engines {human(engines)}\n")
+        for m, (tot, used, free) in rep.disks.items():
+            s.append(f"Disk {m}: {human(free)} free of {human(tot)} ({used / tot * 100:.0f}% used)\n", style="dim")
+        s.append("Enter", style="bold")
+        s.append(" actions · ", style="dim")
+        s.append("d", style="bold")
+        s.append(" delete · ", style="dim")
+        s.append("Space", style="bold")
+        s.append(" mark several · ", style="dim")
+        s.append("a", style="bold")
+        s.append(f" {'hide' if self.storage_show_all else 'show'} not downloaded"
+                 f"{'' if self.storage_show_all or not hidden else f' ({hidden})'} · ", style="dim")
+        s.append("r", style="bold")
+        s.append(" rescan", style="dim")
+        scr.query_one("#storage-summary", Static).update(s)
+        self._fill_storage_table()
+
+    def _fill_storage_table(self, keep_key: str | None = None) -> None:
+        scr = self._storage_screen()
+        if not scr or not self.storage:
+            return
+        t = scr.query_one("#storage-table", DataTable)
+        if keep_key is None and self.storage_rows and 0 <= t.cursor_row < len(self.storage_rows):
+            keep_key = self.storage_rows[t.cursor_row].key
+        self.storage_rows = self._visible(self.storage)
+        t.clear()
+        running = self._running_model()
+        for it in self.storage_rows:
+            mark = Text("●", style="bold magenta") if it.key in self.storage_marked else Text(" ")
+            size = Text(human(it.size) if it.size else "—", style="bold" if it.size else "dim")
+            if it.kind == "model":
+                if it.model and it.model.id == running:
+                    status = Text("● in use", style="green")
+                elif it.present:
+                    status = Text("✓ downloaded", style="green")
+                elif it.size:
+                    status = Text("◐ partial", style="yellow")
+                else:
+                    status = Text("not downloaded", style="dim")
+                kind = "model"
+            elif it.kind == "other":
+                status, kind = Text("? unused", style="yellow"), "other files"
+            else:
+                status = Text("installed" if it.present else "not installed", style="cyan" if it.present else "dim")
+                kind = "engine"
+            name = Text(it.label, style="" if it.size or it.kind != "model" else "dim")
+            t.add_row(mark, size, status, name, f"{it.engine} {kind}" if it.kind != "other" else kind,
+                      str(it.path).replace(str(Path.home()), "~"), key=it.key)
+        row = next((i for i, it in enumerate(self.storage_rows) if it.key == keep_key), 0)
+        if self.storage_rows:
+            t.move_cursor(row=row)
+        self._show_files(row)
+
+    def _running_model(self) -> str:
+        st = self.manager.state
+        return st.preset.model if st.preset and st.phase in ("starting", "ready", "unloaded", "external") else ""
+
+    # name-based handlers: Textual only registers @on handlers declared on its own classes, not mixins
+    def on_data_table_row_highlighted(self, ev: DataTable.RowHighlighted) -> None:
+        if ev.data_table.id == "storage-table":
+            self._show_files(ev.cursor_row)
+
+    def _show_files(self, row: int) -> None:
+        scr = self._storage_screen()
+        if not scr or row >= len(self.storage_rows):
+            if scr:
+                scr.query_one("#storage-files", Static).update("")
+            return
+        it = self.storage_rows[row]
+        t = Text(f"{it.label}\n", style="bold")
+        t.append(f"{it.path}\n", style="dim")
+        if it.kind == "engine":
+            t.append("\nEngine source + build. Enter → Uninstall (models are kept).", style="dim")
+        elif it.kind == "other":
+            t.append("\nNot used by any model manifest: a leftover, a partial download or another tool's files.\n"
+                     "d deletes it.\n\n", style="yellow")
+        else:
+            t.append(f"{it.note}\n", style="dim")
+            if it.presets:
+                t.append(f"Used by presets: {', '.join(it.presets)}\n", style="dim")
+            if not it.files:
+                t.append("\n(no files)  Download it in Engines → " + (it.eng.name if it.eng else "") + " → Models",
+                         style="dim")
+            else:
+                t.append("\n")
+        for name, size in it.files:
+            t.append(f"  {human(size):>10}  {name}\n")
+        scr.query_one("#storage-files", Static).update(t)
+
+    # ---------------------------------------------------------- actions --
+    def _cursor_item(self) -> StorageItem | None:
+        scr = self._storage_screen()
+        if not scr or not self.storage_rows:
+            return None
+        r = scr.query_one("#storage-table", DataTable).cursor_row
+        return self.storage_rows[r] if 0 <= r < len(self.storage_rows) else None
+
+    def storage_mark(self) -> None:
+        it = self._cursor_item()
+        if not it:
+            return
+        if it.kind == "engine":
+            self.notify("Engines are removed one at a time: Enter → Uninstall", severity="warning")
+            return
+        if not it.size:
+            return
+        self.storage_marked ^= {it.key}
+        scr = self._storage_screen()
+        t = scr.query_one("#storage-table", DataTable)
+        r = t.cursor_row
+        self._fill_storage_table(keep_key=it.key)
+        if r + 1 < len(self.storage_rows):
+            t.move_cursor(row=r + 1)
+
+    def storage_toggle_all(self) -> None:
+        self.storage_show_all = not self.storage_show_all
+        if self.storage:
+            self._show_storage(self.storage)
+
+    def on_data_table_row_selected(self, ev: DataTable.RowSelected) -> None:
+        if ev.data_table.id != "storage-table":
+            return
+        it = self._cursor_item()
+        if not it:
+            return
+        if it.kind == "engine":
+            if it.eng:
+                self.act_uninstall(it.eng)
+            return
+        if it.kind == "other":
+            choices = [("delete", f"Delete ({human(it.size)})", "red"), *self._batch_choices(it), ("cancel", "Cancel", "")]
+            self.push_screen(ConfirmScreen(it.label, Text(f"{it.path}\n{it.note}\n"), choices, default=len(choices) - 1),
+                             lambda r: self._storage_action(it, r))
+            return
+        choices = []
+        if not it.present:
+            choices.append(("download", "Resume download" if it.size else "Download", "bold green"))
+        if it.size:
+            choices += [("verify", "Verify (size + sha256)", ""), ("delete", f"Delete ({human(it.size)})", "red")]
+        choices += self._batch_choices(it)
+        choices.append(("cancel", "Cancel", ""))
+        body = Text(f"{it.path}\n{it.note}\n")
+        if it.presets:
+            body.append(f"Used by presets: {', '.join(it.presets)}\n", style="dim")
+        self.push_screen(ConfirmScreen(it.label, body, choices),
+                         lambda r: self._storage_action(it, r))
+
+    def _batch_choices(self, it: StorageItem) -> list[tuple[str, str, str]]:
+        """The batch actions, so they are reachable with arrows + Enter (keys are shortcuts)."""
+        out = []
+        if it.size:
+            out.append(("mark", "Unmark" if it.key in self.storage_marked else "Mark for a batch delete  (Space)", ""))
+        marked = [i for i in self.storage_rows if i.key in self.storage_marked]
+        if marked:
+            out.append(("delete_marked", f"Delete the {len(marked)} marked ({human(sum(i.size or 0 for i in marked))})  (d)",
+                        "red"))
+        out.append(("toggle_all", ("Hide" if self.storage_show_all else "Show") + " models that aren't downloaded  (a)", ""))
+        return out
+
+    def _storage_action(self, it: StorageItem, action: str | None) -> None:
+        if action == "mark":
+            self.storage_mark()
+        elif action == "delete_marked":
+            self.storage_delete()
+        elif action == "toggle_all":
+            self.storage_toggle_all()
+        elif action == "delete":
+            self._confirm_delete([it])
+        elif action in ("download", "verify") and it.eng and it.model:
+            self._model_action(it.eng, it.model, action)     # EnginesMixin: job + progress in Engines
+
+    def storage_verify(self) -> None:
+        it = self._cursor_item()
+        if it and it.kind == "model" and it.size and it.eng and it.model:
+            self._model_action(it.eng, it.model, "verify")
+
+    def storage_delete(self) -> None:
+        sel = [i for i in self.storage_rows if i.key in self.storage_marked]
+        if not sel:
+            it = self._cursor_item()
+            if not it:
+                return
+            if it.kind == "engine":          # never one keypress away: engines go through Enter → Uninstall
+                self.notify(f"{it.label}: Enter → Uninstall (d only deletes models and files)", severity="warning")
+                return
+            if not it.size:
+                self.notify("Nothing on disk to delete", severity="warning")
+                return
+            sel = [it]
+        self._confirm_delete(sel)
+
+    def _confirm_delete(self, sel: list[StorageItem]) -> None:
+        running = self._running_model()
+        busy = [i for i in sel if i.model and i.model.id == running]
+        if busy:
+            self.notify(f"{busy[0].label} is in use by the running server; stop it first", severity="error")
+            return
+        total = sum(i.size or 0 for i in sel)
+        body = Text()
+        for i in sel:
+            body.append(f"  {human(i.size):>10}  ", style="bold")
+            body.append(f"{i.label}\n")
+            body.append(f"              {str(i.path).replace(str(Path.home()), '~')}\n", style="dim")
+        body.append(f"\nFrees about {human(total)}. ", style="bold")
+        body.append("Files another downloaded model also uses are kept. This can't be undone; "
+                    "models can be downloaded again from Engines → <engine> → Models.", style="dim")
+        title = f"Delete {sel[0].label}?" if len(sel) == 1 else f"Delete {len(sel)} items?"
+        self.push_screen(ConfirmScreen(title, body, [("cancel", "Cancel", "bold"), ("delete", "Delete", "red")]),
+                         lambda r: r == "delete" and self._delete_items(sel))
+
+    @work(thread=True, group="models")
+    def _delete_items(self, sel: list[StorageItem]) -> None:
+        done, errors = 0, []
+        for it in sel:
+            try:
+                if it.kind == "model" and it.eng and it.model:
+                    mdl.delete(self.ctx, it.eng, it.model)
+                elif it.kind == "other":
+                    delete_other(self.ctx, it.path)
+                done += 1
+            except Exception as exc:          # report and go on with the rest
+                errors.append(f"{it.label}: {exc}")
+        self.storage_marked -= {i.key for i in sel}
+        msg = f"Deleted {done} of {len(sel)}" + (f" · {errors[0]}" if errors else "")
+        self._on_ui(self.notify, msg, severity="error" if errors else "information")
+        self._on_ui(self.refresh_engines, False)
+        self.storage = None
+        self._on_ui(self.refresh_storage, True)

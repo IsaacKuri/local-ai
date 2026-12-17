@@ -1,3 +1,5 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2034  # MENU_* globals are the results, read by install.sh
 # lib/tui.sh — pure-bash interactive menus for install.sh (no whiptail/dialog).
 # Sourced. Arrow keys move, Enter confirms, Space toggles (multi-select).
 # Results are returned in globals (MENU_RESULT / MENU_RESULTS) so menus can be
@@ -49,7 +51,7 @@ menu_select() {
 # menu_multi "Question" "<default 0/1 per item, space separated>" item...
 #   -> MENU_RESULTS (array of selected indexes)
 menu_multi() {
-  local title="$1"; local -a on=($2); shift 2
+  local title="$1"; local -a on; read -r -a on <<<"$2"; shift 2
   local -a items=("$@"); local n=${#items[@]} i cur=0 key box
   MENU_RESULTS=()
   if ! _tui_tty; then

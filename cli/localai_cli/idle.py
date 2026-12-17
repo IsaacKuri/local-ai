@@ -164,7 +164,7 @@ class WakeProxy:
                 return
             parts = head.split()
             path = parts[1].decode(errors="replace").split("?", 1)[0] if len(parts) >= 2 else ""
-            passive = path in PASSIVE_PATHS
+            passive = path in PASSIVE_PATHS or path.startswith("/metrics")
             if not passive:
                 self.on_activity()
             if not self.is_ready():

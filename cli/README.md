@@ -68,10 +68,12 @@ PgUp/PgDn to scroll long text such as release notes.
   free slot, which happens with more concurrent requests than the preset's slots. On WSL, VRAM and GPU % are the
   real numbers from Windows performance counters, streamed by one long-lived
   `powershell.exe` (`Get-Counter`).
-- **Server & presets:** Start / Stop / Restart, *Unload model now*, the *Auto-unload
-  when idle* and *Safeguards* settings, a GPU switch (with more than one registered GPU), and the presets
+- **Server & presets:** only the actions that apply now (*Start*, or *Stop*, *Switch to*
+  the selected preset and *Unload model now* while one runs), *Settings* (auto-unload when
+  idle, safeguards), the model provider, a GPU switch (with more than one registered GPU), and the presets
   for the selected GPU from every engine, grouped by engine with its support status.
-  - **Preset details:** the model and whether it's downloaded, anything blocking a start, the settings, the endpoint and the equivalent `--headless` command.
+  - **Preset titles** are `<model> · <context> · <quant> · <slots>`; the provider uses the same names.
+  - **Preset details:** what the preset is for, then the same rows for every model: capabilities (tool calling, reasoning, vision, JSON mode), context, memory (and whether it fits comfortably), measured speed, where the weights come from and whether they're downloaded, the engine, the provider model id, then the engine settings and the `--headless` command.
   - **Custom presets** are marked ✎.
 - **Engines:** for each engine module:
   - **Support** on the selected GPU (✓ supported / ⚠ experimental / ✖ unsupported, with the engine's notes).
@@ -121,27 +123,38 @@ it runs until you pick another one (saved in `~/.local/share/ik-local-ai/cli-sta
 
 ## Recommended
 
-Ranks the presets for every registered GPU, per application: agents & tool use,
-coding, chat & writing, math & reasoning, long documents (≥120K tokens), images,
-and several clients at once. The *This machine* entry shows what it looked at:
-platform (WSL or Linux), CPU and its vector features, host RAM, and each GPU.
+A list of the models this machine can run, **grouped by engine** and sorted into
+three fits:
 
-- **Left out:** presets whose engine isn't supported on the card, that need more
-  VRAM than the card has, or more host RAM than is visible (on WSL, `.wslconfig`
-  sets it). The last entry lists them with the reason.
-- **Ranking:** presets curated for that use on the card (`uses` in the GPU
-  profile) first, then supported engines, then what's installed and downloaded,
-  then measured speed (or the window for long documents, or slots for parallel use).
-- **Enter** selects the preset. Entries that still need an install or a download
-  are greyed, and the detail says the next step.
+| Fit | Meaning |
+|---|---|
+| ✔ Fits on GPU | Some quantization fits in VRAM with at least 16K tokens of context |
+| ◐ Partially fits | Only with part of the weights in host RAM (engines that can offload, e.g. llama.cpp's `CPU_MOE`; slower), or only with a short context |
+| ✖ Doesn't fit | Not even that, with any quantization |
 
-Everything comes from the data files (support matrices, manifests, and the
-presets' measured `vram_gib`, `decode_tps`, `prefill_tps` and `uses`), so a new
-card or model only needs its data. `--list recommend` prints the same list.
+Each row shows the model's best quantization and its largest recommended context.
+Highlighting a model shows, on the right:
+
+- **Good for:** its applications (agents, coding, chat, reasoning, long documents,
+  images, several clients), with why: tool calling, window size, reasoning mode.
+- **Quantizations:** every quantization known for that engine, with its fit, the
+  **largest recommended context**, and the GPU and host RAM it needs at that
+  context. Ones marked *not packaged* are published upstream but have no manifest
+  here yet; *est.* means estimated from file sizes rather than measured.
+- **Next step, presets, description.** Presets longer than the comfortable context
+  are flagged. **Enter** selects the model's best preset; `r` refreshes.
+
+How the numbers are made: each manifest's `[fit]` section has the VRAM the engine
+uses before any context (measured), the KV cache per token, the host-RAM tables and
+the model's context limit. A model may plan 88 % of a GPU's VRAM (the rest is for the
+driver, the display and other apps) and the host RAM minus 6 GiB. The *This machine*
+entry shows what was detected: platform (WSL or Linux), CPU and its vector features,
+host RAM (on WSL, `.wslconfig` sets it) and each GPU. `--list recommend` prints the
+same list.
 
 ## Safeguards
 
-Off by default. Server & presets → *Safeguards* turns them on and sets the limits
+Off by default. Server & presets → *Settings* → *Safeguards* turns them on and sets the limits
 (VRAM 80–98 % of the GPU, host RAM 70–95 %, and how many seconds over a limit
 count). When on:
 
@@ -204,11 +217,20 @@ It speaks the three APIs local tools usually expect, so agents written for **Ope
 | Provider | `http://127.0.0.1:18740` | `GET /health`, `/status`, `/` (never load a model) |
 
 **Models.** Every **preset** for the selected GPU whose engine is installed (and not
-`unsupported` on the GPU) and whose model is downloaded is one model. The id is the base model
-plus the preset (`qwen4-35b-a3b-xe-agents`). The Ollama name puts the preset in the tag
-(`qwen4-35b-a3b:xe-agents`), and the display name reads `Qwen4-35B-A3B · Agents · 4 slots · 128K
-(xe-serve)`. Any of these works in `"model"`, as do the bare preset id (`xe-agents`),
-`ik-local-ai/<id>`, `<id>:latest` and a model manifest id. With no `"model"`, the loaded preset
+`unsupported` on the GPU) and whose model is downloaded is one model, named after the preset
+title `<model> · <context> · <quant> · <slots>`:
+
+| | Example |
+|---|---|
+| Display name | `Qwen4-35B-A3B · 128K · XeBit4.3+INT8 · 4 slots` |
+| Id (`"model"`) | `qwen4-35b-a3b-128k-xebit4.3-int8-4slots` |
+| Ollama name | `qwen4-35b-a3b:128k-xebit4.3-int8-4slots` |
+| Older ids, still accepted | `qwen4-35b-a3b-xe-agents`, `qwen4-35b-a3b:xe-agents`, `xe-agents` |
+
+The id changes when a preset's context, quant or slots change; the preset id
+(`xe-agents`) never does, so pin that in configs that must survive edits. The description
+lists capabilities, context, the preset's note and where the weights come from. Any name
+above works in `"model"`, as do `ik-local-ai/<id>`, `<id>:latest` and a model manifest id. With no `"model"`, the loaded preset
 answers. Responses report the name the client asked for, not the engine's own name or file path.
 
 **Loading and switching.** A request for a model that isn't loaded waits while the provider
@@ -295,7 +317,7 @@ ik-local-ai`) to manage servers from the UI.
 **Hermes:**
 
 - **Setup:** `hermes config set providers.ik-local-ai.base_url http://127.0.0.1:18740/v1`,
-  `...model qwen4-35b-a3b-xe-agents`, `...discover_models true`.
+  `...model qwen4-35b-a3b-128k-xebit4.3-int8-4slots` (or the stable preset id `xe-agents`), `...discover_models true`.
 - **Detection:** Hermes sees the LM Studio API and reads it for context lengths and reasoning
   options.
 - **Images:** Hermes doesn't take vision from any listing for a custom provider. Set
@@ -320,7 +342,7 @@ its VRAM (about 18 GiB for the Agents preset) and host RAM.
 
 - **Wait time:** the default is **30 min**. Choose *Off*, 15 min, 30 min, 60 min,
   2 hours or *Custom* (`45`, `90m`, `1h30m`, up to 7 days) under Server & presets →
-  *Auto-unload when idle*. The setting is saved in `~/.config/ik-local-ai/settings.json`.
+  *Settings* → *Auto-unload when idle*. The setting is saved in `~/.config/ik-local-ai/settings.json`.
 - **Same endpoint after unload:** the UI keeps the engine's normal port open
   (`127.0.0.1:18742` for xe-serve) through a small proxy, and runs the engine on the
   next port (18743).

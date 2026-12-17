@@ -1,0 +1,32 @@
+# engines/strata/gpu-profiles/nvidia-rtx-4080/_default.toml — presets for 16 GB NVIDIA cards.
+# ESTIMATES: not yet measured on these cards (memory from the model manifests' [fit]); the
+# card header stays verified = false until a preset was started and measured (AGENTS.md).
+# Titles are built from data; `name` is what the preset is for (format: engines/README.md).
+
+[profile]
+default_preset = "strata-inkling"
+cards = ["nvidia-rtx-4060-ti-16gb", "nvidia-rtx-4070-ti-super", "nvidia-rtx-4080-super", "nvidia-rtx-5060-ti-16gb", "nvidia-rtx-5070-ti", "nvidia-rtx-5080"]   # same memory class: these cards use these presets too
+
+[[preset]]
+id          = "strata-flash"
+name        = "Big MoE"
+model       = "qwen38-flash-next-iq2_xs"
+description = "Qwen3.8-Flash-Next with the hot experts on the card and the rest in RAM (needs ~48 GB of RAM)."
+env         = { STRATA_CONTEXT = "32768", STRATA_PARALLEL = "1" }
+uses        = ["agents", "coding", "reasoning", "long-context"]
+
+[[preset]]
+id          = "strata-qwen36"
+name        = "Agents"
+model       = "qwen36-35b-a3b-ud-q4_k_xl"
+description = "Qwen3.6-35B-A3B on Strata's engine."
+env         = { STRATA_CONTEXT = "32768", STRATA_PARALLEL = "1" }
+uses        = ["agents", "coding", "reasoning"]
+
+[[preset]]
+id          = "strata-inkling"
+name        = "Inkling · DFlash 2"
+model       = "inkling-2-mini-gsq-rco-iq3_s"
+description = "Inkling-2-Mini with Strata's DFlash 2 drafter."
+env         = { STRATA_CONTEXT = "32768", STRATA_PARALLEL = "1" }
+uses        = ["agents", "chat", "reasoning"]

@@ -6,7 +6,9 @@
 # Create it from the CLI: Engines -> xe-serve -> Customize presets.
 #
 # `env` is passed to helpers/engine.sh serve; `model` names a manifest in
-# ../../models/ whose files must be downloaded first. vram_gib, decode_tps and
+# ../../models/ whose files must be downloaded first. Titles are built from data
+# (<model> · <context> · <quant> · <slots>): `name` is only what the preset is
+# for, and `description` only what is specific to it (format: engines/README.md). vram_gib, decode_tps and
 # prefill_tps are measured on this card (single stream); `uses` lists the
 # applications a preset is curated for (recommendations).
 
@@ -15,12 +17,9 @@ default_preset = "xe-agents"
 
 [[preset]]
 id          = "xe-agents"
-name        = "Agents · 4 slots · 128K"
+name        = "Agents"
 model       = "qwen4-35b-a3b-xebit4.3"
-description = """Default. Upstream 1x B60 recipe: MTP depth 3, 4 concurrent slots
-sharing a 128K paged KV pool, prefill sliced so subagents keep decoding.
-Measured here: ~104 tok/s single stream, ~149 tok/s total with 4 chats,
-~4.8K tok/s prefill."""
+description = "Default: the upstream 1x B60 recipe. MTP depth 3; prefill is sliced so subagents keep decoding. ~149 tok/s total with 4 chats."
 env = { MAX_SEQ = "131072", MAX_CONCURRENT = "4", MTP_K = "3", PREFILL_SLICE = "2" }
 decode_tps  = 104
 prefill_tps = 4800
@@ -28,40 +27,34 @@ uses        = ["agents", "coding", "parallel", "vision"]
 
 [[preset]]
 id          = "xe-single"
-name        = "Single agent · 128K · lowest latency"
+name        = "Single agent · lowest latency"
 model       = "qwen4-35b-a3b-xebit4.3"
-description = """One slot, no prefill slicing: every request gets the whole card.
-Best time-to-first-token for one interactive agent; a second chat waits."""
+description = "No prefill slicing: every request gets the whole card. Best time to first token for one interactive agent; a second chat waits."
 env = { MAX_SEQ = "131072", MAX_CONCURRENT = "1", MTP_K = "3", PREFILL_SLICE = "0" }
 uses        = ["agents", "coding", "chat"]
 
 [[preset]]
 id          = "xe-long"
-name        = "Long context · 256K · INT8 KV"
+name        = "Long context · INT8 KV"
 model       = "qwen4-35b-a3b-xebit4.3"
-description = """One slot with a 256K window. KV cache in INT8 (half the VRAM of
-BF16) so the longer window fits next to the weights on 24 GB."""
+description = "INT8 KV cache (half the VRAM of BF16) so the 256K window fits next to the weights."
 env = { MAX_SEQ = "262144", MAX_CONCURRENT = "1", MTP_K = "3", PREFILL_SLICE = "0", KV_QUANT = "int8" }
 uses        = ["long-context"]
 
 [[preset]]
 id          = "xe-lowram"
-name        = "Low host RAM · 4-bit n-gram table"
+name        = "Low host RAM"
 model       = "qwen4-35b-a3b-xebit4.3-lm4"
-description = """Same as Agents but with the 9.5 GiB LM4 n-gram table instead of the
-19.4 GiB INT8 one. For WSL setups with < 32 GB RAM."""
+description = "Like Agents, with the 9.5 GiB 4-bit n-gram table instead of the 19.4 GiB INT8 one: for hosts with < 32 GB RAM."
 env = { MAX_SEQ = "131072", MAX_CONCURRENT = "4", MTP_K = "3", PREFILL_SLICE = "2" }
 
 # ---- other models xe-serve runs (one request at a time: xe-serve batches slots on Qwen4 only)
 
 [[preset]]
 id          = "xe-gemma4"
-name        = "1 slot · 256K · suffix drafting"
+name        = "Suffix drafting"
 model       = "gemma-4-26b-a4b-int4"
-description = """Google Gemma-4 26B MoE (4B active), INT4, fully resident: 18.9 GiB with
-the 256K window. Exact suffix drafting speeds up repetitive output (code edits).
-Measured here: ~75 tok/s decode, ~960 tok/s prefill at 10K tokens. Thinking is
-off unless a request asks for it. Text only."""
+description = "Exact suffix drafting speeds up repetitive output (code edits). Prefill measured at 10K tokens."
 env = { MAX_SEQ = "262144", MAX_CONCURRENT = "1", SUFFIX_DRAFT = "4" }
 vram_gib    = 18.9
 decode_tps  = 75
@@ -70,13 +63,9 @@ uses        = ["chat", "coding", "long-context"]
 
 [[preset]]
 id          = "xe-inkling2"
-name        = "1 slot · 64K · DSpark"
+name        = "DSpark"
 model       = "inkling-2-mini-nvfp4"
-description = """Thinking Machines Inkling-2-Mini from the official NVFP4/MXFP8 checkpoint,
-with its built-in DSpark drafter (depth 5, the upstream recipe): 20.8 GiB.
-Measured here (xe-serve 0.15): ~53 tok/s short answers, ~39 tok/s long ones, ~200 tok/s
-prefill (an 8K-token prompt waits ~40 s, no prompt cache). Always thinks. Tools work through the
-provider's prompt-based tool calling; no JSON mode. Text only."""
+description = "Built-in DSpark drafter, depth 5 (the upstream recipe). ~39 tok/s on long answers; no prompt cache, so an 8K prompt waits ~40 s."
 env = { MAX_SEQ = "65536", MAX_CONCURRENT = "1", DSPARK = "5" }
 vram_gib    = 20.8
 decode_tps  = 53
@@ -85,13 +74,9 @@ uses        = ["reasoning", "chat"]
 
 [[preset]]
 id          = "xe-inkling2-long"
-name        = "Long context · 124K"
+name        = "Long context"
 model       = "inkling-2-mini-nvfp4"
-description = """Inkling-2-Mini with the largest window that fits 24 GB on xe-serve 0.15:
-124K tokens, 21.7 GiB (128K misses by 0.01 GiB, and DSpark costs 0.9 GiB, so it
-is off here). Measured: ~43 tok/s short answers, ~38 tok/s long ones. No prompt cache, and
-prompt reading slows as the window fills: a 118K-token prompt took 14.5 min (~136 tok/s),
-then answered at ~17 tok/s."""
+description = "The largest window xe-serve 0.15 fits on 24 GB; DSpark is off (it costs 0.9 GiB). Prefill slows as the window fills: a 118K prompt took 14.5 min."
 env = { MAX_SEQ = "126976", MAX_CONCURRENT = "1" }
 vram_gib    = 21.7
 decode_tps  = 43

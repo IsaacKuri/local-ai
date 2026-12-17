@@ -58,9 +58,11 @@ def status(m: ModelManifest, models_dir: Path) -> ModelStatus:
     size = sum(f.stat().st_size for f in files if f.exists())
     if _marker(m, models_dir).is_file():
         return ModelStatus(True, True, size, "downloaded and checked")
-    if m.method == "helper":
-        ok = bool(files)
-        return ModelStatus(ok, False, size, "present (not verified here)" if ok else "not downloaded")
+    if m.method == "helper":   # the first folder holds the model itself; the others may be shared
+        d0 = m.dirs(models_dir)[0]
+        ok = d0.is_dir() and any(p.is_file() for p in d0.rglob("*"))
+        return ModelStatus(ok, False, size, "present (not verified here)" if ok
+                           else ("not downloaded" if not size else "only shared files (e.g. the vision projector)"))
     # quick check without network: every literal include exists, "*" dirs are non-empty
     for s in m.sources:
         d = models_dir / s.dest

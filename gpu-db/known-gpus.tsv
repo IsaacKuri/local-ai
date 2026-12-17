@@ -4,6 +4,8 @@
 # confirms the architecture in the installer. Add a line when you verify a card
 # (Windows: Device Manager -> Hardware Ids, VEN_xxxx&DEV_xxxx; Linux: lspci -nn).
 # card = gpu-db/cards/<card>.toml (and engines/*/gpu-profiles/<card>/), or "-".
+# vram_gib 0 = several cards share the id (RX 7900 XT/XTX/GRE): the installer reads the
+# memory from the driver, and presets are matched by architecture and memory.
 #
 # vendor_id	device_id	vendor	arch	family	kind	vram_gib	name	card
 8086	e211	intel	bmg-g21	xe2-battlemage	discrete	24	Intel Arc Pro B60	intel-arc-pro-b60
@@ -14,3 +16,39 @@
 8086	56a1	intel	acm-g10	xe-hpg-alchemist	discrete	8	Intel Arc A750	-
 8086	56a5	intel	acm-g11	xe-hpg-alchemist	discrete	6	Intel Arc A380	-
 8086	7d67	intel	xe-lpg	xe-lpg	integrated	0	Intel Graphics (Arrow Lake iGPU)	-
+1002	73a5	amd	gfx1030	rdna2	discrete	16	AMD Radeon RX 6800 / 6800 XT / 6900 XT	amd-rx-6800-xt
+1002	73af	amd	gfx1030	rdna2	discrete	16	AMD Radeon RX 6800 / 6800 XT / 6900 XT	amd-rx-6800-xt
+1002	73bf	amd	gfx1030	rdna2	discrete	16	AMD Radeon RX 6800 / 6800 XT / 6900 XT	amd-rx-6800-xt
+1002	744c	amd	gfx1100	rdna3	discrete	0	AMD Radeon RX 7900 GRE / RX 7900 XT / RX 7900 XTX	-
+1002	747e	amd	gfx1101	rdna3	discrete	16	AMD Radeon RX 7800 XT	amd-rx-7800-xt
+1002	7480	amd	gfx1102	rdna3	discrete	0	AMD Radeon RX 7600 / 7600 XT	-
+1002	7550	amd	gfx1201	rdna4	discrete	0	AMD Radeon RX 9070 / RX 9070 XT	-
+1002	7551	amd	gfx1201	rdna4	discrete	32	AMD Radeon AI PRO R9700	amd-radeon-ai-pro-r9700
+1002	7590	amd	gfx1200	rdna4	discrete	16	AMD Radeon RX 9060 XT 16GB	amd-rx-9060-xt-16gb
+10de	2203	nvidia	sm_86	ampere	discrete	24	NVIDIA GeForce RTX 3090 Ti	nvidia-rtx-3090-ti
+10de	2204	nvidia	sm_86	ampere	discrete	24	NVIDIA GeForce RTX 3090	nvidia-rtx-3090
+10de	220a	nvidia	sm_86	ampere	discrete	12	NVIDIA GeForce RTX 3080 12GB	nvidia-rtx-3080-12gb
+10de	2487	nvidia	sm_86	ampere	discrete	12	NVIDIA GeForce RTX 3060 12GB	nvidia-rtx-3060-12gb
+10de	2504	nvidia	sm_86	ampere	discrete	12	NVIDIA GeForce RTX 3060 12GB	nvidia-rtx-3060-12gb
+10de	2509	nvidia	sm_86	ampere	discrete	12	NVIDIA GeForce RTX 3060 12GB	nvidia-rtx-3060-12gb
+10de	2544	nvidia	sm_86	ampere	discrete	12	NVIDIA GeForce RTX 3060 12GB	nvidia-rtx-3060-12gb
+10de	2684	nvidia	sm_89	ada	discrete	24	NVIDIA GeForce RTX 4090	nvidia-rtx-4090
+10de	2685	nvidia	sm_89	ada	discrete	24	NVIDIA GeForce RTX 4090	nvidia-rtx-4090
+10de	2687	nvidia	sm_89	ada	discrete	16	NVIDIA GeForce RTX 4080	nvidia-rtx-4080
+10de	2689	nvidia	sm_89	ada	discrete	16	NVIDIA GeForce RTX 4070 Ti SUPER	nvidia-rtx-4070-ti-super
+10de	2702	nvidia	sm_89	ada	discrete	16	NVIDIA GeForce RTX 4080 SUPER	nvidia-rtx-4080-super
+10de	2703	nvidia	sm_89	ada	discrete	16	NVIDIA GeForce RTX 4080 SUPER	nvidia-rtx-4080-super
+10de	2704	nvidia	sm_89	ada	discrete	16	NVIDIA GeForce RTX 4080	nvidia-rtx-4080
+10de	2705	nvidia	sm_89	ada	discrete	16	NVIDIA GeForce RTX 4070 Ti SUPER	nvidia-rtx-4070-ti-super
+10de	2709	nvidia	sm_89	ada	discrete	12	NVIDIA GeForce RTX 4070	nvidia-rtx-4070
+10de	2782	nvidia	sm_89	ada	discrete	12	NVIDIA GeForce RTX 4070 Ti	nvidia-rtx-4070-ti
+10de	2783	nvidia	sm_89	ada	discrete	12	NVIDIA GeForce RTX 4070 SUPER	nvidia-rtx-4070-super
+10de	2786	nvidia	sm_89	ada	discrete	12	NVIDIA GeForce RTX 4070	nvidia-rtx-4070
+10de	2805	nvidia	sm_89	ada	discrete	16	NVIDIA GeForce RTX 4060 Ti 16GB	nvidia-rtx-4060-ti-16gb
+10de	2b85	nvidia	sm_120	blackwell	discrete	32	NVIDIA GeForce RTX 5090	nvidia-rtx-5090
+10de	2b87	nvidia	sm_120	blackwell	discrete	32	NVIDIA GeForce RTX 5090	nvidia-rtx-5090
+10de	2c02	nvidia	sm_120	blackwell	discrete	16	NVIDIA GeForce RTX 5080	nvidia-rtx-5080
+10de	2c05	nvidia	sm_120	blackwell	discrete	16	NVIDIA GeForce RTX 5070 Ti	nvidia-rtx-5070-ti
+10de	2c09	nvidia	sm_120	blackwell	discrete	12	NVIDIA GeForce RTX 5070	nvidia-rtx-5070
+10de	2d04	nvidia	sm_120	blackwell	discrete	0	NVIDIA GeForce RTX 5060 Ti (8 or 16 GB)	-
+10de	2f04	nvidia	sm_120	blackwell	discrete	12	NVIDIA GeForce RTX 5070	nvidia-rtx-5070

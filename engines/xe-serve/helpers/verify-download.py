@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Verify local xe-serve model files against Hugging Face (size + LFS sha256)."""
 import hashlib, json, os, sys, urllib.request
-# Same defaults / env overrides as engine.sh
+# Same defaults / env overrides as engine.sh (models root: MODELS_DIR, else ~/models)
+models_root = os.path.expanduser(os.environ.get("MODELS_DIR", "~/models"))
 tier = os.environ.get("TIER", "XeBit4.3")
-model_dir = os.environ.get("MODEL_DIR", os.path.expanduser(f"~/models/Qwen4-35B-A3B-{tier}"))
-ple_dir = os.environ.get("PLE_DIR", os.path.expanduser("~/models/Qwen4-35B-A3B-PLE"))
+model_dir = os.environ.get("MODEL_DIR", os.path.join(models_root, f"Qwen4-35B-A3B-{tier}"))
+ple_dir = os.environ.get("PLE_DIR", os.path.join(models_root, "Qwen4-35B-A3B-PLE"))
 ple_file = os.environ.get("PLE_FILE", "ngram_int8_row128.bin")
 checks = [(f"SergiioB/Qwen4-35B-A3B-{tier}", model_dir, None),
           ("SergiioB/Qwen4-35B-A3B-PLE", ple_dir, {ple_file})]

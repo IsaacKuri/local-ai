@@ -8,11 +8,27 @@ summary     = "Native Level Zero engine with prebuilt Xe2 kernels (Intel Arc Bat
 homepage    = "https://github.com/SergiioB/xe-serve"
 helper      = "helpers/engine.sh"     # install <ref> | version | info | serve | start | stop | status | check | uninstall
 deps_helper = "helpers/deps.sh"       # check|install|remove <dep-id>, ids from deps.toml
-metrics     = "xe-serve"              # /metrics parser in the CLI: xe-serve | llama.cpp | none
 health      = "/health"
 default_port = 18742
 priority    = 10                      # higher = preferred when several engines fit the GPU
 default_src = "{data}/engines/xe-serve/src"   # where install clones + builds ({data} = ~/.local/share/ik-local-ai)
+
+# Live statistics: Prometheus names for the dashboard's logical keys (cli/localai_cli/stats.py METRIC_KEYS).
+[metrics]
+path = "/metrics"
+live_tokens     = "xe_serve_live_generation_tokens_total"
+gen_tokens      = "xe_serve_generation_tokens_total"
+decode_tokens   = "xe_serve_decode_tokens_total"
+decode_seconds  = "xe_serve_decode_seconds_total"
+prefill_tokens  = "xe_serve_prefill_tokens_total"
+prefill_seconds = "xe_serve_prefill_seconds_total"
+prompt_tokens   = "xe_serve_prompt_tokens_total"
+cached_tokens   = "xe_serve_cached_tokens_total"
+running         = "xe_serve_num_requests_running"
+waiting         = "xe_serve_num_requests_waiting"
+drafted         = "xe_serve_spec_drafted_tokens_total"
+accepted        = "xe_serve_spec_accepted_tokens_total"
+failed          = "xe_serve_requests_failed_total"
 
 [provider]                        # how presets appear in ik-local-ai's /v1/models
 context_env     = "MAX_SEQ"            # env var with the per-request context length
@@ -26,7 +42,13 @@ live_caps       = "/v1/capabilities"          # refines reasoning_efforts once a
 live_efforts    = "reasoning_efforts"
 live_default    = "default_reasoning_effort"   # Gemma-4 defaults to off: "on" then maps to a real level
 
+[fit]                             # memory estimates (Recommended, preset details)
+context_per_slot = false           # MAX_SEQ is one paged KV pool shared by the MAX_CONCURRENT slots
+kv_env   = "KV_QUANT"
+kv_scale = { int8 = 0.5, k8v4 = 0.375 }   # relative to the bf16 default
+
 [source]
+legacy_src  = "~/src/xe-serve"     # where earlier versions of this repo built it; install.sh offers to adopt it
 github      = "SergiioB/xe-serve"     # releases = versions you can install / roll back to
 prereleases = false                   # true = also offer -rc releases
 build_time  = "3-6 min"

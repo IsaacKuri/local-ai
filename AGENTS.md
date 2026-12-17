@@ -170,8 +170,9 @@ by device index 0 or a hard-coded name.
 
 ## Implementing an engine
 
-Contract: `engines/README.md`. Start from an existing module, or from
-`strata/` with `scaffold = true` until it runs.
+Contract: `engines/README.md`. Copy an existing module (`llama-cpp/` builds or
+downloads per vendor; `strata/` drives an upstream CLI) and keep
+`scaffold = true` in its `engine.toml` until it runs.
 
 - **Module:** `engine.toml`, `deps.toml`, `helpers/engine.sh`, `helpers/deps.sh`,
   `models/`, `gpu-profiles/`. The CLI never learns engine specifics: features,
@@ -207,13 +208,23 @@ Contract: `engines/README.md`. Start from an existing module, or from
 - **Downloads:** `[[source]]` from Hugging Face with `include` globs, or
   `method = "helper"` when files need post-processing. Give `size_gib`,
   `min_vram_gib` and `min_ram_gib`.
+- **Memory data (`[fit]`):** measured VRAM before context and KV per token (two
+  context lengths, a straight line), host-RAM tables, the context limit and `uses`.
+  Recommended depends on it. Other published quantizations go in `[[fit.quant]]`
+  with their file sizes; cite both in `REFERENCES.MD`.
 - **Presets:** each card gets at least two presets per model:
   - a default one;
   - a long-context one: the largest window that loads and answers a prompt
     filling it, measured on the card.
 
-  Preset ids are unique across engines; provider model ids are
-  `<family>-<preset id>`, one model per preset.
+  Preset ids are unique on a card (the same id on another card is the same
+  role there). Provider model ids are the preset title as a slug
+  (`<family>-<context>-<quant>-<slots>`), one model per preset; older
+  `<family>-<preset id>` ids stay as aliases so clients keep working.
+- **Preset titles and descriptions:** the title is generated,
+  `<model> · <context> · <quant> · <slots>`; the preset's `name` is its purpose.
+  The description is one to three sentences about this preset only;
+  capabilities, memory, speed and the weights' origin are generated from data.
 - **Licences:** add the weights' licence to the root `README.md`.
 
 ## Implementing API endpoints

@@ -26,16 +26,17 @@ from textual_plotext import PlotextPlot
 
 from . import models as mdl
 from . import recommend as rec
-from .config import DATA_DIR, REPO_ROOT, SUPPORTED, Context, Engine, GpuProfile, Preset, is_wsl
+from .config import DATA_DIR, REPO_ROOT, SUPPORTED, Context, Engine, Preset, is_wsl
 from .engines_ui import SUPPORT_STYLE, EngineInfo, EnginesMixin
 from .guard import Safeguards, Watchdog, check_load, vram_need
 from .idle import Settings, fmt_minutes
 from .jobs import JobRunner
-from .screens import MODAL_CSS, IdleScreen, LogScreen, SafeguardScreen
+from .screens import MODAL_CSS, IdleScreen, LogScreen, PickScreen, SafeguardScreen
 from .provider import Controller, make_router
 from .server import ServerManager, port_pid
 from .stats import HISTORY, StatsCollector
-from .storage import collect, human
+from .storage import human
+from .storage_ui import StorageMixin, StorageTable
 
 PHASE_STYLE = {
     "stopped": ("○ stopped", "grey62"), "starting": ("◐ loading model…", "yellow"),
@@ -93,7 +94,7 @@ class MainScreen(Screen):
                         yield Static(id="engines-detail")
                 with Vertical(id="storage"):
                     yield Static(id="storage-summary")
-                    yield DataTable(id="storage-table", cursor_type="row", zebra_stripes=True)
+                    yield StorageTable(id="storage-table", cursor_type="row", zebra_stripes=True)
                     with VerticalScroll(id="storage-files-wrap"):
                         yield Static(id="storage-files")
                 with Horizontal(id="recommend"):
@@ -109,7 +110,7 @@ class MainScreen(Screen):
     def on_mount(self) -> None:
         self.query_one("#nav", ListView).focus()
         t = self.query_one("#storage-table", DataTable)
-        t.add_columns("Engine", "Type", "Name", "Path", "Size", "Note")
+        t.add_columns(" ", "Size", "Status", "Name", "Kind", "Path")
 
     # ---------------------------------------------------------- navigation --
     @on(ListView.Highlighted, "#nav")
@@ -155,7 +156,7 @@ class MainScreen(Screen):
             self.app.refresh_recommendations()
 
 
-class LocalAIApp(EnginesMixin, App):
+class LocalAIApp(StorageMixin, EnginesMixin, App):
     TITLE = "ik-local-ai-cli"
     CSS = """
     #sidebar { width: 30; border-right: tall $primary-darken-2; }
@@ -167,7 +168,7 @@ class LocalAIApp(EnginesMixin, App):
     #dash-counters { height: auto; padding: 0 1; border-top: solid $primary-darken-3; }
     #server-menu { width: 52; border: none; }
     #engines-menu { width: 44; border: none; }
-    #rec-menu { width: 60; border: none; }
+    #rec-menu { width: 46; border: none; }
     #bench-menu { width: 44; border: none; }
     #server-detail-wrap, #engines-detail-wrap, #rec-detail-wrap, #bench-detail-wrap {
         padding: 0 2; border-left: solid $primary-darken-3; }
@@ -190,10 +191,11 @@ class LocalAIApp(EnginesMixin, App):
         self.jobs.on_change = lambda job: self._on_ui(self._job_changed, job)
         self.settings = Settings.load()
         self._unloading = False
-        self.stats = StatsCollector(self.manager, self.ctx.vram_gib)
+        self.stats = StatsCollector(self.manager, self.ctx.vram_gib, self.ctx.gpu)
         self.selected: Preset | None = None
         self.storage = None
         self._storage_busy = False
+        self._storage_init()
         self._quitting = False
         self._menu_built_for: tuple | None = None
         self._engines_built_for: tuple | None = None
@@ -281,7 +283,7 @@ class LocalAIApp(EnginesMixin, App):
     def _scan_provider(self) -> None:
         if self.router:
             models = self.router.entries()
-            self.call_from_thread(setattr, self, "provider_models", models)
+            self._on_ui(setattr, self, "provider_models", models)
 
     def _on_signal(self, signum, frame) -> None:   # terminal closed / killed: stop our server
         if self.bench:
@@ -444,10 +446,10 @@ class LocalAIApp(EnginesMixin, App):
     @work(thread=True, group="server")
     def _stop_then(self, after=None) -> None:
         msg = self.manager.stop()
-        self.call_from_thread(self.notify, msg)
+        self._on_ui(self.notify, msg)
         if after:
-            self.call_from_thread(after)
-        self.call_from_thread(self.tick)
+            self._on_ui(after)
+        self._on_ui(self.tick)
 
     def stop_server(self) -> None:
         if self.manager.state.phase in ("stopped", "crashed"):
@@ -485,7 +487,7 @@ class LocalAIApp(EnginesMixin, App):
             if st.phase == "ready":
                 return None
             if st.phase == "unloaded":
-                err = self.call_from_thread(self._reload_from_idle)   # Popen on the main thread (PDEATHSIG)
+                err = self._on_ui(self._reload_from_idle)   # Popen on the main thread (PDEATHSIG)
                 if err:
                     return err
             elif st.phase == "crashed":
@@ -536,8 +538,8 @@ class LocalAIApp(EnginesMixin, App):
         if ok:
             after = ("It stays unloaded until the safeguard limits change." if reason.startswith("safeguard")
                      else "The next request loads it again.")
-            self.call_from_thread(self.notify, f"Model unloaded ({reason}); VRAM freed. {after}", timeout=12)
-        self.call_from_thread(self.tick)
+            self._on_ui(self.notify, f"Model unloaded ({reason}); VRAM freed. {after}", timeout=12)
+        self._on_ui(self.tick)
 
     def choose_idle(self) -> None:
         def apply(val: int | None) -> None:
@@ -656,13 +658,13 @@ class LocalAIApp(EnginesMixin, App):
             mem_lines.append((list(se.vram), "VRAM", "red"))
         peak = max([v for ys, _, _ in mem_lines for v in ys] + [1.0])
         self._title(scr, "plot-mem", "Memory  GiB", "Memory GiB")
-        self._plot(scr, "plot-mem", lines=mem_lines, ymax=peak * 1.25)   # scale to the data, not to 51 GiB
+        self._plot(scr, "plot-mem", lines=mem_lines, ymax=peak * 1.25)   # scale to the data, not to total RAM
         gpu_plot = scr.query_one("#plot-gpu", PlotextPlot)
         if self.stats.gpu.available:
             gpu_plot.plt.title("GPU utilisation  %" + ("" if snap.gpu_util is not None else "  (waiting for counters…)"))
             self._plot(scr, "plot-gpu", lines=[(list(se.gpu), "busiest engine %", "yellow")], ymax=100)
         else:
-            gpu_plot.plt.title("GPU utilisation  % — n/a (needs WSL + powershell.exe)")
+            gpu_plot.plt.title("GPU utilisation  % — n/a (needs nvidia-smi, amdgpu sysfs or WSL counters)")
             self._plot(scr, "plot-gpu", lines=[], ymax=100)
 
         # ---- counters
@@ -739,35 +741,40 @@ class LocalAIApp(EnginesMixin, App):
         running = st.phase in ("starting", "ready", "external", "stopping")
         unloaded = st.phase == "unloaded"
         presets = self.ctx.presets()
-        key = (self.ctx.gpu.id if self.ctx.gpu else None, self.selected.id if self.selected else None,
-               running, unloaded, st.phase == "ready" and st.owned, len(presets), self.settings.idle_unload_minutes,
+        sel = self.selected
+        other = bool(running and st.preset and sel and st.preset.id != sel.id)
+        key = (self.ctx.gpu.id if self.ctx.gpu else None, sel.id if sel else None, st.phase, st.owned,
+               st.preset.id if st.preset else None, len(presets), self.settings.idle_unload_minutes,
                tuple((e, bool(i.version)) for e, i in self.engine_info.items()), len(self.ctx.gpus),
                len(self.provider_models), bool(self.router), self.sg.summary())
         if key != self._menu_built_for:
             self._menu_built_for = key
-            hl = menu.highlighted
-            start_label = (Text.assemble(("▶  Load now   ", "bold green"), st.preset.name if st.preset else "")
-                           if unloaded else
-                           Text.assemble(("▶  Start   ", "bold green"),
-                                         self.selected.name if self.selected else "(select a preset)"))
-            opts: list = [
-                Option(start_label, id="act:start", disabled=running),
-                Option(Text("■  Stop server", style="bold red" if running or unloaded else "dim"), id="act:stop",
-                       disabled=not (running or unloaded)),
-                Option(Text("↻  Restart with selected preset", style="bold"), id="act:restart"),
-                Option(Text("⏏  Unload model now (next request reloads it)",
-                            style="bold" if st.phase == "ready" and st.owned else "dim"),
-                       id="act:unload", disabled=not (st.phase == "ready" and st.owned)),
-                Option(Text.assemble(("⏲  Auto-unload when idle: ", "bold"),
-                                     fmt_minutes(self.settings.idle_unload_minutes)), id="act:idle"),
-                Option(Text.assemble(("🛡  Safeguards: ", "bold"), self.sg.summary()), id="act:safeguards"),
-                Option(Text.assemble(("⇄  Model provider: ", "bold"),
-                                     f"{len(self.provider_models)} models" if self.router else "not served here"),
-                       id="act:provider"),
-            ]
+            hl_id = menu.highlighted_option.id if menu.highlighted is not None and menu.highlighted_option else None
+            opts: list = []
+            # only the actions that apply now
+            if unloaded:
+                opts.append(Option(Text.assemble(("▶  Load now  ", "bold green"), st.preset.name if st.preset else ""),
+                                   id="act:start"))
+            elif not running:
+                opts.append(Option(Text.assemble(("▶  Start  ", "bold green"),
+                                                 sel.name if sel else ("(select a preset below)", "dim")),
+                                   id="act:start", disabled=not sel))
+            if other:
+                opts.append(Option(Text.assemble(("↻  Switch to  ", "bold"), sel.name), id="act:restart"))
+            if running or unloaded:
+                opts.append(Option(Text("■  Stop server", style="bold red"), id="act:stop"))
+            if st.phase == "ready" and st.owned:
+                opts.append(Option(Text("⏏  Unload model now  (the next request reloads it)", style="bold"),
+                                   id="act:unload"))
+            opts.append(Option(Text.assemble(("⚙  Settings  ", "bold"),
+                                             (f"auto-unload {fmt_minutes(self.settings.idle_unload_minutes)} · "
+                                              f"safeguards {'on' if self.sg.enabled else 'off'}", "dim")),
+                               id="act:settings"))
+            opts.append(Option(Text.assemble(("⇄  Model provider  ", "bold"),
+                                             (f"{len(self.provider_models)} models" if self.router
+                                              else "not served here", "dim")), id="act:provider"))
             if len(self.ctx.gpus) > 1:
-                opts.append(Option(Text(f"⌖  GPU: {self.ctx.gpu.label}  (Enter to switch)"), id="act:gpu"))
-            opts.append(None)
+                opts.append(Option(Text.assemble(("⌖  GPU  ", "bold"), (self.ctx.gpu.label, "dim")), id="act:gpu"))
             last = None
             for eng, prof, p in presets:
                 if eng.id != last:
@@ -778,17 +785,22 @@ class LocalAIApp(EnginesMixin, App):
                     head = Text.assemble((eng.name, "bold underline"), "  ", (slabel, sstyle))
                     if info.checked and not info.version:
                         head.append("  not installed", style="red")
-                    opts.append(Option(head, disabled=True))
-                mark = "●" if self.selected and p.id == self.selected.id else "○"
-                tag = "  ✎" if p.origin == "custom" else ""
-                opts.append(Option(Text(f" {mark} {p.name}{tag}"), id=f"preset:{p.id}"))
+                    opts += [None, Option(head, disabled=True)]
+                live = st.preset and st.preset.id == p.id and st.phase in ("starting", "ready", "unloaded")
+                mark = "▶" if live else "●" if sel and p.id == sel.id else "○"
+                row = Text(f" {mark} {p.name}", style="bold green" if live else "")
+                if p.origin == "custom":
+                    row.append("  ✎", style="dim")
+                opts.append(Option(row, id=f"preset:{p.id}"))
             if not presets:
                 opts.append(Option(Text("No presets for this GPU: add a profile (engines/_template.gpu-profile.toml)",
                                         style="yellow"), disabled=True))
             menu.clear_options()
             menu.add_options(opts)
-            if hl is not None and hl < menu.option_count:
-                menu.highlighted = hl
+            ids = [o.id for o in opts if o is not None]
+            want = hl_id if hl_id in ids else (f"preset:{sel.id}" if sel and f"preset:{sel.id}" in ids else None)
+            if want:
+                menu.highlighted = menu.get_option_index(want)
             elif menu.option_count:
                 menu.highlighted = 0
         self._show_detail(scr)
@@ -797,72 +809,136 @@ class LocalAIApp(EnginesMixin, App):
         menu = scr.query_one("#server-menu", OptionList)
         opt = menu.highlighted_option if menu.highlighted is not None else None
         oid = opt.id if opt else None
-        p = self.selected
-        if oid and oid.startswith("preset:"):
-            found = self.ctx.find_preset(oid.split(":", 1)[1])
-            p = found[2] if found else p
         st = self.manager.state
         t = Text()
         if oid == "act:provider":
             self._provider_detail(t, st)
-            scr.query_one("#server-detail", Static).update(t)
-            return
-        if oid == "act:safeguards":
-            self._safeguard_detail(t)
-            scr.query_one("#server-detail", Static).update(t)
-            return
-        if oid in ("act:idle", "act:unload"):
-            m = self.settings.idle_unload_minutes
-            t.append("Auto-unload when idle\n", style="bold")
-            t.append(f"  setting: {fmt_minutes(m)}" + ("  (Enter to change)\n" if oid == "act:idle" else "\n"))
-            t.append(f"  state:   {self.idle_text(st)}\n\n")
-            t.append("After this long without requests the engine is stopped and its VRAM\n"
-                     "and RAM are freed. Clients keep using the same endpoint: the next\n"
-                     "request loads the model again (~load time) and is then answered.\n"
-                     "Health/metrics polls don't count as use and don't wake it.\n\n")
-            t.append("Applies to servers started from this UI (or --headless), while it runs.\n"
-                     "Saved in ~/.config/ik-local-ai/settings.json", style="dim")
-            scr.query_one("#server-detail", Static).update(t)
-            return
-        gpu = self.ctx.gpu
-        t.append("GPU  ", style="bold")
-        t.append(f"{gpu.label if gpu else 'none registered (./install.sh gpus)'}\n")
-        if gpu:
-            t.append(f"  {gpu.pci} · {gpu.vram_gib:.0f} GiB · {gpu.family} · {gpu.kind}\n\n", style="dim")
-        if p:
-            eng = self.ctx.engines[p.engine]
-            found = self.ctx.find_preset(p.id)
-            prof: GpuProfile | None = found[1] if found else None
-            sel = " (selected)" if self.selected and p.id == self.selected.id else "  — Enter to select"
-            t.append(f"{p.name}{sel}\n", style="bold")
-            t.append(f"  id {p.id} · {p.origin} preset · profile {prof.name if prof else '—'}\n", style="dim")
-            sup = eng.support_for(gpu)
-            slabel, sstyle = SUPPORT_STYLE.get(sup.status, (sup.status, "white"))
-            t.append(f"  engine: {eng.name}  ")
-            t.append(slabel + "\n", style=sstyle)
-            m = eng.models.get(p.model)
-            if m:
-                ms = mdl.status(m, self.ctx.cfg.models_dir)
-                t.append(f"  model:  {m.name}  ")
-                t.append(("✓ " + ms.note) if ms.present else "✖ not downloaded (Engines → Models)",
-                         style="green" if ms.present else "red")
-                t.append("\n")
-            if err := self.preflight(eng, p):
-                t.append(f"  ✖ {err}\n", style="red")
-            t.append("\n" + p.description + "\n\n")
-            t.append("Settings (environment for the engine helper)\n", style="bold")
-            for k, v in p.env.items():
-                t.append(f"  {k:<16} {v}\n")
-            info = self.manager.engine_paths(eng, p)
-            if info.get("PORT"):
-                t.append(f"\nEndpoint  http://{info.get('HOST', '127.0.0.1')}:{info['PORT']}/v1\n", style="bold")
-            t.append(f"Headless  ik-local-ai-cli --headless --preset {p.id}\n", style="dim")
-        t.append("\nServer: ", style="bold")
-        label, color = PHASE_STYLE.get(st.phase, (st.phase, "white"))
-        t.append(label, style=color)
-        if st.preset and st.phase in ("starting", "ready") and self.selected and st.preset.id != self.selected.id:
-            t.append("\n  running a different preset — choose Restart to apply the selection", style="yellow")
+        elif oid == "act:settings":
+            self._settings_detail(t, st)
+        else:
+            p = self.selected
+            if oid and oid.startswith("preset:"):
+                found = self.ctx.find_preset(oid.split(":", 1)[1])
+                p = found[2] if found else p
+            elif oid in ("act:stop", "act:unload") and st.preset:
+                p = st.preset
+            if p:
+                self._preset_detail(t, p, st)
+            else:
+                t.append("Select a preset below.", style="dim")
+            t.append("\nServer  ", style="bold")
+            label, color = PHASE_STYLE.get(st.phase, (st.phase, "white"))
+            t.append(label, style=color)
+            if st.preset and st.phase in ("starting", "ready", "unloaded"):
+                t.append(f"  {st.preset.name}", style="dim")
         scr.query_one("#server-detail", Static).update(t)
+
+    def _preset_detail(self, t: Text, p: Preset, st) -> None:
+        from . import describe
+        eng = self.ctx.engines[p.engine]
+        gpu = self.ctx.gpu
+        f = describe.facts(eng, p, gpu, self.ctx.cfg.models_dir)
+        t.append(f"{p.name}\n", style="bold")
+        t.append(f"  {p.variant}", style="bold cyan")
+        t.append(f" · {eng.name} preset {p.id}" + (" · yours (_custom.toml)" if p.origin == "custom" else ""), style="dim")
+        if self.selected and p.id == self.selected.id:
+            t.append("  ● selected\n", style="green")
+        else:
+            t.append("  Enter to select\n", style="dim")
+        if f.notes:
+            t.append(f"  {f.notes}\n")
+
+        def row(label: str) -> None:
+            t.append(f"\n{label:<13}", style="bold")
+        row("Capabilities")
+        for i, (cap, ok) in enumerate(describe.capability_list(f)):
+            t.append(("\n" + " " * 13 if i else "") + ("✓ " if ok else "✗ ") + cap, style="green" if ok else "dim")
+        row("Context")
+        t.append(describe.context_text(f))
+        row("Memory")
+        if f.adaptive:
+            t.append(f"adapts to the card: at least ~{f.vram_gib:.0f} GiB VRAM")
+        elif f.vram_gib:
+            t.append(f"~{f.vram_gib:.1f} GiB VRAM ({'measured' if f.vram_measured else 'estimated'})")
+            if f.plan_gib:
+                t.append(f" of {f.plan_gib:.1f} planned")
+        else:
+            t.append("VRAM not measured", style="dim")
+        if f.host_gib:
+            t.append(f"\n{' ' * 13}{f.host_gib:.1f} GiB host RAM")
+        if f.offload_note:
+            t.append(f"\n{' ' * 13}{f.offload_note}", style="yellow")
+        if f.comfortable is True:
+            t.append(f"\n{' ' * 13}✓ fits comfortably", style="green")
+        elif f.comfortable is False:
+            t.append(f"\n{' ' * 13}⚠ above the comfortable plan: little VRAM headroom", style="yellow")
+        if f.decode_tps or f.prefill_tps:
+            row("Speed")
+            t.append(" · ".join(x for x in (f"~{f.decode_tps:.0f} tok/s decode" if f.decode_tps else "",
+                                             f"~{f.prefill_tps:,.0f} tok/s prefill" if f.prefill_tps else "") if x)
+                     + " (measured)")
+        row("Weights")
+        m = f.model
+        t.append(("\n" + " " * 13).join(o.removeprefix("https://") for o in f.origins) if f.origins else "—")
+        if m:
+            ms = mdl.status(m, self.ctx.cfg.models_dir)
+            t.append("\n" + " " * 13)
+            t.append(("✓ " + ms.note) if ms.present else "✖ not downloaded: Engines → Models",
+                     style="green" if ms.present else "red")
+        row("Engine")
+        sup = eng.support_for(gpu)
+        slabel, sstyle = SUPPORT_STYLE.get(sup.status, (sup.status, "white"))
+        t.append(f"{eng.name} ")
+        t.append(slabel, style=sstyle)
+        info = self.manager.engine_paths(eng, p)
+        t.append(f" on {gpu.name if gpu else 'no GPU'}" + (f" · port {info['PORT']}" if info.get("PORT") else ""),
+                 style="dim")
+        if err := self.preflight(eng, p):
+            t.append(f"\n{' ' * 13}✖ {err}", style="red")
+        prov = self._bench_provider_url()
+        row("Provider")
+        if prov:
+            t.append(prov, style="bold")
+            t.append(f"\n{' ' * 13}model \"{self._provider_id(p)}\"", style="")
+        else:
+            t.append("off: clients use the engine port directly", style="dim")
+        t.append(f"\n\nEngine settings  {' '.join(f'{k}={v}' for k, v in p.env.items())}\n", style="dim")
+        t.append(f"Headless  ik-local-ai-cli --headless --preset {p.id}\n", style="dim")
+
+    def _provider_id(self, p: Preset) -> str:
+        e = next((e for e in self.provider_models if e.preset.id == p.id), None)
+        return e.id if e else (p.model_key or p.id)
+
+    def _settings_detail(self, t: Text, st) -> None:
+        t.append("Server settings  ", style="bold")
+        t.append("Enter to change\n\n", style="dim")
+        t.append("Auto-unload when idle  ", style="bold")
+        t.append(f"{fmt_minutes(self.settings.idle_unload_minutes)}\n")
+        t.append(f"  {self.idle_text(st)}\n", style="dim")
+        t.append("  After this long without requests the engine stops and frees its VRAM and RAM; the next "
+                 "request loads it again. Health and metrics polls don't count.\n\n", style="dim")
+        self._safeguard_detail(t)
+
+    def choose_server_settings(self) -> None:
+        items = [("idle", Text.assemble(("⏲  Auto-unload when idle  ", "bold"),
+                                        fmt_minutes(self.settings.idle_unload_minutes)), False),
+                 ("sg", Text.assemble(("🛡  Safeguards  ", "bold"), self.sg.summary()), False)]
+
+        def detail(oid: str) -> Text:
+            t = Text()
+            if oid == "idle":
+                t.append("After this long without requests the engine stops and frees its VRAM and RAM; the next "
+                         "request loads it again.")
+            else:
+                self._safeguard_detail(t)
+            return t
+
+        def picked(oid: str | None) -> None:
+            if oid == "idle":
+                self.choose_idle()
+            elif oid == "sg":
+                self.choose_safeguards()
+        self.push_screen(PickScreen("Server settings", items, detail, start="idle"), picked)
 
     def _provider_detail(self, t: Text, st) -> None:
         r = self.router
@@ -909,10 +985,8 @@ class LocalAIApp(EnginesMixin, App):
                 self.start_selected()
         elif oid == "act:unload":
             self.unload_model("unloaded from the menu")
-        elif oid == "act:idle":
-            self.choose_idle()
-        elif oid == "act:safeguards":
-            self.choose_safeguards()
+        elif oid == "act:settings":
+            self.choose_server_settings()
         elif oid == "act:stop":
             self.stop_server()
         elif oid == "act:restart":
@@ -977,63 +1051,6 @@ class LocalAIApp(EnginesMixin, App):
     def _engines_select(self, ev: OptionList.OptionSelected) -> None:
         if ev.option.id:
             self.engine_action(ev.option.id)
-
-    # ------------------------------------------------------------- storage --
-    def refresh_storage(self, force: bool = False) -> None:
-        if self._storage_busy or (self.storage is not None and not force):
-            return
-        self._storage_busy = True
-        if isinstance(self.screen, MainScreen):
-            self.screen.query_one("#storage-summary", Static).update(Text("Scanning model folders…", style="yellow"))
-        self._scan_storage()
-
-    @work(thread=True, exclusive=True, group="storage")
-    def _scan_storage(self) -> None:
-        try:
-            rep = collect(self.ctx)
-        finally:
-            self._storage_busy = False
-        self.call_from_thread(self._show_storage, rep)
-
-    def _show_storage(self, rep) -> None:
-        self.storage = rep
-        if not isinstance(self.screen, MainScreen):
-            return
-        scr = self.screen
-        engines = sum(i.size or 0 for i in rep.items if i.kind == "engine")
-        s = Text()
-        s.append("Models folder: ", style="bold")
-        s.append(f"{rep.root}")
-        s.append("   (change: models_dir in ~/.config/ik-local-ai/config.toml)\n", style="dim")
-        s.append(f"Models use {human(rep.unique_model_bytes)} (shared files counted once)   ·   "
-                 f"engine sources/builds {human(engines)}\n")
-        for m, (tot, used, free) in rep.disks.items():
-            s.append(f"Disk {m}: {human(free)} free of {human(tot)} ({used / tot * 100:.0f}% used)\n", style="dim")
-        s.append("Download / verify / delete models in Engines → <engine> → Models   ·   r = rescan", style="dim")
-        scr.query_one("#storage-summary", Static).update(s)
-        t = scr.query_one("#storage-table", DataTable)
-        t.clear()
-        for i, it in enumerate(rep.items):
-            t.add_row(it.engine, it.kind, it.label, str(it.path).replace(str(Path.home()), "~"), human(it.size),
-                      it.note, key=str(i))
-        self._show_files(0)
-
-    @on(DataTable.RowHighlighted, "#storage-table")
-    def _storage_row(self, ev: DataTable.RowHighlighted) -> None:
-        self._show_files(ev.cursor_row)
-
-    def _show_files(self, row: int) -> None:
-        if not self.storage or not isinstance(self.screen, MainScreen) or row >= len(self.storage.items):
-            return
-        it = self.storage.items[row]
-        t = Text(f"{it.path}\n", style="bold")
-        if it.kind == "engine":
-            t.append("Engine source + build. Removed by Engines → Uninstall engine.", style="dim")
-        elif not it.files:
-            t.append("(no files)", style="dim")
-        for name, size in it.files:
-            t.append(f"  {human(size):>10}  {name}\n")
-        self.screen.query_one("#storage-files", Static).update(t)
 
     # ---------------------------------------------------------- safeguards --
     def _guard_check(self, preset: Preset) -> str | None:
@@ -1119,15 +1136,14 @@ class LocalAIApp(EnginesMixin, App):
             installed = {e: bool(i.version) for e, i in self.engine_info.items()}
             self._recs_sig = tuple(sorted(installed.items()))
             si = rec.system_info(self.ctx)
-            cands = rec.candidates(self.ctx, installed, si)
-            result = (si, cands, rec.recommend(cands))
+            result = (si, rec.entries(self.ctx, si, installed), installed)
         except Exception as exc:
             result = None
             self._recs_failed = True       # don't retry on every tick; r retries
-            self.call_from_thread(self.notify, f"Recommendations failed: {exc}", severity="error")
+            self._on_ui(self.notify, f"Recommendations failed: {exc}", severity="error")
         finally:
             self._recs_busy = False
-        self.call_from_thread(self._set_recs, result)
+        self._on_ui(self._set_recs, result)
 
     def _set_recs(self, result) -> None:
         self.recs = result
@@ -1146,45 +1162,48 @@ class LocalAIApp(EnginesMixin, App):
         if self._recs_sig != tuple(sorted((e, bool(i.version)) for e, i in self.engine_info.items())) \
                 and not self._recs_busy:
             self.refresh_recommendations()    # engine checks finished or changed since the last pass
-        si, cands, recs = self.recs
-        key = (id(self.recs), self.selected.id if self.selected else None)
+        si, ents, _ = self.recs
+        key = id(self.recs)
         if key != self._rec_built_for:
             self._rec_built_for = key
             hl = menu.highlighted
-            opts: list = [Option(Text("⌂  This machine", style="bold"), id="rec:sys"), None]
-            for use, picks in recs.items():
-                opts.append(Option(Text(rec.USES[use], style="bold underline"), disabled=True))
-                for n, pk in enumerate(picks, 1):
-                    c = pk.cand
-                    mark = "●" if self.selected and c.preset.id == self.selected.id and \
-                        (not self.ctx.gpu or c.gpu.id == self.ctx.gpu.id) else " "
-                    style = "" if c.ready else "dim"
-                    opts.append(Option(Text(f" {mark}{n}. {c.preset.name} · {c.model.name if c.model else c.preset.model}",
-                                            style=style, overflow="ellipsis", no_wrap=True),
-                                       id=f"rec:{use}:{c.gpu.id}:{c.preset.id}"))
-                if not picks:
-                    opts.append(Option(Text("   nothing that fits here", style="dim"), disabled=True))
-            blocked = [c for c in cands if c.blockers]
-            if blocked:
-                opts += [None, Option(Text(f"✖  Not recommended here ({len(blocked)})", style="bold"), id="rec:blocked")]
+            opts: list = [Option(Text("⌂  This machine", style="bold"), id="rec:sys")]
+            for eng_id in dict.fromkeys(e.engine.id for e in ents):
+                group = [e for e in ents if e.engine.id == eng_id]
+                opts += [None, Option(Text(group[0].engine.name, style="bold underline"), disabled=True)]
+                for fit in (rec.GPU, rec.PARTIAL, rec.NONE):
+                    rows = [e for e in group if e.fit == fit]
+                    if not rows:
+                        continue
+                    opts.append(Option(Text(f" {rec.FIT_ICON[fit]} {rec.FIT_LABEL[fit]}", style=f"bold {rec.FIT_STYLE[fit]}"),
+                                       disabled=True))
+                    for e in rows:
+                        b = e.best()
+                        line = Text(f"    {e.family}")
+                        if b:
+                            tail = f" · {b.context // 1024}K" if b.context else ""
+                            room = max(4, 36 - len(e.family) - len(tail))
+                            q = b.quant.name if len(b.quant.name) <= room else b.quant.name[:room - 1] + "…"
+                            line.append(f"  {q}{tail}", style="dim")
+                        opts.append(Option(line, id=f"rec:m:{e.key}"))
             menu.clear_options()
             menu.add_options(opts)
             menu.highlighted = hl if hl is not None and hl < menu.option_count else 0
         self._show_rec_detail(scr)
 
-    def _find_pick(self, oid: str):
-        if not self.recs or not oid.startswith("rec:") or oid.count(":") < 3:
+    def _find_entry(self, oid: str):
+        if not self.recs or not oid.startswith("rec:m:"):
             return None
-        _, use, gid, pid = oid.split(":", 3)
-        return next((pk for pk in self.recs[2].get(use, []) if pk.cand.gpu.id == gid and pk.cand.preset.id == pid), None)
+        return next((e for e in self.recs[1] if e.key == oid[6:]), None)
 
     def _show_rec_detail(self, scr) -> None:
         menu = scr.query_one("#rec-menu", OptionList)
         opt = menu.highlighted_option if menu.highlighted is not None else None
         oid = (opt.id if opt else None) or "rec:sys"
-        si, cands, _ = self.recs
+        si, ents, installed = self.recs
         t = Text()
-        if oid == "rec:sys":
+        e = self._find_entry(oid)
+        if e is None:
             t.append("This machine\n", style="bold")
             t.append(f"  platform  {si.platform} · {si.arch}\n  CPU       {si.cpu} · {si.cores} threads\n"
                      f"            features: {si.cpu_features()}\n  RAM       {si.ram_gib:.0f} GiB visible"
@@ -1193,42 +1212,84 @@ class LocalAIApp(EnginesMixin, App):
                 t.append(f"  GPU {g.id}  {g.name} · {g.vendor}/{g.arch} · {g.vram_gib:.0f} GiB\n")
             if not si.gpus:
                 t.append("  no GPUs registered: Engines → Detect GPUs\n", style="yellow")
-            t.append("\nHow picks are made\n", style="bold")
-            t.append("For each application, presets for your GPUs are ranked by: curated for that use on the card, "
-                     "engine support, installed and downloaded, then measured speed (or context, or slots). "
-                     "Presets that need more VRAM or RAM than you have, or engines unsupported on the card, "
-                     "are left out (see the last entry). Greyed entries still need an install or a download. "
-                     "Enter on an entry selects that preset. r = refresh.", style="dim")
-        elif oid == "rec:blocked":
-            t.append("Not recommended on this machine\n\n", style="bold")
-            for c in cands:
-                if c.blockers:
-                    t.append(f"{c.preset.name}", style="bold")
-                    t.append(f"  ({c.preset.id}, {c.engine.name}, {c.gpu.name})\n", style="dim")
-                    t.append("  " + "; ".join(c.blockers) + "\n\n", style="red")
+            t.append("\nHow fit is decided\n", style="bold")
+            t.append(f"Each quantization of each model is checked on every GPU with the memory data in its "
+                     f"manifest: VRAM before any context, plus the KV cache per token, plus host-RAM tables. "
+                     f"Models may plan {rec.COMFORT:.0%} of a GPU's VRAM (the rest is for the driver, display and "
+                     f"other apps) and the host RAM minus {rec.RAM_RESERVE_GIB:.0f} GiB.\n\n", style="dim")
+            for fit, what in ((rec.GPU, f"weights and at least {rec.MIN_CONTEXT // 1024}K tokens of context fit in VRAM"),
+                              (rec.PARTIAL, "only with part of the weights in host RAM (slower), or only a short context"),
+                              (rec.NONE, "not even that, with any quantization")):
+                t.append(f"  {rec.FIT_ICON[fit]} {rec.FIT_LABEL[fit]:<15}", style=rec.FIT_STYLE[fit])
+                t.append(f" {what}\n")
+            t.append("\nThe list is grouped by engine. Highlight a model for its uses and the largest recommended "
+                     "context per quantization; Enter selects its best preset. r = refresh.", style="dim")
         else:
-            pk = self._find_pick(oid)
-            if pk:
-                c = pk.cand
-                t.append(f"{c.preset.name}\n", style="bold")
-                t.append(f"  {c.model.name if c.model else c.preset.model}\n  {c.engine.name} on {c.gpu.name} · "
-                         f"preset {c.preset.id}\n\n", style="dim")
-                t.append(f"Why for {rec.USES[pk.use].lower()}\n", style="bold")
-                for w in pk.why:
-                    t.append(f"  • {w}\n")
-                for n in c.notes:
-                    t.append(f"  • {n}\n", style="yellow")
-                t.append("\nFit\n", style="bold")
-                need = c.preset.vram_gib or (c.model.min_vram_gib if c.model else 0)
-                t.append(f"  VRAM   ~{need:.1f} of {c.gpu.vram_gib:.0f} GiB" if need else "  VRAM   not measured")
-                t.append(f"\n  RAM    needs {c.model.min_ram_gib:.0f} of {si.ram_gib:.0f} GiB" if c.model and c.model.min_ram_gib else "")
-                t.append(f"\n  window {c.context // 1024}K · {c.slots} slot(s) · tools {c.tool_mode} · "
-                         f"{'text + images' if c.vision else 'text only'}\n")
-                t.append("\nNext  ", style="bold")
-                t.append(c.next_step() + "\n", style="green" if c.ready else "yellow")
-                if c.preset.description:
-                    t.append("\n" + c.preset.description + "\n", style="dim")
+            self._rec_entry_detail(t, e, si, installed)
         scr.query_one("#rec-detail", Static).update(t)
+
+    def _rec_entry_detail(self, t: Text, e, si, installed) -> None:
+        fit = e.fit
+        t.append(f"{e.family}\n", style="bold")
+        t.append(f"  {e.engine.name} · ", style="dim")
+        t.append(f"{rec.FIT_ICON[fit]} {rec.FIT_LABEL[fit]}\n", style=f"bold {rec.FIT_STYLE[fit]}")
+        b = e.best()
+        m0 = e.engine.models.get(b.manifest) if b and b.manifest else None
+        m0 = m0 or e.manifests[0]
+        if m0.params or m0.arch:
+            t.append(f"  {m0.params} parameters · {m0.arch}\n", style="dim")
+        t.append("\nGood for\n", style="bold")
+        for u in e.uses:
+            t.append(f"  • {rec.USES[u]}", style="")
+            t.append(f" — {rec.use_reason(u, e)}\n", style="dim")
+        for b in dict.fromkeys(e.blockers):
+            t.append(f"  {b}\n", style="red")
+        multi = len({r.gpu.id for r in e.results}) > 1
+        cur_gpu = None
+        if e.results:
+            t.append("\nQuantizations\n", style="bold")
+            t.append(f"    {'quantization':<22} {'max ctx':>7} {'GPU GiB':>8} {'RAM GiB':>8}\n", style="dim")
+        for r in e.results:
+            if multi and r.gpu.id != cur_gpu:
+                cur_gpu = r.gpu.id
+                t.append(f"  on {r.gpu.name} ({r.gpu.id})\n", style="bold dim")
+            t.append(f"  {rec.FIT_ICON[r.fit]} ", style=rec.FIT_STYLE[r.fit])
+            name = r.quant.name if len(r.quant.name) <= 22 else r.quant.name[:21] + "…"
+            t.append(f"{name:<22}", style="bold" if r.manifest else "")
+            t.append(f" {(str(r.context // 1024) + 'K') if r.context else '—':>7}", style="bold" if r.context else "dim")
+            t.append(f" {r.vram_gib:8.1f} {r.host_gib:8.1f}", style="dim")
+            t.append(("  est." if r.estimated else "") + ("" if r.manifest else " · not packaged") + "\n", style="dim")
+            if r.note:
+                t.append(f"      {r.note}\n", style="yellow" if r.fit == rec.PARTIAL else "dim")
+        if e.results:
+            t.append("  max ctx: the largest context that keeps the model within the plan (GPU and RAM are the "
+                     "memory at that context). est. = estimated from file sizes; the rest is measured on this "
+                     "engine. Not packaged = published, but no manifest here yet.\n", style="dim")
+        b = e.best()
+        if b:
+            t.append("\nNext  ", style="bold")
+            step = rec.next_step(e, b, installed, self.ctx.cfg.models_dir)
+            t.append(f"{b.quant.name}: {step}\n", style="green" if step.startswith("ready") else "yellow")
+        if e.presets:
+            t.append("\nPresets\n", style="bold")
+            for gpu, p in e.presets:
+                mark = "●" if self.selected and p.id == self.selected.id else " "
+                ctxp = p.env.get(e.engine.context_env, "") if e.engine.context_env else ""
+                t.append(f"  {mark} {p.name}", style="bold" if mark == "●" else "")
+                t.append(f"  ({p.id}" + (f", {int(ctxp) // 1024}K" if ctxp.isdigit() else "") +
+                         (f", {gpu.id}" if multi else "") + ")", style="dim")
+                lim = max((r.context for r in e.results if r.gpu.id == gpu.id and r.manifest == p.model), default=0)
+                if ctxp.isdigit() and lim and int(ctxp) > lim:
+                    if p.vram_gib and p.vram_gib <= gpu.vram_gib * rec.COMFORT:
+                        pass          # its own settings (e.g. a smaller KV type) keep it within the plan: measured
+                    elif p.vram_gib:
+                        t.append(f"  measured {p.vram_gib:.1f} GiB: little VRAM headroom", style="yellow")
+                    else:
+                        t.append("  longer than the comfortable context at the default KV type (not measured)",
+                                 style="yellow")
+                t.append("\n")
+        if m0.description:
+            t.append("\n" + m0.description + "\n", style="dim")
 
     @on(OptionList.OptionHighlighted, "#rec-menu")
     def _rec_highlight(self, ev) -> None:
@@ -1237,22 +1298,28 @@ class LocalAIApp(EnginesMixin, App):
 
     @on(OptionList.OptionSelected, "#rec-menu")
     def _rec_select(self, ev: OptionList.OptionSelected) -> None:
-        pk = self._find_pick(ev.option.id or "")
-        if not pk:
+        e = self._find_entry(ev.option.id or "")
+        if not e:
             return
-        c = pk.cand
-        if self.ctx.gpu and c.gpu.id != self.ctx.gpu.id:
-            self.notify(f"{c.preset.name} is for {c.gpu.name}: switch GPU in Server & presets first", severity="warning")
+        b = e.best()
+        gpu_id = self.ctx.gpu.id if self.ctx.gpu else None
+        # the preset of the best packaged quant on the active GPU, else any preset of the model there
+        cands = [p for g, p in e.presets if g.id == gpu_id] if gpu_id else [p for _, p in e.presets]
+        pick = next((p for p in cands if b and p.model == b.manifest), None) or (cands[0] if cands else None)
+        if not pick:
+            self.notify(f"No preset for {e.family} on this GPU yet" +
+                        (f". {rec.next_step(e, b, self.recs[2], self.ctx.cfg.models_dir)}" if b else ""),
+                        severity="warning", timeout=10)
             return
-        self.selected = c.preset
-        self.settings.last_preset = c.preset.id
+        self.selected = pick
+        self.settings.last_preset = pick.id
         try:
             self.settings.save()
         except OSError:
             pass
         self._menu_built_for = self._rec_built_for = None
-        self.notify(f"Selected {c.preset.name}. " + ("Start it in Server & presets, or request it through the provider."
-                                                     if c.ready else f"Next: {c.next_step()}"), timeout=10)
+        self.notify(f"Selected {pick.name}. Start it in Server & presets, or request it through the provider.",
+                    timeout=10)
         self.tick()
 
     # ---------------------------------------------------------- benchmarks --

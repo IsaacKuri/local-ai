@@ -1,0 +1,11 @@
+# gpu-db/cards/amd-rx-7800-xt.toml — card header (see _template.toml). Specs from the vendor;
+# PCI ids from pci.ids [ref: pci-ids]. Presets for it are estimates until verified = true.
+
+[card]
+name          = "AMD Radeon RX 7800 XT"
+vendor        = "amd"
+archs         = ["gfx1101"]
+pci_ids       = ["1002:747e"]
+vram_gib      = 16
+bandwidth_gbs = 624
+verified      = false
