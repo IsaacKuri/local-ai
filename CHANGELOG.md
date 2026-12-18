@@ -17,6 +17,8 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
 ## [Unreleased]
 
+## [0.1.0-beta.2] - 2026-12-17
+
 ### Highlights
 - **Guided model setup** (new *✚ Model setup* view, and `ik-local-ai-cli model …` for scripts and
   agents, `--json` everywhere): pick an engine; pick a model from the curated ones, from the
@@ -188,5 +190,6 @@ First public beta.
 - `REFERENCES.MD` (dated sources and measurements), `CITATION.cff`, `AGENTS.md`
   standards.
 
-[Unreleased]: https://github.com/IsaacKuri/local-ai/compare/v0.1.0-beta.1...HEAD
+[Unreleased]: https://github.com/IsaacKuri/local-ai/compare/v0.1.0-beta.2...HEAD
+[0.1.0-beta.2]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.2
 [0.1.0-beta.1]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.1
