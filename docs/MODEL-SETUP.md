@@ -1,0 +1,153 @@
+# Model setup
+
+Add a model to an engine, check that it fits your GPU, download it and make a preset for your
+card. The terminal UI (**✚ Model setup**) and the command line (`ik-local-ai-cli model …`) run the
+same steps with the same code (`cli/localai_cli/modelsetup.py`), so a person and an agent get the
+same result.
+
+## For agents: the short version
+
+Every command takes `--json` and exits 0 on success, 1 on an error (the message is on stderr,
+as `{"error": …}` with `--json`).
+
+```bash
+ik-local-ai-cli model engines --json                         # 1. engines, their setup mode and settings
+ik-local-ai-cli model list xe-serve --json                   # 2a. catalog/curated models with their fit
+ik-local-ai-cli model search "gemma-4-E4B" --json            # 2b. gguf engines: Hugging Face repos
+ik-local-ai-cli model files unsloth/gemma-4-E4B-it-GGUF --json   #   its quantizations, options and fit
+ik-local-ai-cli model add llama-cpp unsloth/gemma-4-E4B-it-GGUF:Q4_K_M --download   # 3+4. add + download
+ik-local-ai-cli model check xe-serve --json                  #    sources hold the weights? (--fix repairs added ones)
+ik-local-ai-cli model params llama-cpp gemma-4-e4b-it-q4_k_m --json    # 5. settings + safe defaults + memory
+ik-local-ai-cli model preset llama-cpp gemma-4-e4b-it-q4_k_m --name Chat --json   # 6. preset for this card
+ik-local-ai-cli --headless --preset <preset-id>              # 7. run it (or call it through the provider)
+```
+
+Rules for agents:
+
+1. **Pick a quantization that fits.** In `model list` / `model files`, `fit` is `gpu` (fits on
+   the GPU), `partial` (only with CPU offload or a short context) or `none`. Prefer `gpu`, then
+   the largest `size_gib` among those. `max_context` is the largest context that fits the plan.
+2. **Keep the safe defaults** unless the user asked for something: `model preset` without `--set`
+   uses them. Check `estimate.fits` in `model params --json` before overriding (`--set context=…`,
+   `--set slots=…`); never save a preset the estimate says is over the plan without telling the user.
+3. **Download before running.** `model preset` works before the download finishes, but a preset
+   whose files are missing can't start (`downloaded: false` in the JSON).
+4. **Don't edit curated files** (`engines/*/models`, `engines/*/gpu-profiles/*/_default.toml`).
+   Everything the setup writes goes to `~/.config/ik-local-ai/` (below).
+5. **Back up before risky changes:** `ik-local-ai-cli settings export <path>`.
+6. `ik-local-ai-cli model guide` prints these steps.
+
+## The steps
+
+### 1. Engine
+
+`model engines` / the first screen of the wizard. Each engine declares how it finds models
+(`engine.toml [setup] models`):
+
+| Mode | Meaning | Engines today |
+|---|---|---|
+| `gguf` | Any GGUF on Hugging Face, plus the curated manifests | llama.cpp |
+| `catalog` | Only the checkpoints its build supports: the build's own list, plus the curated manifests | xe-serve |
+| `manifests` | The curated manifests only | Strata |
+
+### 2. Model and quantization
+
+- **Catalog engines** list what the installed build says it runs on this card. xe-serve's list
+  comes from `xe-serve launcher`'s recipe catalog. The CLI asks the build again after every engine
+  install or update, so the list always matches the build you run; `engines/<id>/catalog.json` is
+  the copy shipped with the repo (used before the engine is installed). Refresh by hand:
+  `ik-local-ai-cli model catalog xe-serve --refresh`, or Model setup → Refresh engine model lists.
+- **GGUF engines:** search Hugging Face (most downloaded first), open a repo, and every
+  quantization (single files and `-00001-of-0000N` shard sets) is listed with its fit.
+- **The fit** is the same as in Recommended: the weights plus the KV cache for the context must
+  stay within 88 % of the card's VRAM; host-RAM tables must fit the RAM left for models. For a
+  model without a curated manifest the KV cache per token is read from the model's own metadata
+  (the GGUF header, streamed from Hugging Face without downloading the file, or `config.json`),
+  counting full-attention, sliding-window, hybrid and shared-KV layers apart. Numbers are marked
+  *estimate* until a preset is measured.
+
+### 3. Options
+
+Files the model can use besides its weights, each with a default:
+
+- **N-gram / engram table** (Qwen4 on xe-serve: INT8 19.4 GiB or 4-bit 9.5 GiB, in host RAM)
+- **Vision projector** (`mmproj-*.gguf`: F16 first; or none for text only)
+- **MTP drafter** (`mtp-*.gguf`: a small draft model for multi-token prediction)
+
+The fit is recomputed for each choice.
+
+### 4. Add and download
+
+Before anything is added, the setup lists every source on Hugging Face (`model check` does the
+same for all models an engine lists). A source that names no branch while its `main` branch holds
+no weights gets the branch matching its bits and expected size (EXL3 repos keep each size on its
+own branch); a source still holding less than half the expected size is refused. Downloads apply
+the same rule, and Models & storage shows such a model as *incomplete*, not downloaded.
+
+`model add` writes a manifest to `~/.config/ik-local-ai/models/<engine>/<id>.toml`, in the same
+format as the curated ones (`engines/README.md`), with the sources, the env the engine needs and
+the memory estimate. Downloads resume, are size-checked, and Verify also checks the sha256.
+Progress: the **Downloads** view (stop, retry/resume, a notification when it's done), Logs →
+*&lt;engine&gt; models*, or the CLI's progress lines. Deleting files is in Models & storage.
+
+### 5. Settings
+
+The engine's settings for this model (`engine.toml [[setup.param]]`; only those whose `needs`
+the model has): context, parallel requests, KV cache type, MTP, vision, reasoning, CPU offload,
+… The safe defaults come from this machine:
+
+- the largest context that fits the plan (at most 128K; halved until the estimate fits),
+- one request at a time,
+- CPU offload only when the weights don't fit the GPU otherwise,
+- MTP and vision on when the model has them (turn MTP off if the engine build rejects it),
+- the engine's own recommendations for the model (`[defaults]`, e.g. from its catalog).
+
+In the UI: Enter changes a setting (toggle, next choice, or type a value: `64k`, `65536`),
+←/→ step down/up, and the memory estimate updates as you go.
+
+### 6. Preset
+
+Saved to `~/.config/ik-local-ai/profiles/<engine>/<card>.toml` for the selected GPU's card
+(`gpu-db/cards`; a GPU it doesn't know gets a header in `~/.config/ik-local-ai/cards/`). Its title
+is generated like every other preset (`<model> · <context> · <quant> · <slots>`), the name you
+give becomes its purpose, and it shows up in Server & presets and in the provider's `/v1/models`.
+The same id replaces the preset (`--id`).
+
+## Your files
+
+| Path | What |
+|---|---|
+| `~/.config/ik-local-ai/models/<engine>/<id>.toml` | models you added |
+| `~/.config/ik-local-ai/profiles/<engine>/<card>.toml` | your presets |
+| `~/.config/ik-local-ai/cards/<card>.toml` | headers for GPUs `gpu-db/cards` lacks |
+| `~/.local/share/ik-local-ai/engines/<id>/catalog.json` | the installed build's model list |
+| `~/.local/share/ik-local-ai/activity.log` | every add, preset, download, delete, export, import |
+
+Nothing here is touched by updates. Remove a model you added with `model remove` or Model setup →
+the model → Remove (its files stay until you delete them in Models & storage).
+
+## Export and import
+
+```bash
+ik-local-ai-cli settings export ~/ik-local-ai-settings.zip
+ik-local-ai-cli settings import ~/ik-local-ai-settings.zip            # another machine
+ik-local-ai-cli settings import ~/ik-local-ai-settings.zip --paths    # same machine / reinstall
+```
+
+The zip holds `config.toml`, `gpus.toml`, the UI settings, your presets, the models you added
+(manifests, not weights), card headers, benchmark results and the activity log. Import saves the
+current settings to `~/.local/share/ik-local-ai/backups/` first. `config.toml` (models folder,
+engine source folders) and `gpus.toml` are machine-specific: they are restored only with
+`--paths` (UI: "Restore everything"). Presets from the older `_custom.toml` files are merged into
+`profiles/`. Model weights aren't in the zip: download them again (the activity log and the
+manifests say exactly what you had).
+
+## For maintainers: catalogs ship with the builds
+
+- An engine that runs listed models only sets `[setup] models = "catalog"` and implements
+  `helpers/engine.sh catalog` (print the build's model list as JSON, format in
+  `engines/README.md` → *Model catalog*).
+- Before a release, with the engine version you release against installed, run
+  `tools/update-catalogs.sh` and commit the changed `engines/<id>/catalog.json`.
+- The CLI refreshes its private copy after every engine install or update, so users of a newer
+  or older build get that build's list.

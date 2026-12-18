@@ -84,6 +84,7 @@ SYCL_ARCH="${SYCL_ARCH-auto}"
 # table re-stamped as shard 2, Qwen sampling, MTP head).
 MODEL_FILE="${MODEL_FILE:-}"
 MMPROJ_FILE="${MMPROJ_FILE:-}"
+MTP_FILE="${MTP_FILE:-}"             # a separate MTP drafter GGUF (mtp-*.gguf); empty = the model's own MTP head
 EXTRA_ARGS="${EXTRA_ARGS:-}"         # more llama-server flags from a manifest or preset
 
 HF_REPO="${HF_REPO:-unsloth/Qwen4-35B-A3B-GGUF}"
@@ -310,7 +311,12 @@ cmd_install() {
       if [[ -n "$arch" ]] && ! command -v ocloc >/dev/null; then
         warn "ocloc not found: building JIT kernels instead of AOT for $arch (slower first load)"; arch=""
       fi
-      [[ -n "$arch" ]] && args+=(-DGGML_SYCL_DEVICE_ARCH="$arch") ;;
+      if [[ -n "$arch" ]]; then
+        # AOT needs shared libs: ggml-sycl carries its spir64_gen link options as PRIVATE, so in a
+        # static build the programs link with the default spir64 target and drop every kernel
+        # (llama-server then segfaults on load). In libggml-sycl.so the AOT device link happens.
+        args+=(-DGGML_SYCL_DEVICE_ARCH="$arch" -DBUILD_SHARED_LIBS=ON)
+      fi ;;
     cuda)
       [[ "$GPU_ARCH" == sm_* ]] && args+=(-DCMAKE_CUDA_ARCHITECTURES="${GPU_ARCH#sm_}")
       args+=(-DGGML_CUDA=ON) ;;
@@ -325,6 +331,12 @@ cmd_install() {
   rm -f "$BUILD_DIR/CMakeCache.txt"
   cmake -S "$LLAMA_DIR" -B "$BUILD_DIR" "${args[@]}"
   cmake --build "$BUILD_DIR" --config Release -j"$(nproc)" --target "${targets[@]}"
+  if [[ "$BACKEND" == sycl ]]; then          # a SYCL build without GPU kernels "succeeds" and then segfaults
+    local lib="$BUILD_DIR/bin/libggml-sycl.so" kern
+    [[ -e "$lib" ]] || lib="$BUILD_DIR/bin/llama-server"
+    kern="$(objdump -h "$lib" 2>/dev/null | awk '/OFFLOAD_BUNDLE__sycl/ {print $3}' | while read -r h; do echo $((16#$h)); done | sort -n | tail -1)"
+    [[ -z "$kern" || "$kern" -ge 1048576 ]] || die "the SYCL build has no GPU kernels (${kern} bytes in $(basename "$lib")); rebuild with SYCL_ARCH=\"\" (JIT)"
+  fi
   log "Built: $BUILD_DIR/bin"
 }
 cmd_build() { cmd_install "$@"; }   # old name
@@ -390,6 +402,7 @@ server_args() {
   if [[ "$MTP" == 1 ]]; then
     a+=(--spec-type draft-mtp --spec-draft-n-max "$MTP_DEPTH"
         --cache-type-k-draft "$KV_TYPE" --cache-type-v-draft "$KV_TYPE")
+    [[ -n "$MTP_FILE" ]] && a+=(--model-draft "$MTP_FILE" -ngld 99)
   fi
   # Qwen's recommended sampling (Unsloth guide), per reasoning mode; other models keep the
   # GGUF's own defaults (SAMPLING=model)
@@ -423,7 +436,7 @@ cmd_serve() {
 cmd_start() {
   [[ -n "$(gui_pids)" ]] && { gui_owned_note "$(gui_pids)"; exit 1; }
   server_running && die "already running on port $PORT (./engine.sh status / stop)"
-  local vars; vars="$(env | grep -E '^(CTX|PARALLEL|BATCH|UBATCH|KV_TYPE|CPU_MOE|MTP|MTP_DEPTH|REASONING|SAMPLING|SPARSE_FA|QUANT|ENGRAM|VISION|MMPROJ|MMPROJ_FILE|MODEL_FILE|EXTRA_ARGS|MMPROJ_OFFLOAD|PORT|HOST|THREADS|MODEL_DIR|LLAMA_DIR|BUILD_DIR|BACKEND|INSTALL_METHOD|MODELS_DIR|GPU_VENDOR|GPU_ARCH|GPU_PCI|GPU_NAME)=' | sed 's/^/export /; s/$/;/' | tr '\n' ' ' || true)"
+  local vars; vars="$(env | grep -E '^(CTX|PARALLEL|BATCH|UBATCH|KV_TYPE|CPU_MOE|MTP|MTP_DEPTH|MTP_FILE|REASONING|SAMPLING|SPARSE_FA|QUANT|ENGRAM|VISION|MMPROJ|MMPROJ_FILE|MODEL_FILE|EXTRA_ARGS|MMPROJ_OFFLOAD|PORT|HOST|THREADS|MODEL_DIR|LLAMA_DIR|BUILD_DIR|BACKEND|INSTALL_METHOD|MODELS_DIR|GPU_VENDOR|GPU_ARCH|GPU_PCI|GPU_NAME)=' | sed 's/^/export /; s/$/;/' | tr '\n' ' ' || true)"
   mkdir -p "$LOG_DIR"
   tmux new-session -d -s "$SESSION" \
     "$vars \"$SCRIPT_DIR/engine.sh\" serve 2>&1 | tee \"$LOG_DIR/server.log\""

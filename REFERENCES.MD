@@ -285,6 +285,30 @@ VRAM before context and KV cache per token, Intel Arc Pro B60 (WSL2) — 2026-12
 - llama.cpp (KV q8_0, MTP off) Qwen4 UD-IQ4_XS: 20.53 GiB at 16K, 20.81 at 64K, 20.99 at 96K (Windows GPU counters, 2.13 GiB in use by other apps at idle) → ~6 KiB/token. With `CPU_MOE=5` at 32K: 18.89 GiB instead of 20.82 (1.93 GiB of experts in host RAM).
 - Used for: `[fit]` in the model manifests and the 88 % VRAM plan in `cli/localai_cli/recommend.py`.
 
+### gguf-spec
+GGUF file format — https://github.com/ggml-org/ggml/blob/master/docs/gguf.md
+- Referenced: 2026-12-17 · Checked: 2026-12-17
+- Used for: reading a GGUF header (magic, version, metadata key/value types) straight from Hugging Face, and the
+  metadata keys behind the KV-cache estimate (`<arch>.block_count`, `attention.head_count_kv`, `key_length`,
+  `sliding_window(_pattern)`, `shared_kv_layers`, `full_attention_interval`, `nextn_predict_layers`, `expert_count`).
+- Cited in: cli/localai_cli/modelinfo.py, engines/README.md.
+
+### hf-hub-api
+Hugging Face Hub API — https://huggingface.co/docs/hub/api
+- Referenced: 2026-12-17 · Checked: 2026-12-17
+- Used for: model search (`/api/models?search=&filter=gguf&sort=downloads`), repo trees per revision
+  (`/api/models/<repo>/tree/<rev>?recursive=1`), card data (licence, base model) and file downloads
+  (`/<repo>/resolve/<rev>/<path>`).
+- Cited in: cli/localai_cli/hf.py, cli/localai_cli/models.py.
+
+### xe-serve-quant-tiers
+xe-serve QUANTIZATION-TIERS.md and `xe-serve launcher` (v0.15.0) — https://github.com/SergiioB/xe-serve/blob/main/docs/QUANTIZATION-TIERS.md
+- Referenced: 2026-12-17 · Checked: 2026-12-17
+- Used for: the PLE n-gram table ladder (4-bit `ngram_lm4_row128.bin` 9.54 GiB next to the INT8 19.37 GiB one), which
+  families batch requests and take `--kv-quant`, and the launcher's recipe catalog (`GET /api/state`) that
+  `engines/xe-serve/helpers/catalog.py` converts.
+- Cited in: engines/xe-serve/helpers/catalog.py, engines/xe-serve/catalog.json.
+
 ### hf-quant-sizes
 Hugging Face model trees (file sizes) — https://huggingface.co/api/models/<repo>/tree/main
 - Referenced: 2026-12-16 · Checked: 2026-12-16

@@ -12,6 +12,7 @@ publish the GitHub release; beta and rc are marked as pre-releases.
 from __future__ import annotations
 
 import datetime
+import json
 import re
 import subprocess
 import sys
@@ -76,9 +77,24 @@ def cmd_check(version: str) -> None:
     print(f"release {version}: version files and changelog agree")
 
 
+def catalog_note() -> str:
+    """The shipped model catalogs and their dates, as a reminder to refresh them (docs/MODEL-SETUP.md)."""
+    old = []
+    for cat in sorted((ROOT / "engines").glob("*/catalog.json")):
+        try:
+            gen = json.loads(cat.read_text()).get("generated", "")
+        except ValueError:
+            gen = ""
+        old.append(f"{cat.parent.name} (generated {gen or '?'})")
+    return ("Model catalogs shipped: " + ", ".join(old) + ". Refresh them against the engine builds you release "
+            "with: tools/update-catalogs.sh") if old else ""
+
+
 def cmd_prepare(version: str) -> None:
     if git("symbolic-ref", "--quiet", "--short", "HEAD", check=False) != "main":
         die("release from the main branch")
+    if note := catalog_note():
+        print(note)
     if git("status", "--porcelain", "--untracked-files=no"):
         die("the working tree has uncommitted changes")
     tags = [t[1:] for t in git("tag", "-l", "v*").split() if VERSION_RE.match(t[1:])]

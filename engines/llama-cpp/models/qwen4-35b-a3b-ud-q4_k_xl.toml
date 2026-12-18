@@ -14,6 +14,7 @@ format      = "gguf"
 publisher   = "unsloth"
 origin      = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF"
 capabilities = ["tools", "reasoning"]
+features     = ["mtp"]   # settings the guided setup offers (engine.toml [[setup.param]] needs)
 description = """Unsloth's dynamic 4-bit with more bits on sensitive layers: closer to the full model than
 UD-IQ4_XS, for 32 GB cards. Q8_0 engram table in host RAM (~22 GB), vision projector 0.9 GB."""
 size_gib    = 45

@@ -23,6 +23,12 @@ def parse(argv: list[str]) -> argparse.Namespace:
                "  ik-local-ai-cli --versions                       releases of this CLI in your channel\n"
                "  ik-local-ai-cli --update                         newest release in your channel (changelog first)\n"
                "  ik-local-ai-cli --rollback [0.1.0-beta.1]        previous version, or a specific one\n"
+               "\nguided model setup and settings (each has --help and --json):\n"
+               "  ik-local-ai-cli model guide                      the steps (engine, model, fit, preset)\n"
+               "  ik-local-ai-cli model search gemma-4-E4B         GGUF repos on Hugging Face\n"
+               "  ik-local-ai-cli model add llama-cpp unsloth/gemma-4-E4B-it-GGUF:Q4_K_M --download\n"
+               "  ik-local-ai-cli model preset llama-cpp gemma-4-e4b-it-q4_k_m\n"
+               "  ik-local-ai-cli settings export ~/ik-local-ai-settings.zip\n"
                "\nThe UI and --headless also serve the model provider: an OpenAI-compatible\n"
                "endpoint (default http://127.0.0.1:18740/v1) that lists every ready preset as a\n"
                "model and loads the requested one on demand.",
@@ -58,7 +64,11 @@ def parse(argv: list[str]) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = parse(sys.argv[1:] if argv is None else argv)
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in ("model", "settings"):        # guided model setup / settings backup (setup_cli.py)
+        from .setup_cli import run as setup_run
+        return setup_run(argv)
+    args = parse(argv)
     if args.versions or args.update is not None or args.rollback is not None:
         from .selfupdate import run_cli
         action = "versions" if args.versions else "update" if args.update is not None else "rollback"

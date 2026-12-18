@@ -57,8 +57,9 @@ This repository is public. Follow these rules for every change:
   to the data files and read it. Never add a special case for one of them.
 - Shared shell code goes in `lib/` (`common.sh`, `deps.sh`, `gpu.sh`, `tui.sh`);
   shared Python goes in `cli/localai_cli/`.
-- Keep `_default.toml` presets curated, and never commit `_custom.toml` (the
-  user's presets, git-ignored).
+- Keep `_default.toml` presets curated, and never commit user files: presets and
+  models users add live in `~/.config/ik-local-ai/{profiles,models,cards}/` (the
+  older `_custom.toml` is still read).
 
 ## Code style
 
@@ -72,8 +73,8 @@ This repository is public. Follow these rules for every change:
   one-line comment, so the environment can override it.
 - **Paths:** XDG layout: config in `~/.config/ik-local-ai/`, data in
   `~/.local/share/ik-local-ai/`, models in the user's models folder (ext4, never
-  `/mnt/c`). Nothing is written to the repo at runtime except `logs/` and
-  `_custom.toml` (both git-ignored).
+  `/mnt/c`). Nothing is written to the repo at runtime except `logs/`
+  (git-ignored).
 
 ## UI first, headless second
 
@@ -186,6 +187,10 @@ downloads per vendor; `strata/` drives an upstream CLI) and keep
   - also work standalone, through `lib/common.sh` (`ik_gpu`, `ik_conf`).
 - **Defaults are card-neutral.** Card-specific values (context, slots, batch,
   drafter depth) come from presets; model-specific ones from the manifest's `[env]`.
+- **Model setup:** declare `[setup]` (`models` = `gguf` | `catalog` | `manifests`,
+  and `[[setup.param]]` for each setting). Catalog engines implement
+  `helpers/engine.sh catalog` and refresh the shipped `catalog.json` with
+  `tools/update-catalogs.sh` before a release.
 - **Dependencies:** each one has `check`, `install` and `remove`, in
   `lib/deps.sh` when two engines share it. Pin versions there.
 - **Versions:** `[source] github` releases are what users install, upgrade to
@@ -195,6 +200,10 @@ downloads per vendor; `strata/` drives an upstream CLI) and keep
 
 ## Implementing a model
 
+- **For a user (not the repo):** follow `docs/MODEL-SETUP.md`:
+  `ik-local-ai-cli model guide`, then `model add/download/preset` with `--json`.
+  Keep the safe defaults unless asked, and never save a preset whose estimate is
+  over the plan without saying so.
 - **Manifest:** `engines/<engine>/models/<model-id>.toml` (format in
   `engines/README.md`). `<model-id>` = `<family>-<params>-<quant>`, lower case.
 - **Be truthful about capabilities:**

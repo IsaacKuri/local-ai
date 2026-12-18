@@ -25,6 +25,8 @@ ik-local-ai-cli --help         # headless and listing flags
 | `--quiet` | Headless: don't mirror the engine log to stdout |
 | `--versions` · `--update [V]` · `--rollback [V]` · `--channel stable\|rc\|beta` | Versions of the CLI itself (see below); `--yes` accepts the changelog |
 | `--list presets\|engines\|models\|gpus\|provider\|recommend` | Print and exit (`provider` = what `/v1/models` offers; `recommend` = what to run here, per application) |
+| `model guide\|engines\|list\|search\|files\|add\|download\|check\|params\|preset\|remove\|catalog` | Guided model setup without the UI, for scripts and agents (`--json` on each; [docs/MODEL-SETUP.md](../docs/MODEL-SETUP.md)) |
+| `settings export [PATH]` · `settings import ZIP [--paths]` | Save / restore your settings, presets and added models as one zip |
 
 Headless refuses to start when the engine isn't supported on the GPU (unless
 `--force`), isn't installed, or the preset's model isn't downloaded. It exits
@@ -81,11 +83,25 @@ PgUp/PgDn to scroll long text such as release notes.
   - **Install / Update:** the release notes for everything you'd gain, then *Accept*. Builds run as background jobs with progress here and in the install log.
   - **Versions & rollback:** every release, marked installed / newer / older. A rollback shows the notes you'd **lose**. Only the active build is kept, so switching rebuilds.
   - **Models:** download (resumable), verify (size + sha256), delete (files shared with another downloaded model are kept).
-  - **Customize presets:** creates `_custom.toml` from a copy of the default preset and opens `$EDITOR`.
+  - **Customize presets:** opens your presets for the card (`~/.config/ik-local-ai/profiles/<engine>/<card>.toml`, created from a copy of the default preset) in `$EDITOR`.
   - **Uninstall engine:** removes the source, build and logs. Models stay.
 
   Updates are checked against GitHub at startup (cached for an hour); *Check for
   updates now* forces it. Anything not `supported` on the GPU asks first.
+- **Model setup:** the guided setup — engine, model (curated, the engine build's own catalog,
+  or a Hugging Face search for GGUF engines), quantization with its fit on this GPU, options
+  (n-gram/engram table, vision projector, MTP drafter), download, then the settings with safe
+  defaults for this machine and a live memory estimate, saved as a preset for the card. Also: the
+  models you added (download, make a preset, remove), **Export / Import settings** (one zip), and
+  *Refresh engine model lists*. Same steps on the command line: see below and
+  [docs/MODEL-SETUP.md](../docs/MODEL-SETUP.md).
+- **Downloads:** what is downloading now (progress bar, size, speed, time left, the last log
+  lines), models left half-downloaded on disk (only files of their own count), and what
+  finished this session. Enter on one: **Stop** (the files stay), **Stop and clear**,
+  **Retry** / **Resume** (continues where it stopped), **Clear** (delete its unfinished files;
+  files other models use stay), **Hide**, or its log. A
+  notification (and the terminal bell) says when a download finishes or fails. Deleting files
+  is done in Models & storage.
 - **Models & storage:** the models folder, disk space, and a table of what is stored, biggest
   first: models (✓ downloaded / ◐ partial / ● in use), files in the models folder that no model
   uses, and engine builds. **Enter** on a row: download, verify, delete, mark several for one

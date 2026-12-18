@@ -15,6 +15,7 @@ from textual.widgets import DataTable, Static
 
 from . import activity
 from . import models as mdl
+from . import modelsetup as ms
 from .screens import ConfirmScreen
 from .storage import StorageItem, collect, delete_other, human
 
@@ -309,6 +310,11 @@ class StorageMixin:
             body.append(f"  {human(i.size):>10}  ", style="bold")
             body.append(f"{i.label}\n")
             body.append(f"              {str(i.path).replace(str(Path.home()), '~')}\n", style="dim")
+        added = [i for i in sel if i.model and i.model.origin == "user"]
+        if added:
+            body.append(f"\n{', '.join(i.model.name for i in added)}: added with Model setup, so "
+                        f"{'it leaves' if len(added) == 1 else 'they leave'} the model lists too, with your presets "
+                        "that run them (add again in Model setup).", style="yellow")
         body.append(f"\nFrees about {human(total)}. ", style="bold")
         body.append("Files another downloaded model also uses are kept. This can't be undone; "
                     "models can be downloaded again from Engines → <engine> → Models.", style="dim")
@@ -321,7 +327,9 @@ class StorageMixin:
         done, errors = 0, []
         for it in sel:
             try:
-                if it.kind == "model" and it.eng and it.model:
+                if it.kind == "model" and it.eng and it.model and it.model.origin == "user":
+                    ms.remove(self.ctx, it.eng, it.model, files=True)   # added by you: gone from every list too
+                elif it.kind == "model" and it.eng and it.model:
                     mdl.delete(self.ctx, it.eng, it.model)
                 elif it.kind == "other":
                     delete_other(self.ctx, it.path)
@@ -331,4 +339,6 @@ class StorageMixin:
         self.storage_marked -= {i.key for i in sel}
         msg = f"Deleted {done} of {len(sel)}" + (f" · {errors[0]}" if errors else "")
         self._on_ui(self.notify, msg, severity="error" if errors else "information")
+        if any(i.model and i.model.origin == "user" for i in sel):
+            self._on_ui(self.reload_context)
         self._on_ui(self.disk_changed)

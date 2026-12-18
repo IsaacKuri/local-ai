@@ -41,6 +41,80 @@ live_efforts    = "chat_template_caps.reasoning_effort_levels"
 context_per_slot = true            # CTX is per slot: the KV cache holds CTX x PARALLEL tokens
 kv_env   = "KV_TYPE"
 kv_scale = { q8_0 = 1.0, f16 = 1.88, bf16 = 1.88, q4_0 = 0.53 }   # relative to the q8_0 default
+kv_bytes = 1.0625                  # bytes per KV element with the default q8_0 (estimates from GGUF metadata)
+
+# Guided model setup (docs/MODEL-SETUP.md): any GGUF from Hugging Face, plus the curated manifests.
+[setup]
+models = "gguf"
+[setup.model_env]                  # env var that receives each downloaded file (Hugging Face GGUFs)
+model  = "MODEL_FILE"              # the GGUF (first shard of a split one)
+vision = "MMPROJ_FILE"             # mmproj-*.gguf
+mtp    = "MTP_FILE"                # mtp-*.gguf drafter
+[[setup.param]]
+id = "context"
+label = "Context per request"
+env = "CTX"
+kind = "context"
+affects = "context"
+[[setup.param]]
+id = "slots"
+label = "Parallel requests"
+env = "PARALLEL"
+min = 1
+max = 8
+default = "1"
+affects = "slots"
+help = "Each slot gets the full context: memory grows with slots x context."
+[[setup.param]]
+id = "kv"
+label = "KV cache type"
+env = "KV_TYPE"
+kind = "choice"
+choices = ["q8_0", "f16", "q4_0"]
+default = "q8_0"
+affects = "kv"
+help = "q8_0 halves the cache vs f16 with no measurable quality loss; q4_0 halves it again."
+[[setup.param]]
+id = "mtp"
+label = "Multi-token prediction"
+env = "MTP"
+kind = "bool"
+default = "0"
+needs = "mtp"
+help = "Speculative decoding with the model's MTP head or drafter: faster decode, same output."
+[[setup.param]]
+id = "mtp_depth"
+label = "MTP draft depth"
+env = "MTP_DEPTH"
+min = 1
+max = 6
+default = "2"
+needs = "mtp"
+[[setup.param]]
+id = "vision"
+label = "Vision (image input)"
+env = "VISION"
+kind = "bool"
+default = "1"
+needs = "vision"
+[[setup.param]]
+id = "reasoning"
+label = "Reasoning"
+env = "REASONING"
+kind = "choice"
+choices = ["on", "off"]
+default = "on"
+needs = "reasoning"
+[[setup.param]]
+id = "offload"
+label = "MoE layers kept in host RAM"
+env = "CPU_MOE"
+min = 0
+max = 128
+default = "0"
+needs = "offload"
+affects = "offload"
+help = "Only when the weights don't fit the GPU: slower decode, limited by RAM bandwidth."
 
 [source]
 legacy_src  = "~/src/llama.cpp"     # where earlier versions of this repo built it; install.sh offers to adopt it

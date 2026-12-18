@@ -75,10 +75,12 @@ class EnginesMixin:
                     info.rel_error = str(exc)
                     old = self.engine_info.get(eng.id)
                     if old and old.releases:
-                        info.releases, info.updates = old.releases, old.updates
+                        info.releases = old.releases
             elif eng.id in self.engine_info:
                 old = self.engine_info[eng.id]
-                info.releases, info.updates, info.rel_error = old.releases, old.updates, old.rel_error
+                info.releases, info.rel_error = old.releases, old.rel_error
+            if info.releases and not info.updates:      # against the version installed now (after an upgrade)
+                info.updates = updates.updates_available(info.releases, info.version)
             out[eng.id] = info
         self._on_ui(self._engines_refreshed, out)
 
@@ -131,7 +133,8 @@ class EnginesMixin:
             elif info.updates:
                 opts.append(Option(Text(f"    ↑  Update to {info.updates[0].tag}…", style="bold green"), id=f"eng:{eng.id}:install"))
             elif info.releases and updates.position(info.releases, info.version) is None:
-                opts.append(Option(Text("    ✓  Installed (newer than feed)", style="dim"),
+                opts.append(Option(Text("    ✓  Installed (" + {"newer": "newer than the listed releases"}.get(
+                    updates.feed_relation(info.releases, info.version), "not a listed release") + ")", style="dim"),
                                    id=f"eng:{eng.id}:install"))
             elif info.releases:
                 opts.append(Option(Text("    ✓  Up to date", style="dim"), id=f"eng:{eng.id}:install"))
@@ -224,8 +227,16 @@ class EnginesMixin:
                 t.append(f"  {'●' if cur else '○'} {r.tag:<16} {r.date}{'  pre' if r.prerelease else ''}"
                          f"{'  ← installed' if cur else ''}\n", style="bold" if cur else "")
             if info.releases and info.version and updates.position(info.releases, info.version) is None:
-                t.append(f"  {info.version} is not in this feed (newer than the listed releases, or a\n"
-                         "  branch build); every listed release counts as a switch, not an upgrade.\n", style="yellow")
+                rel = updates.feed_relation(info.releases, info.version)
+                tag, ahead = updates.base_tag(info.version)
+                built = f"  {info.version} = release {tag}" + (f" plus {ahead} newer commit{'s' if ahead != 1 else ''} on the "
+                                                               "main line (a build between releases, not a branch)" if ahead else "")
+                t.append(built + ".\n", style="yellow")
+                t.append({"older": f"  It is older than all {len(info.releases)} releases listed here (the feed shows only the "
+                                   "newest); every one of them is an upgrade.\n",
+                          "newer": "  It is newer than every listed release; installing one of them is a rollback.\n"}.get(
+                    rel, "  It isn't a listed release (a branch or local build); a listed release is a switch.\n"),
+                         style="yellow")
             t.append(f"\nUpgrades and rollbacks rebuild the chosen release in place (only the active build is kept). "
                      f"Build time: {eng.build_time or 'a few minutes'}. You'll see the release notes and must accept "
                      "before anything changes.", style="dim")
@@ -245,12 +256,15 @@ class EnginesMixin:
                          "engines/_template.gpu-profile.toml to\n"
                          f"engines/{eng.id}/gpu-profiles/<card>/_default.toml to add one.", style="yellow")
             else:
-                t.append(f"Profile  {prof.name}  ({prof.dir.relative_to(eng.dir.parent.parent)})\n", style="bold")
-                t.append("  _default.toml  curated presets (replaced on updates)\n")
-                t.append(f"  _custom.toml   {'exists' if prof.custom_file.exists() else 'not created yet'} — yours, git-ignored\n")
-                t.append("\nA preset in _custom.toml with the same id replaces the default one;\n"
-                         "a new id adds a preset. Enter opens it in $EDITOR "
-                         f"({os.environ.get('EDITOR') or 'nano'}).\n", style="dim")
+                t.append(f"Profile  {prof.name}\n", style="bold")
+                if prof.dir.is_relative_to(eng.dir):
+                    t.append(f"  curated:  {prof.dir.relative_to(eng.dir.parent.parent)}/_default.toml (replaced on updates)\n")
+                t.append(f"  yours:    {prof.custom_file}  {'' if prof.custom_file.exists() else '(not created yet)'}\n")
+                if prof.legacy_custom_file.exists():
+                    t.append(f"  older:    {prof.legacy_custom_file.name} next to the curated file (still read)\n", style="dim")
+                t.append("\nYour presets survive updates and go into Model setup → Export. A preset with the same\n"
+                         "id as a curated one replaces it; a new id adds one. Enter opens your file in $EDITOR "
+                         f"({os.environ.get('EDITOR') or 'nano'}); Model setup makes presets without editing.\n", style="dim")
                 for p in prof.presets:
                     t.append(f"  {'✎' if p.origin == 'custom' else '·'} {p.id:<16} {p.name}\n",
                              style="cyan" if p.origin == "custom" else "")
@@ -558,7 +572,7 @@ class EnginesMixin:
             if isinstance(res, str):
                 self.notify(res, severity="error")
             else:
-                self.notify(f"{action.title()} started: {m.name} (progress in Engines; log in Logs → {eng.name} models)")
+                self.notify(f"{action.title()} started: {m.name} — follow it in Downloads (stop / retry there)")
         elif action == "delete":
             st = self.manager.state
             if st.preset and st.preset.model == m.id and st.phase in ("starting", "ready", "unloaded"):
@@ -573,8 +587,14 @@ class EnginesMixin:
     @work(thread=True, group="models")
     def _delete_model(self, eng: Engine, m) -> None:
         try:
-            removed = mdl.delete(self.ctx, eng, m)
-            self._on_ui(self.notify, f"Deleted {len(removed)} files of {m.name}")
+            if m.origin == "user":            # added with Model setup: it leaves the lists too
+                from . import modelsetup as ms
+                gone = ms.remove(self.ctx, eng, m, files=True)
+                self._on_ui(self.notify, f"Deleted {m.name}" + (f" and its presets: {', '.join(gone)}" if gone else ""))
+                self._on_ui(self.reload_context)
+            else:
+                removed = mdl.delete(self.ctx, eng, m)
+                self._on_ui(self.notify, f"Deleted {len(removed)} files of {m.name}")
         except Exception as exc:
             self._on_ui(self.notify, f"Delete failed: {exc}", severity="error")
         self._on_ui(self.disk_changed)
@@ -587,9 +607,10 @@ class EnginesMixin:
             return
         f = prof.custom_file
         if not f.exists():
+            f.parent.mkdir(parents=True, exist_ok=True)
             base = prof.preset(prof.default_preset) or (prof.presets[0] if prof.presets else None)
-            lines = [f"# {f.relative_to(self.repo_root)} — YOUR presets for {prof.name} ({eng.name}).",
-                     "# Git-ignored and never overwritten by updates. Same format as _default.toml:",
+            lines = [f"# YOUR presets for {prof.name} ({eng.name}).",
+                     "# Kept by updates; saved by Model setup → Export. Same format as _default.toml:",
                      "# a preset with the same id as a default one replaces it, a new id adds one.",
                      "# Preset ids must be unique across engines (used by --preset).", ""]
             if base:

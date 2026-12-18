@@ -93,6 +93,7 @@ The CLI calls the helper with this environment:
 | `serve` | Run the server in the foreground on `HOST:PORT`, `exec`'d so signals reach it. |
 | `uninstall [-y]` | Delete the source, build and logs. Never models or system packages. |
 | `start` `stop` `status` `check` `bench` `download` `models verify` | Optional, for standalone use and `method = "helper"` models. |
+| `catalog` | Engines with `[setup] models = "catalog"`: print the installed build's model list as JSON (format below). Loopback only; leaves nothing running. |
 
 The helpers also read `~/.config/ik-local-ai/{config,gpus}.toml` through
 `lib/common.sh` (`ik_conf`, `ik_gpu`, `ik_engine_src`), so they work without
@@ -158,8 +159,8 @@ uses        = ["agents", "coding", "parallel"]   # agents coding chat reasoning 
   several cards of the same memory; each listed card needs its header in `gpu-db/cards/`. The NVIDIA
   and AMD profiles are classes (12/16/24/32 GB) and their presets are *estimates*: no `vram_gib` or
   speeds until measured ([TESTING-GPUS.md](TESTING-GPUS.md)).
-- **Overrides:** `_custom.toml` has the same format (`[profile]` optional). A preset with the same `id` replaces the default; a new `id` adds a preset.
-- **Editing:** the UI creates the file from a copy of the default preset (Engines → Customize presets).
+- **Your presets:** `~/.config/ik-local-ai/profiles/<engine>/<card>.toml`, same format (`[profile]` optional). A preset with the same `id` replaces the default; a new `id` adds a preset. They also work for cards with no curated profile (the card header can then live in `~/.config/ik-local-ai/cards/`). The older `gpu-profiles/<card>/_custom.toml` is still read.
+- **Editing:** the guided model setup writes presets there (Model setup view, `ik-local-ai-cli model preset`); Engines → Customize presets opens the file in `$EDITOR`.
 - **Curated profiles:** these are meant to move to their own repository; only the `_default.toml` files would come from there.
 - **New profile:** start from `engines/_template.gpu-profile.toml`.
 
@@ -183,11 +184,18 @@ size_gib = 35.6
 min_vram_gib = 20
 min_ram_gib = 32
 method = "hf"                  # or "helper": engine.sh download / models verify
+features = ["mtp", "parallel", "kv-quant"]   # which [[setup.param]] apply (their `needs`)
+# license = "apache-2.0"
 
 [[source]]                     # method = "hf"
 repo = "SergiioB/Qwen4-35B-A3B-XeBit4.3"
 dest = "Qwen4-35B-A3B-XeBit4.3"   # under the models folder
 include = ["*"]                # globs on repo paths
+# revision = "4.17bpw_h5_ng8"  # a branch/tag/commit instead of main (EXL3 repos keep sizes on branches)
+# exclude = ["ngram_embedding.safetensors"]
+
+# [defaults]                   # env the engine recommends for this model; the setup starts from it
+# MAX_SEQ = "131072"
 
 [env]                          # passed to serve; {models} = models folder
 MODEL_DIR = "{models}/Qwen4-35B-A3B-XeBit4.3"
@@ -240,6 +248,64 @@ repo     = "SergiioB/Qwen4-35B-A3B-XeBit4.9"
 - **Tools for every model:** when `capabilities` lacks `tools` (Inkling-2 on xe-serve), the provider does tool calling itself through the prompt (`tool_mode` `prompt`, see `cli/README.md`). Set `tool_mode = "prompt"` to use that even on an engine with native tools, or `tool_mode = "off"` to refuse tools for a model.
 - **Model-specific engine settings** go in `[env]` too (e.g. Gemma-4's `MAX_ALLOC_MB`, see below).
 - **Shared files:** manifests can share files. Deleting one keeps files that another downloaded manifest still uses.
+
+- **Models you add** with the guided setup are manifests in `~/.config/ik-local-ai/models/<engine>/<id>.toml` (same format, `origin` user); an id that a curated manifest already uses is skipped with a warning.
+
+## Guided model setup (`[setup]`)
+
+How an engine finds models and which settings the setup offers (steps for people and agents:
+[docs/MODEL-SETUP.md](../docs/MODEL-SETUP.md)):
+
+```toml
+[setup]
+models  = "gguf"          # gguf: any GGUF on Hugging Face · catalog: the build's own list · manifests: curated only
+catalog = "catalog.json"  # models = "catalog": the shipped list (helper `catalog` refreshes it)
+
+[setup.model_env]         # models = "gguf": env var that receives each downloaded file
+model  = "MODEL_FILE"
+vision = "MMPROJ_FILE"    # offered when the repo has mmproj-*.gguf
+mtp    = "MTP_FILE"       # offered when the repo has mtp-*.gguf
+
+[[setup.param]]           # one per setting, in order; values are env vars of the preset
+id      = "context"
+label   = "Context per request"
+env     = "CTX"
+kind    = "context"       # context | int | bool | choice | text
+affects = "context"       # context | slots | kv | offload: what the memory estimate uses it for
+# choices = ["q8_0", "f16"]   min = 1   max = 8   default = "1"
+# needs   = "mtp"         # shown only for models with this feature/capability (mtp, vision, offload, reasoning, …)
+# help    = "…"
+```
+
+- **Engine `[fit] max_buffer_gib` / `max_buffer_note`:** the largest single GPU buffer the engine
+  handles on this platform. The setup compares the model's embedding table (vocab × hidden × 2,
+  from its metadata) and warns before the download.
+- **Engine `[fit] kv_bytes`:** bytes per KV element with the default KV type (q8_0 = 1.0625, bf16 = 2). The setup estimates `kv_kib_per_token` from the model's own metadata (GGUF header or `config.json`: full-attention layers, KV heads, head size; sliding-window, hybrid and shared-KV layers counted apart) [ref: gguf-spec].
+- **Safe defaults:** the param defaults, the model's `[defaults]`, then the machine: the largest context that keeps the estimate within 88 % of VRAM (at most 128K), one request at a time, CPU offload only when the weights don't fit, features on when their files exist. The context is halved until the estimate fits.
+
+### Model catalog
+
+`catalog.json` (shipped, regenerated by `tools/update-catalogs.sh`) and the copy the CLI keeps in
+`~/.local/share/ik-local-ai/engines/<id>/catalog.json` after every install or update:
+
+```json
+{"format": 1, "engine": "xe-serve", "engine_version": "0.15.0", "generated": "2026-12-17",
+ "generated_on": "Intel Arc Pro B60 (24 GB)", "source": "…",
+ "models": [{
+   "id": "qwen4-35b-a3b-exl3-365", "name": "Qwen4-35B-A3B · EXL3 3.65", "family": "Qwen4-35B-A3B",
+   "quant": "EXL3 3.65", "format": "exl3", "description": "…", "badge": "Alternative",
+   "capabilities": ["tools", "reasoning"], "features": ["mtp", "parallel", "kv-quant"],
+   "sources": [{"repo": "…", "revision": "…", "include": ["*"], "exclude": [], "dest": "…", "size_gib": 15.3}],
+   "env": {"MODEL_DIR": "{models}/…"}, "defaults": {"MAX_SEQ": "131072"},
+   "fit": {"vram_gib": 15.3, "at_context": 131072, "host_gib": 19.4, "file_gib": 15.3},
+   "options": [{"id": "table", "label": "…", "choices": [
+       {"id": "default", "label": "…", "sources": […], "env": {…}, "host_gib": 19.4, "default": true}]}],
+   "fits_here": true}]}
+```
+
+`fit.vram_gib` at `fit.at_context` is the engine's own number; with the KV estimate from the
+model's `config.json` it gives the overhead. `options` are files the user chooses between (an
+n-gram/engram table size); each choice adds its sources, env and memory. Paths use `{models}`.
 
 ## xe-serve: models other than Qwen4
 

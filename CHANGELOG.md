@@ -18,6 +18,51 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 ## [Unreleased]
 
 ### Highlights
+- **Guided model setup** (new *✚ Model setup* view, and `ik-local-ai-cli model …` for scripts and
+  agents, `--json` everywhere): pick an engine; pick a model from the curated ones, from the
+  engine build's own catalog (xe-serve: its launcher's recipes, refreshed after every install or
+  update; `engines/xe-serve/catalog.json` ships with the repo, `tools/update-catalogs.sh`
+  regenerates it) or from a Hugging Face search (llama.cpp: any GGUF); see each quantization's
+  fit on this GPU (KV cache estimated from the GGUF header or `config.json`); choose options
+  (n-gram/engram table, vision projector, MTP drafter); download; then set context, parallel
+  requests, KV type, MTP, vision… with safe defaults for this machine and a live memory
+  estimate, and save it as a preset for the card. Steps: `docs/MODEL-SETUP.md`.
+- **Downloads view:** live progress, speed and time left, half-downloaded models on disk, and
+  what finished this session, with Stop, Stop and clear, Retry/Resume, Clear and Hide as menu
+  entries. A model whose files on disk all belong to models you have (a variant that only lacks
+  its own table) isn't listed as unfinished. Finished and failed
+  downloads raise a notification (and the terminal bell).
+- **Downloads check what they fetch.** Before a model is added, its sources are listed on Hugging
+  Face: a source without a branch whose main branch has no weights gets the branch that matches
+  its bits and size (xe-serve 0.15's recipe for Qwen3.8-27B EXL3 names the repo without its
+  `SCP_4.00bpw` branch, so only 13.7 MiB of calibration files came down, marked as downloaded).
+  Downloads refuse sources holding less than half the expected size, a model whose files on disk
+  are less than half its size shows as *incomplete*, and `ik-local-ai-cli model check ENGINE
+  [MODEL] [--fix]` audits (and repairs) every model an engine lists. GGUF repos' EAGLE3/DFlash
+  drafters are no longer offered as quantizations.
+- **xe-serve under WSL raises the per-buffer limit** (`MAX_ALLOC_MB`, default 3584 under WSL):
+  the WSL driver reports 1 GiB, which refused Qwen3.8-27B ("Single GPU allocation 2.37 GiB exceeds
+  device maxMemAllocSize"). Engines can declare `[fit] max_buffer_gib`; the setup and `model check`
+  warn when a model's embedding table is larger (xe-serve 0.15: 2 GiB — Qwen3.8-27B then loads but
+  loses the GPU, Level Zero `0x70000001`, on the chat template's special tokens).
+- **Removing a model you added removes your presets that run it**, and deleting such a model in
+  Models & storage or Engines removes it from the lists too (it can't run without its files).
+  Model setup → Remove offers "Remove and delete its files" or "keep the files"; CLI:
+  `model remove ENGINE MODEL [--files]` (also clears presets left from a model already removed).
+  A preset of yours whose model is gone is hidden, with a warning.
+- **Preset names are suggested:** the name field starts with the model and a purpose in the curated
+  presets' style, made from the settings ("gemma-4-E4B-it · Long context · MTP 2"; Chat, Agent +
+  subagent, Agents, plus "· F16 KV")
+  and unique for the model on this card ("#2"); edit it freely. The CLI uses it when `--name` is
+  left out, and `model params --json` reports it as `suggested_name`.
+- **Settings export / import:** one zip with config, GPUs, UI settings, your presets, the models
+  you added and the activity log (`settings export|import`, or Model setup → Export / Import).
+  Import backs up the current settings first and keeps this machine's paths unless asked.
+- **Your presets moved to `~/.config/ik-local-ai/profiles/<engine>/<card>.toml`** (models you add:
+  `models/`, unknown cards: `cards/`), so uninstalling or recloning the repo can't lose them. The
+  older `_custom.toml` files are still read, and settings import moves them over.
+- llama.cpp: `MTP_FILE` runs a separate MTP drafter GGUF (`--model-draft`); Hugging Face
+  downloads take a `revision` (branch/tag) and `exclude` globs.
 - **NVIDIA and AMD cards (experimental).** llama.cpp installs llama.cpp's prebuilt CUDA
   release on NVIDIA (CUDA 13.5 with driver R580+, else 12.8; only the driver is needed, the
   Windows one under WSL), the prebuilt ROCm release on AMD with native Linux, and builds
@@ -64,6 +109,15 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
   `~/.local/state/strata`), and keeps them when a separate Strata app had them first.
 
 ### Fixed
+- llama.cpp on Intel: an AOT build (when `intel-ocloc` is installed) shipped no GPU kernels and
+  segfaulted on load, because ggml-sycl's AOT link options don't reach statically linked programs.
+  AOT builds now use shared libraries, and every SYCL build is checked for its GPU kernels before
+  it replaces the working one. Measured on an Arc Pro B60 (Qwen4-35B-A3B UD-IQ4_XS): prefill at
+  16K context 1,239 → 1,372 tok/s, ~3.5 s faster load; decode unchanged.
+- Engine versions: an installed build older than every release in the feed (the feed lists the
+  newest 40) was called "newer than the listed releases"; it now shows as behind, with upgrades.
+- After an engine upgrade the "↑ updates" notice stayed until the next release check: the refresh
+  after a job now compares the cached releases with the version installed now.
 - A llama.cpp model that shares only its vision projector with a downloaded one no longer
   counts as downloaded (it was listed in Models & storage and offered by the provider).
 - Deleting Strata's Qwen3.8-Flash-Next also deletes the copy Strata builds for Intel cards

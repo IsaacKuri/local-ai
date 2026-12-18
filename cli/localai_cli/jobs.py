@@ -6,6 +6,8 @@ a build and a download of the same engine never race.
 """
 from __future__ import annotations
 
+import os
+import signal
 import subprocess
 import threading
 import time
@@ -32,6 +34,43 @@ class Job:
     lines: deque = field(default_factory=lambda: deque(maxlen=200))
     cancel: threading.Event = field(default_factory=threading.Event)
     proc: subprocess.Popen | None = None
+    fn: Callable | None = None           # the work, kept so the job can be retried
+    retry_of: int = 0                    # id of the job this one retries
+    samples: deque = field(default_factory=lambda: deque(maxlen=30))   # (time, done_bytes) for the speed
+
+    @property
+    def kind(self) -> str:
+        return self.title.split(" ", 1)[0]          # download | verify | build | uninstall
+
+    @property
+    def target(self) -> str:
+        return self.title.split(" ", 1)[1] if " " in self.title else self.engine
+
+    def sample(self) -> None:
+        self.samples.append((time.time(), self.done_bytes))
+
+    @property
+    def speed(self) -> float:
+        """Bytes per second over the last ~10 s (0 when unknown)."""
+        now = time.time()
+        pts = [(t, b) for t, b in self.samples if now - t <= 10]
+        if len(pts) < 2 or pts[-1][0] == pts[0][0]:
+            return 0.0
+        return max(0.0, (pts[-1][1] - pts[0][1]) / (pts[-1][0] - pts[0][0]))
+
+    @property
+    def eta(self) -> float | None:
+        s = self.speed
+        return (self.total_bytes - self.done_bytes) / s if s and self.total_bytes > self.done_bytes else None
+
+    def stop(self) -> None:
+        """Ask the job to stop: downloads stop at the next chunk (the file is kept and resumes)."""
+        self.cancel.set()
+        if self.proc and self.proc.poll() is None:
+            try:
+                os.killpg(self.proc.pid, signal.SIGTERM)    # helpers run in their own session
+            except OSError:
+                self.proc.terminate()
 
     def log(self, text: str) -> None:
         line = text.rstrip("\n")
@@ -65,6 +104,7 @@ class JobRunner:
         self._next = 1
         self._lock = threading.Lock()
         self.on_change: Callable[[Job], None] = lambda job: None
+        self.source = "ui"                   # who runs the jobs, for the activity log (ui | cli)
 
     def active(self, engine: str | None = None) -> list[Job]:
         return [j for j in self.jobs if j.status == "running" and (engine is None or j.engine == engine)]
@@ -75,7 +115,7 @@ class JobRunner:
             busy = self.active(engine)
             if busy:
                 return f"{engine} is busy: {busy[0].title}"
-            job = Job(id=self._next, engine=engine, title=title, log_file=log_file)
+            job = Job(id=self._next, engine=engine, title=title, log_file=log_file, fn=fn)
             self._next += 1
             self.jobs.append(job)
         log_file.parent.mkdir(parents=True, exist_ok=True)
@@ -96,15 +136,24 @@ class JobRunner:
             job.log(f"=== {job.status.upper()}{': ' + job.message if job.message else ''}")
             action, _, what = job.title.partition(" ")
             activity.record(action, what or job.engine, engine=job.engine, size=job.total_bytes or None,
-                            result=job.status, detail=job.message)
+                            result=job.status, detail=job.message, source=self.source)
             self.on_change(job)
 
         threading.Thread(target=run, name=f"job-{job.id}", daemon=True).start()
         self.on_change(job)
         return job
 
+    def retry(self, job: Job) -> Job | str:
+        """Run a finished job's work again (downloads resume where they stopped)."""
+        if job.status == "running":
+            return f"{job.title} is still running"
+        if not job.fn:
+            return f"{job.title} can't be retried"
+        new = self.start(job.engine, job.title, job.log_file, job.fn)
+        if isinstance(new, Job):
+            new.retry_of = job.id
+        return new
+
     def cancel_all(self) -> None:
         for j in self.active():
-            j.cancel.set()
-            if j.proc and j.proc.poll() is None:
-                j.proc.terminate()
+            j.stop()

@@ -269,6 +269,8 @@ class PickScreen(ModalScreen[str | None]):
         ids = [o.id for o in lst.options]
         if self.start in ids:
             lst.highlighted = ids.index(self.start)
+        else:                                   # first selectable row, not a group header
+            lst.highlighted = next((i for i, o in enumerate(lst.options) if o.id and not o.disabled), 0)
         lst.focus()
         self._show()
 
@@ -349,16 +351,241 @@ class SafeguardScreen(ModalScreen[Safeguards | None]):
         self.dismiss(None)
 
 
+class InputScreen(ModalScreen[str | None]):
+    """One line of text (a search, a path, a name). validate(text) returns an error or None."""
+
+    BINDINGS = [Binding("escape", "dismiss_none", "Cancel")]
+
+    def __init__(self, title: str, prompt: str = "", value: str = "", placeholder: str = "", validate=None) -> None:
+        super().__init__()
+        self.title_text, self.prompt, self.value, self.placeholder, self.validate = title, prompt, value, placeholder, validate
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="modal-box"):
+            yield Static(Text(self.title_text, style="bold"), id="modal-title")
+            if self.prompt:
+                yield Static(Text(self.prompt, style="dim"))
+            yield Input(value=self.value, placeholder=self.placeholder, id="input-line")
+            yield Static(id="input-msg")
+            yield Static(Text("Enter: OK · Esc: cancel", style="dim"))
+
+    def on_mount(self) -> None:
+        self.query_one("#input-line", Input).focus()
+
+    @on(Input.Submitted, "#input-line")
+    def _submit(self, ev: Input.Submitted) -> None:
+        text = ev.value.strip()
+        err = self.validate(text) if self.validate else (None if text else "Type something, or Esc to cancel")
+        if err:
+            self.query_one("#input-msg", Static).update(Text(err, style="red"))
+            return
+        self.dismiss(text)
+
+    def action_dismiss_none(self) -> None:
+        self.dismiss(None)
+
+
+def parse_tokens(text: str) -> int | None:
+    """'65536', '64k', '64K', '1m' -> tokens."""
+    t = text.strip().lower().replace("_", "").replace(",", "")
+    mult = 1024 if t.endswith("k") else 1024 * 1024 if t.endswith("m") else 1
+    t = t.rstrip("km")
+    return int(float(t) * mult) if t.replace(".", "", 1).isdigit() else None
+
+
+class ParamScreen(ModalScreen[dict | None]):
+    """Settings of a model before it becomes a preset: Enter changes (toggle, cycle or type),
+    ←/→ step down/up, with a live memory estimate. Returns the env values, or None."""
+
+    BINDINGS = [Binding("escape", "back", "Cancel"),
+                Binding("left", "step(-1)", "Less", priority=True),
+                Binding("right", "step(1)", "More", priority=True)]
+
+    def __init__(self, title: str, params: list, values: dict[str, str], estimate, why: list[str],
+                 defaults: dict[str, str]) -> None:
+        super().__init__()
+        self.title_text, self.params, self.values, self.estimate = title, params, dict(values), estimate
+        self.why, self.defaults = why, dict(defaults)
+        self.editing = None
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="modal-box", classes="wide"):
+            yield Static(Text(self.title_text, style="bold"), id="modal-title")
+            yield Static(id="param-est")
+            yield OptionList(id="modal-choices")
+            yield Input(id="param-input")
+            yield Static(id="param-help")
+            yield Static(Text("↑/↓ choose · Enter change · ←/→ less/more · Esc cancel", style="dim"))
+
+    def on_mount(self) -> None:
+        self.query_one("#param-input", Input).display = False
+        self._fill(0)
+        self.query_one("#modal-choices", OptionList).focus()
+
+    def _label(self, p) -> Text:
+        v = self.values.get(p.env, "")
+        if p.kind == "bool":
+            shown = ("on", "green") if v == "1" else ("off", "grey62")
+        elif p.kind == "context" and v.isdigit():
+            shown = (f"{int(v) // 1024}K tokens", "")
+        else:
+            shown = (v or "engine default", "" if v else "grey62")
+        changed = " •" if v != self.defaults.get(p.env, "") else ""
+        return Text.assemble((f"{p.label}: ", "bold"), shown, (changed, "yellow"))
+
+    def _fill(self, keep: int | None = None) -> None:
+        lst = self.query_one("#modal-choices", OptionList)
+        keep = lst.highlighted if keep is None else keep
+        lst.clear_options()
+        lst.add_options([Option(self._label(p), id=f"p:{p.env}") for p in self.params] + [
+            None,
+            Option(Text("✓ Save as a preset for this card…", style="bold green"), id="act:save"),
+            Option(Text("↺ Back to the safe defaults"), id="act:reset"),
+            Option(Text("Cancel"), id="act:cancel")])
+        lst.highlighted = min(keep or 0, lst.option_count - 1)
+        self._show()
+
+    def _show(self) -> None:
+        f = self.estimate(self.values)
+        t = Text()
+        if f.vram_gib:
+            ok = f.comfortable
+            t.append(f"~{f.vram_gib:.1f} GiB VRAM", style="bold " + ("green" if ok else "red" if ok is False else ""))
+            if f.plan_gib:
+                t.append(f" of {f.plan_gib:.1f} GiB planned for this GPU")
+            if f.host_gib:
+                t.append(f" · {f.host_gib:.1f} GiB host RAM")
+            t.append(" (estimate)" if not f.vram_measured else "", style="dim")
+            if ok is False:
+                t.append("\n⚠ over the plan: lower the context or the slots, or use a smaller KV type", style="red")
+        else:
+            t.append("memory: no estimate for this model", style="dim")
+        for w in self.why:
+            t.append(f"\n· {w}", style="dim")
+        self.query_one("#param-est", Static).update(t)
+        lst = self.query_one("#modal-choices", OptionList)
+        opt = lst.highlighted_option if lst.highlighted is not None else None
+        p = self._param(opt.id if opt else "")
+        help_ = ""
+        if p:
+            help_ = p.help or ""
+            if p.choices:
+                help_ += ("  " if help_ else "") + "Choices: " + ", ".join(c or "engine default" for c in p.choices)
+            elif p.max:
+                help_ += ("  " if help_ else "") + f"Range {p.min}..{p.max}"
+            help_ += f"   (env {p.env})"
+        self.query_one("#param-help", Static).update(Text(help_, style="dim"))
+
+    def _param(self, oid: str | None):
+        env = (oid or "").removeprefix("p:")
+        return next((p for p in self.params if oid and oid.startswith("p:") and p.env == env), None)
+
+    @on(OptionList.OptionHighlighted, "#modal-choices")
+    def _hl(self, ev) -> None:
+        self._show()
+
+    def _set(self, p, v: str) -> None:
+        self.values[p.env] = v
+        self._fill()
+
+    def _cycle(self, p, step: int) -> None:
+        v = self.values.get(p.env, "")
+        if p.kind == "bool":
+            self._set(p, "0" if v == "1" else "1")
+        elif p.choices:
+            i = p.choices.index(v) if v in p.choices else -1
+            self._set(p, p.choices[(i + step) % len(p.choices)])
+        elif p.kind == "context":
+            n = int(v) if v.isdigit() else 32768
+            n = n * 2 if step > 0 else max(4096, n // 2)
+            self._set(p, str(n))
+        else:
+            n = (int(v) if v.lstrip("-").isdigit() else (p.min or 0)) + step
+            if p.max:
+                n = max(p.min, min(p.max, n))
+            self._set(p, str(n))
+
+    @on(OptionList.OptionSelected, "#modal-choices")
+    def _picked(self, ev: OptionList.OptionSelected) -> None:
+        oid = ev.option.id or ""
+        if oid == "act:save":
+            self.dismiss(self.values)
+            return
+        if oid == "act:reset":
+            self.values = dict(self.defaults)
+            self._fill()
+            return
+        if oid == "act:cancel":
+            self.dismiss(None)
+            return
+        p = self._param(oid)
+        if not p:
+            return
+        if p.kind in ("bool",) or p.choices:
+            self._cycle(p, 1)
+            return
+        self.editing = p
+        inp = self.query_one("#param-input", Input)
+        inp.value = self.values.get(p.env, "")
+        inp.placeholder = "tokens: 65536 or 64k" if p.kind == "context" else (f"{p.min}..{p.max}" if p.max else "")
+        inp.display = True
+        inp.focus()
+
+    @on(Input.Submitted, "#param-input")
+    def _typed(self, ev: Input.Submitted) -> None:
+        p = self.editing
+        if not p:
+            return
+        raw = ev.value.strip()
+        if p.kind == "context":
+            n = parse_tokens(raw)
+            ok = n is not None and n >= 1024
+        elif p.kind == "text":
+            n, ok = raw, True
+        else:
+            n = int(raw) if raw.lstrip("-").isdigit() else None
+            ok = n is not None and (not p.max or p.min <= n <= p.max)
+        if not ok:
+            self.query_one("#param-help", Static).update(Text(f"Not a valid value for {p.label}", style="red"))
+            return
+        self._close_input()
+        self._set(p, str(n))
+
+    def _close_input(self) -> None:
+        self.editing = None
+        inp = self.query_one("#param-input", Input)
+        inp.display = False
+        self.query_one("#modal-choices", OptionList).focus()
+
+    def action_step(self, step: int) -> None:
+        if self.editing:
+            return
+        lst = self.query_one("#modal-choices", OptionList)
+        opt = lst.highlighted_option if lst.highlighted is not None else None
+        p = self._param(opt.id if opt else "")
+        if p and p.kind != "text":
+            self._cycle(p, step)
+
+    def action_back(self) -> None:
+        if self.editing:
+            self._close_input()
+        else:
+            self.dismiss(None)
+
+
 MODAL_CSS = """
-ConfirmScreen, PickScreen, IdleScreen, SafeguardScreen { align: center middle; }
+ConfirmScreen, PickScreen, IdleScreen, SafeguardScreen, InputScreen, ParamScreen { align: center middle; }
+#param-est { height: auto; margin-bottom: 1; }
+#param-help { height: auto; margin: 1 0; }
+#input-msg { height: auto; }
 #modal-box { width: 90; max-width: 95%; height: auto; max-height: 90%; padding: 1 2;
              border: thick $primary; background: $surface; }
 #modal-box.wide { width: 120; }
 #modal-title { margin-bottom: 1; }
-#modal-body { height: auto; max-height: 24; margin-bottom: 1; }
+#modal-body { height: auto; max-height: 45vh; margin-bottom: 1; }   /* the choices below stay on screen */
 #modal-choices { height: auto; border: none; margin-bottom: 1; }
 #pick-list { height: auto; max-height: 16; border: none; }
-#pick-detail-wrap { height: auto; max-height: 14; border-top: solid $primary-darken-3; padding-top: 1; margin: 1 0; }
+#pick-detail-wrap { height: auto; max-height: 30vh; border-top: solid $primary-darken-3; padding-top: 1; margin: 1 0; }
 #idle-box { width: 84; height: auto; padding: 1 2; border: thick $primary; background: $surface; }
 #idle-list { height: auto; margin: 1 0; border: none; }
 #idle-msg { height: auto; }

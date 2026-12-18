@@ -46,6 +46,32 @@ context_per_slot = false
 adaptive = true                    # Strata fills the card with hot experts and keeps the rest in RAM:
                                    # a model fits when VRAM >= its [fit] minimum and RAM holds host_gib
 
+# Guided model setup: Strata's own model packs only (the curated manifests).
+[setup]
+models = "manifests"
+[[setup.param]]
+id = "context"
+label = "Context"
+env = "STRATA_CONTEXT"
+kind = "context"
+affects = "context"
+[[setup.param]]
+id = "slots"
+label = "Parallel requests"
+env = "STRATA_PARALLEL"
+min = 1
+max = 8
+default = "1"
+affects = "slots"
+[[setup.param]]
+id = "vision"
+label = "Vision"
+env = "STRATA_VISION"
+kind = "choice"
+choices = ["", "off", "on", "gpu", "cpu"]
+default = ""
+needs = "vision"
+
 [source]
 github      = "Niko1221/Strata"
 prereleases = false

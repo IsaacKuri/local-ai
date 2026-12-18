@@ -8,6 +8,12 @@ Layout (see engines/README.md):
   engines/<id>/models/*.toml            model manifests
   engines/<id>/gpu-profiles/<card>/_default.toml + _custom.toml   presets
   gpu-db/cards/<card>.toml              card header, required by each gpu-profiles/<card>/
+
+Yours (kept by updates, saved by `settings export`, see docs/MODEL-SETUP.md):
+  ~/.config/ik-local-ai/models/<engine>/<id>.toml      models you added (guided model setup)
+  ~/.config/ik-local-ai/profiles/<engine>/<card>.toml  your presets for a card
+  ~/.config/ik-local-ai/cards/<card>.toml              card headers for GPUs gpu-db doesn't know
+  engines/<id>/gpu-profiles/<card>/_custom.toml        older home of your presets (still read)
 """
 from __future__ import annotations
 
@@ -31,6 +37,9 @@ DATA_DIR = Path(os.environ.get("IK_DATA_DIR") or
 CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "ik-local-ai"
 CONFIG_FILE = CONFIG_DIR / "config.toml"
 GPUS_FILE = CONFIG_DIR / "gpus.toml"
+USER_MODELS_DIR = CONFIG_DIR / "models"        # <engine>/<id>.toml: models added with the guided setup
+USER_PROFILES_DIR = CONFIG_DIR / "profiles"    # <engine>/<card>.toml: your presets
+USER_CARDS_DIR = CONFIG_DIR / "cards"          # <card>.toml: headers for cards gpu-db/cards lacks
 
 SUPPORTED, EXPERIMENTAL, UNSUPPORTED = "supported", "experimental", "unsupported"
 
@@ -153,9 +162,33 @@ class ModelSource:
     repo: str
     dest: str
     include: list[str]
+    revision: str = ""                    # branch, tag or commit on Hugging Face ("" = main)
+    exclude: list[str] = field(default_factory=list)
+    size_gib: float = 0                   # expected size of what it brings (0 = unknown); checks downloads
 
     def wants(self, path: str) -> bool:
-        return not path.startswith(".") and any(fnmatch.fnmatch(path, pat) for pat in self.include)
+        return (not path.startswith(".") and any(fnmatch.fnmatch(path, pat) for pat in self.include)
+                and not any(fnmatch.fnmatch(path, pat) for pat in self.exclude))
+
+    @property
+    def ref(self) -> str:
+        return self.revision or "main"
+
+
+@dataclass
+class SetupParam:
+    """One setting the guided model setup offers (engine.toml [[setup.param]]), stored as an env var."""
+    id: str
+    label: str
+    env: str
+    kind: str = "int"                     # context | int | bool | choice | text
+    choices: list[str] = field(default_factory=list)
+    default: str = ""                     # the helper's default ("" = leave the env var unset)
+    min: int = 0
+    max: int = 0
+    needs: str = ""                       # model feature it requires (mtp, vision, offload); "" = always
+    affects: str = ""                     # what the memory estimate uses it for: context | slots | kv | offload
+    help: str = ""
 
 
 @dataclass
@@ -223,6 +256,10 @@ class ModelManifest:
     tool_mode: str = ""                   # "" = native when capabilities has "tools", else "prompt"; or "off"
     fit: ModelFit | None = None           # [fit]: memory model for recommendations
     vendors: list[str] = field(default_factory=list)   # GPU makes this model runs on with its engine ([] = all)
+    features: list[str] = field(default_factory=list)  # what the setup can turn on: mtp, vision, offload
+    origin: str = "repo"                  # repo (engines/<id>/models) | user (~/.config/ik-local-ai/models)
+    defaults: dict[str, str] = field(default_factory=dict)  # [defaults]: env the engine recommends for this model
+    license: str = ""
 
     @property
     def base_model(self) -> str:
@@ -259,7 +296,7 @@ class Preset:
     description: str = ""
     model: str = ""
     env: dict[str, str] = field(default_factory=dict)
-    origin: str = "default"               # default | custom
+    origin: str = "default"               # default | custom (yours: profiles/<engine>/<card>.toml or _custom.toml)
     profile_dir: Path | None = None
     # Measured on the profile's card (0 = not measured). Used by recommendations and safeguards.
     vram_gib: float = 0
@@ -287,9 +324,11 @@ class Card:
 
 
 def load_cards(warnings: list[str]) -> dict[str, Card]:
+    """gpu-db/cards, then your own headers (~/.config/ik-local-ai/cards) for cards it lacks."""
     cards = {}
-    for f in sorted(CARDS_DIR.glob("*.toml")):
-        if f.name.startswith("_"):
+    files = sorted(CARDS_DIR.glob("*.toml")) + sorted(USER_CARDS_DIR.glob("*.toml"))
+    for f in files:
+        if f.name.startswith("_") or (f.parent == USER_CARDS_DIR and f.stem in cards):
             continue
         try:
             c = _read_toml(f).get("card", {})
@@ -322,6 +361,11 @@ class GpuProfile:
 
     @property
     def custom_file(self) -> Path:
+        """Where your presets for this card live (the guided setup writes here too)."""
+        return USER_PROFILES_DIR / self.engine / f"{self.dir.name}.toml"
+
+    @property
+    def legacy_custom_file(self) -> Path:
         return self.dir / "_custom.toml"
 
     @property
@@ -388,6 +432,14 @@ class Engine:
     kv_scale: dict[str, float] = field(default_factory=dict)   # KV size per type, relative to the default
     fit_adaptive: bool = False            # the engine sizes its expert cache to the card (Strata): a model fits
                                           # when VRAM >= its [fit] minimum and host RAM holds the rest
+    kv_bytes: float = 2.0                 # bytes per KV element with the default KV type (estimates from model configs)
+    max_buffer_gib: float = 0             # largest single GPU buffer the engine handles here (0 = no known limit)
+    max_buffer_note: str = ""
+    # guided model setup (engine.toml [setup]); see docs/MODEL-SETUP.md
+    setup_models: str = "manifests"       # manifests | catalog (the build's own list) | gguf (any GGUF from Hugging Face)
+    catalog_file: str = ""                # shipped list of the models the build supports (helper `catalog` refreshes it)
+    setup_params: list[SetupParam] = field(default_factory=list)
+    model_env: dict[str, str] = field(default_factory=dict)   # [setup.model_env]: env var per downloaded file role
 
     # ---- source / build location
     def src_dir(self, cfg: UserConfig) -> Path:
@@ -428,21 +480,29 @@ class Engine:
 
 
 def _load_profiles(engine_id: str, d: Path, cards: dict[str, Card], warnings: list[str]) -> list[GpuProfile]:
+    """Curated presets (gpu-profiles/<card>/_default.toml), then yours: the older _custom.toml next to
+    them and ~/.config/ik-local-ai/profiles/<engine>/<card>.toml (also for cards with no curated profile)."""
     profiles = []
-    for pdir in sorted(p for p in (d / "gpu-profiles").glob("*") if p.is_dir()):
-        card = cards.get(pdir.name)
+    repo_dirs = {p.name: p for p in (d / "gpu-profiles").glob("*") if p.is_dir()}
+    user_files = {f.stem: f for f in (USER_PROFILES_DIR / engine_id).glob("*.toml")}
+    for name in sorted(set(repo_dirs) | set(user_files)):
+        pdir = repo_dirs.get(name) or (USER_PROFILES_DIR / engine_id / name)
+        card = cards.get(name)
         if card is None:
-            warnings.append(f"{engine_id}/gpu-profiles/{pdir.name}: no card header gpu-db/cards/{pdir.name}.toml (skipped)")
+            warnings.append(f"{engine_id}/gpu-profiles/{name}: no card header gpu-db/cards/{name}.toml (skipped)")
             continue
         try:
-            base = _read_toml(pdir / "_default.toml")
-            custom = _read_toml(pdir / "_custom.toml")
+            base = _read_toml(pdir / "_default.toml") if name in repo_dirs else {}
+            legacy = _read_toml(pdir / "_custom.toml") if name in repo_dirs else {}
+            user = _read_toml(user_files[name]) if name in user_files else {}
         except tomllib.TOMLDecodeError as exc:
-            warnings.append(f"{engine_id}/gpu-profiles/{pdir.name}: {exc}")
+            warnings.append(f"{engine_id}/profiles/{name}: {exc}")
             continue
-        if not base and not custom:
+        if not base and not legacy and not user:
             continue
-        meta = {**base.get("profile", {}), **custom.get("profile", {})}
+        custom = {"profile": {**legacy.get("profile", {}), **user.get("profile", {})},
+                  "preset": [*legacy.get("preset", []), *user.get("preset", [])]}
+        meta = {**base.get("profile", {}), **custom["profile"]}
         also = []
         for cid in meta.get("cards", []):
             if cid == pdir.name:
@@ -469,6 +529,13 @@ def _load_profiles(engine_id: str, d: Path, cards: dict[str, Card], warnings: li
     return profiles
 
 
+def _parse_param(x: dict) -> SetupParam:
+    return SetupParam(id=str(x["id"]), label=str(x.get("label", x["id"])), env=str(x["env"]),
+                      kind=str(x.get("kind", "int")), choices=[str(c) for c in x.get("choices", [])],
+                      default=str(x.get("default", "")), min=int(x.get("min", 0)), max=int(x.get("max", 0)),
+                      needs=str(x.get("needs", "")), affects=str(x.get("affects", "")), help=str(x.get("help", "")).strip())
+
+
 def _parse_fit(f) -> ModelFit | None:
     if not isinstance(f, dict):
         return None
@@ -482,17 +549,25 @@ def _parse_fit(f) -> ModelFit | None:
 
 
 def _load_models(engine_id: str, d: Path, warnings: list[str]) -> dict[str, ModelManifest]:
+    """Curated manifests (engines/<id>/models), then the ones you added (~/.config/ik-local-ai/models/<id>)."""
     out = {}
-    for f in sorted((d / "models").glob("*.toml")):
+    files = [(f, "repo") for f in sorted((d / "models").glob("*.toml"))]
+    files += [(f, "user") for f in sorted((USER_MODELS_DIR / engine_id).glob("*.toml"))]
+    for f, origin in files:
         try:
             data = tomllib.loads(f.read_text())
             m = data["model"]
+            if origin == "user" and m["id"] in out:
+                warnings.append(f"{f}: id {m['id']} is already a curated model (skipped)")
+                continue
             out[m["id"]] = ModelManifest(
                 id=m["id"], engine=engine_id, name=m.get("name", m["id"]), file=f,
                 description=str(m.get("description", "")).strip(), size_gib=float(m.get("size_gib", 0)),
                 min_vram_gib=float(m.get("min_vram_gib", 0)), min_ram_gib=float(m.get("min_ram_gib", 0)),
                 method=m.get("method", "hf"),
-                sources=[ModelSource(s["repo"], s["dest"], list(s.get("include", ["*"]))) for s in data.get("source", [])],
+                sources=[ModelSource(s["repo"], s["dest"], list(s.get("include", ["*"])), str(s.get("revision", "")),
+                                     list(s.get("exclude", [])), float(s.get("size_gib", 0) or 0))
+                         for s in data.get("source", [])],
                 env_raw={k: str(v) for k, v in data.get("env", {}).items()},
                 paths_raw=list(m.get("paths", [])), family=str(m.get("family", "")),
                 origin_raw=[str(x) for x in (m.get("origin") if isinstance(m.get("origin"), list)
@@ -504,9 +579,11 @@ def _load_models(engine_id: str, d: Path, warnings: list[str]) -> dict[str, Mode
                 capabilities=[str(x) for x in m.get("capabilities", [])],
                 features_off=[str(x) for x in m.get("features_off", [])], thinking=str(m.get("thinking", "")),
                 tool_mode=str(m.get("tool_mode", "")), fit=_parse_fit(data.get("fit")),
-                vendors=[str(v) for v in m.get("vendors", [])])
+                vendors=[str(v) for v in m.get("vendors", [])],
+                features=[str(x) for x in m.get("features", [])], origin=origin,
+                defaults={k: str(v) for k, v in data.get("defaults", {}).items()}, license=str(m.get("license", "")))
         except (tomllib.TOMLDecodeError, KeyError, ValueError, TypeError) as exc:
-            warnings.append(f"{engine_id}/models/{f.name}: {exc}")
+            warnings.append(f"{engine_id}/models/{f.name}: {exc}" if origin == "repo" else f"{f}: {exc}")
     return out
 
 
@@ -580,8 +657,20 @@ def load_engines(warnings: list[str] | None = None) -> dict[str, Engine]:
                 context_per_slot=bool(data.get("fit", {}).get("context_per_slot", False)),
                 kv_env=str(data.get("fit", {}).get("kv_env", "")),
                 kv_scale={str(k): float(v) for k, v in data.get("fit", {}).get("kv_scale", {}).items()},
-                fit_adaptive=bool(data.get("fit", {}).get("adaptive", False)))
+                fit_adaptive=bool(data.get("fit", {}).get("adaptive", False)),
+                kv_bytes=float(data.get("fit", {}).get("kv_bytes", 2.0)),
+                max_buffer_gib=float(data.get("fit", {}).get("max_buffer_gib", 0) or 0),
+                max_buffer_note=str(data.get("fit", {}).get("max_buffer_note", "")),
+                setup_models=str(data.get("setup", {}).get("models", "manifests")),
+                catalog_file=str(data.get("setup", {}).get("catalog", "")),
+                setup_params=[_parse_param(x) for x in data.get("setup", {}).get("param", [])],
+                model_env={str(k): str(v) for k, v in data.get("setup", {}).get("model_env", {}).items()})
             for prof in eng.profiles:
+                gone = [p for p in prof.presets if p.origin == "custom" and p.model not in eng.models]
+                for p in gone:          # your preset for a model you removed: it can't run, so it isn't offered
+                    warnings.append(f"{eid}: your preset '{p.id}' is hidden: its model '{p.model}' was removed "
+                                    f"(ik-local-ai-cli model remove {eid} {p.model} also deletes the preset)")
+                prof.presets = [p for p in prof.presets if p not in gone]
                 for p in prof.presets:
                     _name_preset(eng, p)
             engines[eid] = eng

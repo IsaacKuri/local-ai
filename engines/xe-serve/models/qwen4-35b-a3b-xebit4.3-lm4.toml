@@ -8,6 +8,7 @@ quant       = "XeBit4.3"
 bits        = 4.3
 format      = "safetensors"
 capabilities = ["tools", "reasoning"]  # vision is detected from `vision`
+features     = ["mtp", "parallel", "kv-quant"]   # settings the guided setup offers (engine.toml [[setup.param]] needs)
 description = """Same checkpoint with the 9.5 GiB LM4 n-gram table: for hosts with
 < 32 GiB RAM. Shares the checkpoint folder with the INT8 variant."""
 size_gib    = 25.7

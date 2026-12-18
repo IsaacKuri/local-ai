@@ -61,6 +61,7 @@ class Settings:
     idle_unload_minutes: int = DEFAULT_IDLE_MINUTES
     last_preset: str = ""
     safeguards: dict = field(default_factory=dict)   # guard.Safeguards as a dict (off by default)
+    downloads_hidden: list = field(default_factory=list)   # Downloads entries the user hid (engine:model:bytes)
 
     @classmethod
     def load(cls) -> "Settings":
@@ -69,7 +70,8 @@ class Settings:
             m = int(data.get("idle_unload_minutes", DEFAULT_IDLE_MINUTES))
             sg = data.get("safeguards", {})
             return cls(idle_unload_minutes=m if 0 <= m <= MAX_IDLE_MINUTES else DEFAULT_IDLE_MINUTES,
-                       last_preset=str(data.get("last_preset", "")), safeguards=sg if isinstance(sg, dict) else {})
+                       last_preset=str(data.get("last_preset", "")), safeguards=sg if isinstance(sg, dict) else {},
+                       downloads_hidden=[str(x) for x in data.get("downloads_hidden", []) if isinstance(x, str)])
         except (OSError, ValueError, TypeError):
             return cls()
 
@@ -77,7 +79,8 @@ class Settings:
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         tmp = SETTINGS_FILE.with_suffix(".tmp")
         tmp.write_text(json.dumps({"idle_unload_minutes": self.idle_unload_minutes,
-                                   "last_preset": self.last_preset, "safeguards": self.safeguards}, indent=2) + "\n")
+                                   "last_preset": self.last_preset, "safeguards": self.safeguards,
+                                   "downloads_hidden": self.downloads_hidden}, indent=2) + "\n")
         tmp.replace(SETTINGS_FILE)
 
 

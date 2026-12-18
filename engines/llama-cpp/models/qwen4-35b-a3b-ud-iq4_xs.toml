@@ -14,6 +14,7 @@ format      = "gguf"
 publisher   = "unsloth"
 origin      = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF"   # helper downloads (no [[source]])
 capabilities = ["tools", "reasoning"]  # vision is detected from `vision`
+features     = ["mtp"]   # settings the guided setup offers (engine.toml [[setup.param]] needs)
 description = """Unsloth's pick for 24 GB cards (~21 GB on the GPU) with the Q8_0
 engram table in host RAM (~22 GB), plus the vision projector (0.9 GB) for image input."""
 size_gib    = 41

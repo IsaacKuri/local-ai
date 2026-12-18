@@ -1,0 +1,452 @@
+{
+ "format": 1,
+ "engine": "xe-serve",
+ "engine_version": "0.16.1",
+ "generated": "2026-12-17",
+ "generated_on": "Intel Arc Pro B60 (24 GB)",
+ "source": "xe-serve launcher recipe catalog (GET /api/state)",
+ "models": [
+  {
+   "id": "qwen4-35b-a3b-exl3-417",
+   "name": "Qwen4-35B-A3B \u00b7 EXL3 4.17",
+   "family": "Qwen4-35B-A3B",
+   "quant": "EXL3 4.17",
+   "format": "exl3",
+   "description": "Intel Arc Pro B60 (24 GB) \u00b7 1207 MTP-K3 \u00b7 128K ctx \u00b7 EXL3 4.17: 94.48 serial \u00b7 132.36 MTP \u00b7 5,250 19K prefill \u00b7 Fully resident in VRAM (17.2 GiB/GPU).",
+   "badge": "Recommended",
+   "capabilities": [
+    "tools",
+    "reasoning"
+   ],
+   "features": [
+    "parallel",
+    "kv-quant",
+    "mtp"
+   ],
+   "sources": [
+    {
+     "repo": "turboderp/Qwen4-35B-A3B-exl3",
+     "dest": "Qwen4-35B-A3B-exl3-4.17",
+     "include": [
+      "*"
+     ],
+     "size_gib": 17.19,
+     "revision": "4.17bpw_h5_ng8",
+     "exclude": [
+      "ngram_embedding.safetensors"
+     ]
+    }
+   ],
+   "env": {
+    "MODEL_DIR": "{models}/Qwen4-35B-A3B-exl3-4.17",
+    "PLE_DIR": "{models}/Qwen4-35B-A3B-PLE",
+    "PLE_FILE": "ngram_int8_row128.bin",
+    "EXTRA_ARGS": "--no-vision --mtp-weights {models}/Qwen4-35B-A3B-PLE/qwen4_mtp_1207_xebit4.safetensors"
+   },
+   "defaults": {
+    "MAX_CONCURRENT": "4",
+    "PREFILL_SLICE": "2",
+    "MTP_K": "3",
+    "KV_QUANT": "int8",
+    "MAX_SEQ": "131072"
+   },
+   "fit": {
+    "vram_gib": 17.19,
+    "at_context": 131072,
+    "host_gib": 19.37,
+    "file_gib": 17.19
+   },
+   "options": [
+    {
+     "id": "table",
+     "label": "N-gram (PLE) table in host RAM",
+     "choices": [
+      {
+       "id": "default",
+       "label": "PLE n-gram table (INT8) + 1207 MTP head \u00b7 19.4 GiB RAM",
+       "sources": [
+        {
+         "repo": "SergiioB/Qwen4-35B-A3B-PLE",
+         "dest": "Qwen4-35B-A3B-PLE",
+         "include": [
+          "ngram_int8_row128.bin",
+          "qwen4_mtp_1207_xebit4.safetensors"
+         ],
+         "size_gib": 19.37
+        }
+       ],
+       "env": {
+        "PLE_FILE": "ngram_int8_row128.bin"
+       },
+       "host_gib": 19.37,
+       "default": true
+      },
+      {
+       "id": "lm4",
+       "label": "4-bit table (ngram_lm4_row128.bin) \u00b7 9.5 GiB RAM",
+       "sources": [
+        {
+         "repo": "SergiioB/Qwen4-35B-A3B-PLE",
+         "dest": "Qwen4-35B-A3B-PLE",
+         "include": [
+          "ngram_lm4_row128.bin",
+          "qwen4_mtp_1207_xebit4.safetensors"
+         ],
+         "size_gib": 9.54
+        }
+       ],
+       "env": {
+        "PLE_FILE": "ngram_lm4_row128.bin"
+       },
+       "host_gib": 9.54
+      }
+     ],
+     "help": "Qwen4's per-layer n-gram embeddings live in host RAM, not VRAM."
+    }
+   ],
+   "notes": [
+    "--moe-hot-profile and the prefix cache warm up on first run; keep the display on the iGPU (#29).",
+    "Native B60 #162"
+   ],
+   "fits_here": true,
+   "recommended_here": true
+  },
+  {
+   "id": "qwen4-35b-a3b-exl3-365",
+   "name": "Qwen4-35B-A3B \u00b7 EXL3 3.65",
+   "family": "Qwen4-35B-A3B",
+   "quant": "EXL3 3.65",
+   "format": "exl3",
+   "description": "Intel Arc Pro B60 (24 GB) \u00b7 1207 MTP-K2 \u00b7 128K ctx \u00b7 EXL3 3.65: 92.61 serial \u00b7 126.35 MTP-K2 \u00b7 6,495 9.5K prefill \u00b7 Fully resident in VRAM (15.3 GiB/GPU).",
+   "badge": "Alternative",
+   "capabilities": [
+    "tools",
+    "reasoning"
+   ],
+   "features": [
+    "parallel",
+    "kv-quant",
+    "mtp"
+   ],
+   "sources": [
+    {
+     "repo": "turboderp/Qwen4-35B-A3B-exl3",
+     "dest": "Qwen4-35B-A3B-exl3-3.65",
+     "include": [
+      "*"
+     ],
+     "size_gib": 15.33,
+     "revision": "3.65bpw_h5_ng8",
+     "exclude": [
+      "ngram_embedding.safetensors"
+     ]
+    }
+   ],
+   "env": {
+    "MODEL_DIR": "{models}/Qwen4-35B-A3B-exl3-3.65",
+    "PLE_DIR": "{models}/Qwen4-35B-A3B-PLE",
+    "PLE_FILE": "ngram_int8_row128.bin",
+    "EXTRA_ARGS": "--no-vision --mtp-weights {models}/Qwen4-35B-A3B-PLE/qwen4_mtp_1207_xebit4.safetensors"
+   },
+   "defaults": {
+    "MAX_CONCURRENT": "4",
+    "PREFILL_SLICE": "2",
+    "MTP_K": "2",
+    "KV_QUANT": "int8",
+    "MAX_SEQ": "131072"
+   },
+   "fit": {
+    "vram_gib": 15.33,
+    "at_context": 131072,
+    "host_gib": 19.37,
+    "file_gib": 15.33
+   },
+   "options": [
+    {
+     "id": "table",
+     "label": "N-gram (PLE) table in host RAM",
+     "choices": [
+      {
+       "id": "default",
+       "label": "PLE n-gram table (INT8) + 1207 MTP head \u00b7 19.4 GiB RAM",
+       "sources": [
+        {
+         "repo": "SergiioB/Qwen4-35B-A3B-PLE",
+         "dest": "Qwen4-35B-A3B-PLE",
+         "include": [
+          "ngram_int8_row128.bin",
+          "qwen4_mtp_1207_xebit4.safetensors"
+         ],
+         "size_gib": 19.37
+        }
+       ],
+       "env": {
+        "PLE_FILE": "ngram_int8_row128.bin"
+       },
+       "host_gib": 19.37,
+       "default": true
+      },
+      {
+       "id": "lm4",
+       "label": "4-bit table (ngram_lm4_row128.bin) \u00b7 9.5 GiB RAM",
+       "sources": [
+        {
+         "repo": "SergiioB/Qwen4-35B-A3B-PLE",
+         "dest": "Qwen4-35B-A3B-PLE",
+         "include": [
+          "ngram_lm4_row128.bin",
+          "qwen4_mtp_1207_xebit4.safetensors"
+         ],
+         "size_gib": 9.54
+        }
+       ],
+       "env": {
+        "PLE_FILE": "ngram_lm4_row128.bin"
+       },
+       "host_gib": 9.54
+      }
+     ],
+     "help": "Qwen4's per-layer n-gram embeddings live in host RAM, not VRAM."
+    }
+   ],
+   "notes": [
+    "--moe-hot-profile and the prefix cache warm up on first run; keep the display on the iGPU (#29).",
+    "Native B60 #157"
+   ],
+   "fits_here": true,
+   "recommended_here": false
+  },
+  {
+   "id": "dsv41-1214-exl3-225",
+   "name": "DeepSeek-V4.1-Flash 1214 \u00b7 EXL3 2.25 bpw",
+   "family": "DeepSeek-V4.1-Flash 1214",
+   "quant": "EXL3 2.25 bpw",
+   "format": "exl3",
+   "description": "763B MoE \u00b7 1 GPU \u00b7 26 GiB RAM experts \u00b7 Engram on disk \u00b7 704-709 32K prefill \u00b7 20.54 sustained decode (128K, hot profile) \u00b7 Needs >= 32 GB total VRAM (1x B65/B70 or 2x B60).",
+   "badge": "Not recommended",
+   "capabilities": [
+    "tools",
+    "reasoning"
+   ],
+   "features": [],
+   "sources": [
+    {
+     "repo": "joaosump/DeepSeek-V4.1-Flash-1214-EXL3-2.25bpw",
+     "dest": "DeepSeek-V4.1-Flash-1214-EXL3-2.25bpw",
+     "include": [
+      "*"
+     ],
+     "size_gib": 148
+    },
+    {
+     "repo": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+     "dest": "DeepSeek-V4.1-Flash-1214-engram",
+     "include": [
+      "model-00047-of-00048.safetensors",
+      "model-00048-of-00048.safetensors"
+     ],
+     "size_gib": 189
+    }
+   ],
+   "env": {
+    "MODEL_DIR": "{models}/DeepSeek-V4.1-Flash-1214-EXL3-2.25bpw",
+    "EXTRA_ARGS": "--engram-dir {models}/DeepSeek-V4.1-Flash-1214-engram --moe-hot-profile {models}/dsv41_1214_225.xeh1 --moe-host-gb 26"
+   },
+   "defaults": {
+    "MAX_SEQ": "32768"
+   },
+   "fit": {
+    "vram_gib": 23.33,
+    "at_context": 32768,
+    "host_gib": 26,
+    "file_gib": 148
+   },
+   "options": [],
+   "notes": [
+    "This upload has no mtp.* weights, so --dspark stays off.",
+    "Native 2x B70"
+   ],
+   "fits_here": false,
+   "recommended_here": false
+  },
+  {
+   "id": "dsv41-1214-exl3-29",
+   "name": "DeepSeek-V4.1-Flash 1214 \u00b7 EXL3 2.9 bpw",
+   "family": "DeepSeek-V4.1-Flash 1214",
+   "quant": "EXL3 2.9 bpw",
+   "format": "exl3",
+   "description": "763B MoE \u00b7 1 GPU \u00b7 26 GiB RAM experts \u00b7 Engram on disk \u00b7 Not yet measured on Arc (quality tier: 97.14% Top-1, KL 0.00985 vs source) \u00b7 Needs >= 32 GB total VRAM (1x B65/B70 or 2x B60). Best when VRAM + RAM >= 192 GB; prefer 2.25 bpw here.",
+   "badge": "Needs more memory",
+   "capabilities": [
+    "tools",
+    "reasoning"
+   ],
+   "features": [],
+   "sources": [
+    {
+     "repo": "Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw",
+     "dest": "DeepSeek-V4.1-Flash-1214-EXL3-2.9bpw",
+     "include": [
+      "*"
+     ],
+     "size_gib": 199
+    },
+    {
+     "repo": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+     "dest": "DeepSeek-V4.1-Flash-1214-engram",
+     "include": [
+      "model-00047-of-00048.safetensors",
+      "model-00048-of-00048.safetensors"
+     ],
+     "size_gib": 189
+    }
+   ],
+   "env": {
+    "MODEL_DIR": "{models}/DeepSeek-V4.1-Flash-1214-EXL3-2.9bpw",
+    "DSPARK": "5",
+    "EXTRA_ARGS": "--engram-dir {models}/DeepSeek-V4.1-Flash-1214-engram --moe-hot-profile {models}/dsv41_1214_29.xeh1 --moe-host-gb 26"
+   },
+   "defaults": {
+    "MAX_SEQ": "32768"
+   },
+   "fit": {
+    "vram_gib": 23.33,
+    "at_context": 32768,
+    "host_gib": 26,
+    "file_gib": 199
+   },
+   "options": [],
+   "notes": [
+    "This upload has no inline engram.* hash metadata: run python3 tools/dsv41_engram_meta.py once.",
+    "Fit-derived"
+   ],
+   "fits_here": false,
+   "recommended_here": false
+  },
+  {
+   "id": "glm53-flash-exl3-25",
+   "name": "GLM-5.3-Flash \u00b7 EXL3 2.5 bpw",
+   "family": "GLM-5.3-Flash",
+   "quant": "EXL3 2.5 bpw",
+   "format": "exl3",
+   "description": "GLM-5.3 hybrid KDA/DSA MoE \u00b7 no Engram sidecar \u00b7 3-tier VRAM/RAM/NVMe experts \u00b7 Not yet measured on Arc (new native glm5_next engine) \u00b7 Needs >= 32 GB VRAM-class Arc (B65/B70) and >= 48 GB host RAM for practical expert streaming.",
+   "badge": "Needs more memory",
+   "capabilities": [],
+   "features": [],
+   "sources": [
+    {
+     "repo": "Mia-AiLab/GLM-5.3-Flash-EXL3-2.5bpw",
+     "dest": "GLM-5.3-Flash-EXL3-2.5bpw",
+     "include": [
+      "*"
+     ],
+     "size_gib": 96.74
+    }
+   ],
+   "env": {
+    "MODEL_DIR": "{models}/GLM-5.3-Flash-EXL3-2.5bpw",
+    "EXTRA_ARGS": "--moe-host-gb 30"
+   },
+   "defaults": {
+    "MAX_SEQ": "32768"
+   },
+   "fit": {
+    "vram_gib": 23.33,
+    "at_context": 32768,
+    "host_gib": 30,
+    "file_gib": 96.74
+   },
+   "options": [],
+   "notes": [
+    "Native engine is new: use a small prompt first and keep cold experts on local NVMe.",
+    "This EXL3 upload has no layer-45 MTP tensors, so serial target decoding is used.",
+    "Fit-derived"
+   ],
+   "fits_here": false,
+   "recommended_here": false
+  },
+  {
+   "id": "gemma4-12b-exl3",
+   "name": "Gemma-4 12B \u00b7 EXL3 4.00 bpw",
+   "family": "Gemma-4 12B",
+   "quant": "EXL3 4.00 bpw",
+   "format": "exl3",
+   "description": "Dense 12B \u00b7 32K ctx \u00b7 fits every Battlemage card \u00b7 56.82 decode \u00b7 2,423 prefill at 4K \u00b7 8.82 GiB VRAM at 32K with --kv-dtype bf16-shared.",
+   "badge": "Light",
+   "capabilities": [
+    "tools"
+   ],
+   "features": [],
+   "sources": [
+    {
+     "repo": "turboderp/gemma-4-12B-it-exl3",
+     "dest": "gemma-4-12B-it-exl3",
+     "include": [
+      "*"
+     ],
+     "size_gib": 6.95,
+     "revision": "4.00bpw_mul1"
+    }
+   ],
+   "env": {
+    "MODEL_DIR": "{models}/gemma-4-12B-it-exl3",
+    "KV_DTYPE": "bf16-shared"
+   },
+   "defaults": {
+    "MAX_SEQ": "32768"
+   },
+   "fit": {
+    "vram_gib": 8.82,
+    "at_context": 32768,
+    "host_gib": 0,
+    "file_gib": 6.95
+   },
+   "options": [],
+   "notes": [
+    "Native 1x B70"
+   ],
+   "fits_here": true,
+   "recommended_here": false
+  },
+  {
+   "id": "qwen38-27b-exl3",
+   "name": "Qwen3.8-27B \u00b7 EXL3 4.00 bpw",
+   "family": "Qwen3.8-27B",
+   "quant": "EXL3 4.00 bpw",
+   "format": "exl3",
+   "description": "Dense 27B hybrid \u00b7 single GPU \u00b7 28.99 decode \u00b7 2,561 prefill at 4K (INT8 L2-Strip) \u00b7 ~15 GiB weights on one GPU.",
+   "badge": "Dense",
+   "capabilities": [],
+   "features": [],
+   "sources": [
+    {
+     "repo": "turboderp/Qwen3.8-27B-exl3",
+     "dest": "Qwen3.8-27B-exl3",
+     "include": [
+      "*"
+     ],
+     "size_gib": 15
+    }
+   ],
+   "env": {
+    "MODEL_DIR": "{models}/Qwen3.8-27B-exl3"
+   },
+   "defaults": {
+    "KV_QUANT": "int8",
+    "MAX_SEQ": "65536"
+   },
+   "fit": {
+    "vram_gib": 15,
+    "at_context": 65536,
+    "host_gib": 0,
+    "file_gib": 15
+   },
+   "options": [],
+   "notes": [
+    "Native 1x B70"
+   ],
+   "fits_here": true,
+   "recommended_here": false
+  }
+ ]
+}

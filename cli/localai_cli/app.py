@@ -37,6 +37,8 @@ from .provider import Controller, make_router
 from .server import ServerManager, port_pid
 from .stats import HISTORY, StatsCollector
 from .storage import human
+from .downloads_ui import DownloadsMixin
+from .setup_ui import SetupMixin
 from .storage_ui import StorageMixin, StorageTable
 
 PHASE_STYLE = {
@@ -66,9 +68,9 @@ class MainScreen(Screen):
     ]
 
     NAV = [("dashboard", "◉  Dashboard"), ("server", "▶  Server & presets"), ("engines", "⚙  Engines"),
-           ("storage", "▤  Models & storage"), ("recommend", "★  Recommended"), ("bench", "⏱  Benchmarks"),
-           ("logs", "≡  Logs (live) ↗"), ("quit", "⏻  Quit")]
-    VIEWS = ("dashboard", "server", "engines", "storage", "recommend", "bench")
+           ("setup", "✚  Model setup"), ("downloads", "⇣  Downloads"), ("storage", "▤  Models & storage"),
+           ("recommend", "★  Recommended"), ("bench", "⏱  Benchmarks"), ("logs", "≡  Logs (live) ↗"), ("quit", "⏻  Quit")]
+    VIEWS = ("dashboard", "server", "engines", "setup", "downloads", "storage", "recommend", "bench")
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -93,6 +95,14 @@ class MainScreen(Screen):
                     yield OptionList(id="engines-menu")
                     with VerticalScroll(id="engines-detail-wrap"):
                         yield Static(id="engines-detail")
+                with Horizontal(id="setup"):
+                    yield OptionList(id="setup-menu")
+                    with VerticalScroll(id="setup-detail-wrap"):
+                        yield Static(id="setup-detail")
+                with Horizontal(id="downloads"):
+                    yield OptionList(id="dl-menu")
+                    with VerticalScroll(id="dl-detail-wrap"):
+                        yield Static(id="dl-detail")
                 with Vertical(id="storage"):
                     yield Static(id="storage-summary")
                     yield StorageTable(id="storage-table", cursor_type="row", zebra_stripes=True)
@@ -123,6 +133,8 @@ class MainScreen(Screen):
                 self.app.refresh_storage(force=False)
             if key == "recommend":
                 self.app.refresh_recommendations()
+            if key == "downloads":
+                self.app._dl_built_for = None       # rescan half-downloaded models when the view opens
             self.app.tick()
 
     @on(ListView.Selected, "#nav")
@@ -142,7 +154,7 @@ class MainScreen(Screen):
         if self.focused is not self.query_one("#nav"):
             return
         cur = self.query_one("#content", ContentSwitcher).current
-        target = {"server": "#server-menu", "engines": "#engines-menu", "storage": "#storage-table",
+        target = {"server": "#server-menu", "engines": "#engines-menu", "setup": "#setup-menu", "downloads": "#dl-menu", "storage": "#storage-table",
                   "recommend": "#rec-menu", "bench": "#bench-menu"}.get(cur)
         if target:
             self.query_one(target).focus()
@@ -157,7 +169,7 @@ class MainScreen(Screen):
             self.app.refresh_recommendations()
 
 
-class LocalAIApp(StorageMixin, EnginesMixin, App):
+class LocalAIApp(DownloadsMixin, SetupMixin, StorageMixin, EnginesMixin, App):
     TITLE = "ik-local-ai-cli"
     CSS = """
     #sidebar { width: 30; border-right: tall $primary-darken-2; }
@@ -171,7 +183,9 @@ class LocalAIApp(StorageMixin, EnginesMixin, App):
     #engines-menu { width: 44; border: none; }
     #rec-menu { width: 46; border: none; }
     #bench-menu { width: 44; border: none; }
-    #server-detail-wrap, #engines-detail-wrap, #rec-detail-wrap, #bench-detail-wrap {
+    #setup-menu { width: 46; border: none; }
+    #dl-menu { width: 46; border: none; }
+    #server-detail-wrap, #engines-detail-wrap, #rec-detail-wrap, #bench-detail-wrap, #setup-detail-wrap, #dl-detail-wrap {
         padding: 0 2; border-left: solid $primary-darken-3; }
     #storage-summary { height: auto; padding: 0 1 1 1; }
     #storage-table { height: auto; max-height: 50%; }
@@ -200,6 +214,8 @@ class LocalAIApp(StorageMixin, EnginesMixin, App):
         self._quitting = False
         self._menu_built_for: tuple | None = None
         self._engines_built_for: tuple | None = None
+        self._setup_menu_built: tuple | None = None
+        self._dl_built_for: tuple | None = None
         self.engine_info: dict[str, EngineInfo] = {}
         self._told_updates = False
         # model provider (provider.py): one endpoint, loads the requested preset
@@ -338,7 +354,7 @@ class LocalAIApp(StorageMixin, EnginesMixin, App):
         self._provider_scan_at = 0.0
         self.stats.vram_total_gib = self.ctx.vram_gib
         self._pick_default_preset()
-        self._menu_built_for = self._engines_built_for = None
+        self._menu_built_for = self._engines_built_for = self._setup_menu_built = None
         self.storage = None
         self.recs = None
         for w in self.ctx.warnings:
@@ -352,11 +368,21 @@ class LocalAIApp(StorageMixin, EnginesMixin, App):
         return self.call_from_thread(fn, *args, **kwargs)
 
     def _job_changed(self, job) -> None:
-        self._engines_built_for = None
-        if job.status == "ok":
-            self.notify(f"{job.engine}: {job.title} finished", timeout=8)
+        self._engines_built_for = self._dl_built_for = None
+        name = self._dl_name(job.engine, job.target) if job.kind in ("download", "verify") else job.title
+        if job.status == "ok" and job.kind == "download":
+            self.bell()
+            self.notify(f"{name} is downloaded ({mdl.fmt_size(job.total_bytes)}). Make a preset in Model setup, "
+                        "or start one that uses it.", title="Download finished", timeout=30)
+        elif job.status == "ok":
+            self.notify(f"{job.engine}: {name} — {job.kind} finished", timeout=8)
+        elif job.status == "cancelled" and job.kind == "download":
+            self.notify(f"{name}: download stopped. The files stay; Downloads → Retry resumes it.", timeout=12)
         elif job.status in ("failed", "cancelled"):
-            self.notify(f"{job.engine}: {job.title} {job.status}: {job.message}", severity="error", timeout=15)
+            self.bell()
+            self.notify(f"{job.engine}: {name} — {job.kind} {job.status}: {job.message}"
+                        + (" (Downloads → Retry)" if job.kind == "download" else ""),
+                        title=f"{job.kind.title()} {job.status}", severity="error", timeout=30)
         if job.status != "running":
             self.disk_changed()
         self.tick()
@@ -364,7 +390,7 @@ class LocalAIApp(StorageMixin, EnginesMixin, App):
     def disk_changed(self) -> None:
         """Something was installed, downloaded or deleted: every view that shows it rebuilds
         (Engines, Models & storage, Recommended, the server menu and the provider's model list)."""
-        self._engines_built_for = None
+        self._engines_built_for = self._setup_menu_built = None
         self.recs = None
         self._invalidate_catalog()
         self._provider_scan_at = 0.0
@@ -585,6 +611,8 @@ class LocalAIApp(StorageMixin, EnginesMixin, App):
 
     # ---------------------------------------------------------------- tick --
     def tick(self) -> None:
+        for j in self.jobs.active():
+            j.sample()                               # download speed / time left
         self._check_idle()
         self._check_safeguards()
         if self.router and time.time() - self._provider_scan_at > 15:
@@ -625,6 +653,10 @@ class LocalAIApp(StorageMixin, EnginesMixin, App):
             self._update_server_menu(scr, st)
         elif cur == "engines":
             self._update_engines_menu(scr)
+        elif cur == "setup":
+            self._update_setup_menu(scr)
+        elif cur == "downloads":
+            self._update_dl_menu(scr)
         elif cur == "recommend":
             self._update_rec_menu(scr)
         elif cur == "bench":
@@ -855,7 +887,7 @@ class LocalAIApp(StorageMixin, EnginesMixin, App):
         f = describe.facts(eng, p, gpu, self.ctx.cfg.models_dir)
         t.append(f"{p.name}\n", style="bold")
         t.append(f"  {p.variant}", style="bold cyan")
-        t.append(f" · {eng.name} preset {p.id}" + (" · yours (_custom.toml)" if p.origin == "custom" else ""), style="dim")
+        t.append(f" · {eng.name} preset {p.id}" + (" · yours" if p.origin == "custom" else ""), style="dim")
         if self.selected and p.id == self.selected.id:
             t.append("  ● selected\n", style="green")
         else:
@@ -1066,6 +1098,64 @@ class LocalAIApp(StorageMixin, EnginesMixin, App):
     def _engines_select(self, ev: OptionList.OptionSelected) -> None:
         if ev.option.id:
             self.engine_action(ev.option.id)
+
+    # --------------------------------------------------------- downloads --
+    def _update_dl_menu(self, scr) -> None:
+        menu = scr.query_one("#dl-menu", OptionList)
+        key = tuple((j.id, j.status, int((j.progress or 0) * 100)) for j in self.download_jobs())
+        if key != self._dl_built_for:
+            self._dl_built_for = key
+            oid = menu.highlighted_option.id if menu.highlighted is not None and menu.highlighted_option else None
+            menu.clear_options()
+            menu.add_options(self.build_downloads_menu())
+            ids = [menu.get_option_at_index(i).id for i in range(menu.option_count)]
+            sel = [i for i, x in enumerate(ids) if x and not menu.get_option_at_index(i).disabled]
+            menu.highlighted = ids.index(oid) if oid in ids else (sel[0] if sel else None)
+        self._show_dl_detail(scr)
+
+    def _show_dl_detail(self, scr) -> None:
+        menu = scr.query_one("#dl-menu", OptionList)
+        opt = menu.highlighted_option if menu.highlighted is not None else None
+        scr.query_one("#dl-detail", Static).update(self.downloads_detail(opt.id if opt else None))
+
+    @on(OptionList.OptionHighlighted, "#dl-menu")
+    def _dl_highlight(self, ev) -> None:
+        if isinstance(self.screen, MainScreen):
+            self._show_dl_detail(self.screen)
+
+    @on(OptionList.OptionSelected, "#dl-menu")
+    def _dl_select(self, ev: OptionList.OptionSelected) -> None:
+        if ev.option.id:
+            self.downloads_action(ev.option.id)
+
+    # ------------------------------------------------------- model setup --
+    def _update_setup_menu(self, scr) -> None:
+        menu = scr.query_one("#setup-menu", OptionList)
+        key = (tuple(sorted(f"{e.id}/{m.id}" for e in self.ctx.engines.values() for m in e.models.values()
+                            if m.origin == "user")),
+               tuple((j.id, j.status) for j in self.jobs.jobs[-5:]))
+        if key != self._setup_menu_built:
+            self._setup_menu_built = key
+            hl = menu.highlighted
+            menu.clear_options()
+            menu.add_options(self.build_setup_menu())
+            menu.highlighted = hl if hl is not None and hl < menu.option_count else 0
+        self._show_setup_detail(scr)
+
+    def _show_setup_detail(self, scr) -> None:
+        menu = scr.query_one("#setup-menu", OptionList)
+        opt = menu.highlighted_option if menu.highlighted is not None else None
+        scr.query_one("#setup-detail", Static).update(self.setup_detail(opt.id if opt else None))
+
+    @on(OptionList.OptionHighlighted, "#setup-menu")
+    def _setup_highlight(self, ev) -> None:
+        if isinstance(self.screen, MainScreen):
+            self._show_setup_detail(self.screen)
+
+    @on(OptionList.OptionSelected, "#setup-menu")
+    def _setup_select(self, ev: OptionList.OptionSelected) -> None:
+        if ev.option.id:
+            self.setup_action(ev.option.id)
 
     # ---------------------------------------------------------- safeguards --
     def _guard_check(self, preset: Preset) -> str | None:

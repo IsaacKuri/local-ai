@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -57,6 +58,10 @@ def _local_files(m: ModelManifest, models_dir: Path) -> list[Path]:
 def status(m: ModelManifest, models_dir: Path) -> ModelStatus:
     files = _local_files(m, models_dir)
     size = sum(f.stat().st_size for f in files if f.exists())
+    expected = m.size_gib * 2**30 if m.method == "hf" else 0
+    if expected and size < 0.5 * expected:   # marker or not: these aren't the model's files (wrong branch)
+        return ModelStatus(False, False, size, "not downloaded" if not size else
+                           f"incomplete: {fmt_size(size)} of ~{m.size_gib:.1f} GiB")
     if _marker(m, models_dir).is_file():
         return ModelStatus(True, True, size, "downloaded and checked")
     if m.method == "helper":   # the first folder holds the model itself; the others may be shared
@@ -76,18 +81,19 @@ def status(m: ModelManifest, models_dir: Path) -> ModelStatus:
     return ModelStatus(True, False, size, "present (verify to confirm)")
 
 
-def _tree(repo: str) -> list[dict]:
-    with urllib.request.urlopen(f"{HF}/api/models/{repo}/tree/main?recursive=1", timeout=60) as r:
+def _tree(repo: str, revision: str = "main") -> list[dict]:
+    rev = urllib.parse.quote(revision or "main", safe="")
+    with urllib.request.urlopen(f"{HF}/api/models/{repo}/tree/{rev}?recursive=1", timeout=60) as r:
         return [f for f in json.load(r) if f.get("type") == "file"]
 
 
-def _remote_files(m: ModelManifest) -> list[tuple[str, str, str, int, str | None]]:
-    """[(repo, dest, path, size, sha256)] for every file the manifest wants."""
+def _remote_files(m: ModelManifest) -> list[tuple[str, str, str, int, str | None, str]]:
+    """[(repo, dest, path, size, sha256, revision)] for every file the manifest wants."""
     out = []
     for s in m.sources:
-        for f in _tree(s.repo):
+        for f in _tree(s.repo, s.ref):
             if s.wants(f["path"]):
-                out.append((s.repo, s.dest, f["path"], int(f.get("size", 0)), (f.get("lfs") or {}).get("oid")))
+                out.append((s.repo, s.dest, f["path"], int(f.get("size", 0)), (f.get("lfs") or {}).get("oid"), s.ref))
     return out
 
 
@@ -136,16 +142,21 @@ def download(ctx: Context, eng: Engine, m: ModelManifest, job: Job) -> str | Non
         return None
     files = _remote_files(m)
     need = sum(f[3] for f in files)
+    if m.size_gib and need < 0.5 * m.size_gib * 2**30:
+        where = ", ".join(f"hf.co/{s.repo}@{s.ref}" for s in m.sources)
+        return (f"{where} holds {fmt_size(need)} of the ~{m.size_gib:.1f} GiB this model needs: not the model's "
+                f"weights (wrong branch?). Nothing downloaded. Repair: Model setup → set it up again, or "
+                f"ik-local-ai-cli model check {eng.id} {m.id} --fix")
     free = shutil.disk_usage(md if md.exists() else md.parent).free
-    have = sum((md / d / p).stat().st_size for _, d, p, _, _ in files if (md / d / p).exists())
+    have = sum((md / d / p).stat().st_size for _, d, p, _, _, _ in files if (md / d / p).exists())
     if need - have > free:
         return f"not enough disk space: need {(need - have) / 2**30:.1f} GiB more, {free / 2**30:.1f} GiB free on {md}"
     job.total_bytes = need
-    for repo, dest, path, size, _ in files:
-        job.log(f"{repo}/{path}  ({size / 2**30:.2f} GiB)")
-        _fetch(job, f"{HF}/{repo}/resolve/main/{path}", md / dest / path, size)
+    for repo, dest, path, size, _, rev in files:
+        job.log(f"{repo}/{path}{'@' + rev if rev != 'main' else ''}  ({size / 2**30:.2f} GiB)")
+        _fetch(job, f"{HF}/{repo}/resolve/{urllib.parse.quote(rev, safe='')}/{path}", md / dest / path, size)
     _write_marker(m, md)
-    job.log(f"Done: {len(files)} files in {', '.join(sorted({str(md / d) for _, d, _, _, _ in files}))}")
+    job.log(f"Done: {len(files)} files in {', '.join(sorted({str(md / d) for _, d, _, _, _, _ in files}))}")
     return None
 
 
@@ -160,7 +171,7 @@ def verify(ctx: Context, eng: Engine, m: ModelManifest, job: Job) -> str | None:
     files = _remote_files(m)
     job.total_bytes = sum(f[3] for f in files)
     bad = 0
-    for repo, dest, path, size, sha in files:
+    for repo, dest, path, size, sha, _ in files:
         p = md / dest / path
         if not p.exists():
             job.log(f"MISSING        {repo}/{path}"); bad += 1; job.done_bytes += size; continue
@@ -191,6 +202,17 @@ def delete(ctx: Context, eng: Engine, m: ModelManifest, source: str = "ui") -> l
                     detail=f"{len(removed)} file{'s' if len(removed) != 1 else ''}"
                     + (f", kept {kept} shared with another model" if kept else ""))
     return removed
+
+
+def own_size(ctx: Context, m: ModelManifest) -> int:
+    """Bytes on disk that belong to this model only (not to another model that is present)."""
+    shared: set[Path] = set()
+    for e in ctx.engines.values():
+        for o in e.models.values():
+            if o is not m and status(o, ctx.cfg.models_dir).present:
+                shared.update(p.resolve() for p in _local_files(o, ctx.cfg.models_dir))
+    return sum(p.stat().st_size for p in _local_files(m, ctx.cfg.models_dir)
+               if p.exists() and p.resolve() not in shared)
 
 
 def _delete(ctx: Context, m: ModelManifest) -> tuple[list[Path], int, int]:

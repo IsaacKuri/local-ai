@@ -125,10 +125,31 @@ def position(rels: list[Release], version: str | None) -> int | None:
     return next((i for i, r in enumerate(rels) if r.tag == tag), None)
 
 
+def _tag_key(tag: str) -> tuple[int, ...] | None:
+    """Comparable numbers of a release tag: 'b13209' -> (13209,), 'v0.16.1' -> (0, 16, 1); None if no numbers."""
+    nums = re.findall(r"\d+", tag)
+    return tuple(int(n) for n in nums) if nums else None
+
+
+def feed_relation(rels: list[Release], version: str | None) -> str:
+    """Where an installed tag that the feed doesn't list stands: 'older' (behind every listed release; the
+    feed only holds the newest PER_PAGE), 'newer' (ahead of all), or 'unknown' (a branch build)."""
+    tag, _ = base_tag(version)
+    k = _tag_key(tag)
+    keys = [x for x in (_tag_key(r.tag) for r in rels) if x is not None]
+    if not k or not keys or any(len(x) != len(k) for x in keys):
+        return "unknown"
+    if k < min(keys):
+        return "older"
+    if k > max(keys):
+        return "newer"
+    return "unknown"
+
+
 def updates_available(rels: list[Release], version: str | None) -> list[Release]:
     pos = position(rels, version)
     if pos is None:
-        return []
+        return list(rels) if version and feed_relation(rels, version) == "older" else []
     tag, ahead = base_tag(version)
     newer = rels[:pos]
     # a build ahead of its tag (e.g. main) already contains that tag's changes
@@ -144,6 +165,8 @@ def changelog(rels: list[Release], version: str | None, target: Release, max_lin
     cur = position(rels, version)
     t = rels.index(target)
     if cur is None:
+        if version and feed_relation(rels, version) == "older":
+            return "upgrade", rels[t:]           # everything listed from the target down is newer than ours
         return "switch", [target]
     if t < cur:
         return "upgrade", rels[t:cur]
@@ -184,6 +207,11 @@ def install(ctx: Context, eng: Engine, ref: str, job: Job) -> str | None:
     if st.status != "ok":
         hint = f" Roll back to {before} from Engines -> Versions." if before else ""
         return f"build of {ref} failed (exit {rc}).{hint}"
+    # engines that run listed models only: take the model list from the build just installed
+    from . import catalog
+    err = catalog.refresh(ctx, eng, log=job.log)
+    if err:
+        job.log(f"warning: {err} (the guided setup uses the catalog shipped with this repo)")
     return None
 
 

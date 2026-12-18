@@ -45,7 +45,54 @@ live_default    = "default_reasoning_effort"   # Gemma-4 defaults to off: "on" t
 [fit]                             # memory estimates (Recommended, preset details)
 context_per_slot = false           # MAX_SEQ is one paged KV pool shared by the MAX_CONCURRENT slots
 kv_env   = "KV_QUANT"
-kv_scale = { int8 = 0.5, k8v4 = 0.375 }   # relative to the bf16 default
+kv_scale = { int8 = 0.5, k8v4 = 0.375, int4 = 0.25 }   # relative to the bf16 default
+kv_bytes = 2.0                     # bf16 KV by default
+# xe-serve 0.15 kernels address buffers with 32-bit offsets: rows past 2 GiB of one buffer lose the
+# device (Level Zero 0x70000001). Under WSL the driver also caps one buffer at 1 GiB (the helper
+# raises it with MAX_ALLOC_MB). Seen with Qwen3.8-27B EXL3 (248,320 × 5,120 embedding, 2.37 GiB)
+# on an Arc Pro B60: plain text works, the chat template's special tokens (ids ~248K) crash.
+max_buffer_gib  = 2.0
+max_buffer_note = "xe-serve 0.15 loses the GPU (Level Zero 0x70000001) on tokens stored past 2 GiB, i.e. the chat template's special tokens; seen on an Arc Pro B60"
+
+# Guided model setup (docs/MODEL-SETUP.md): xe-serve runs particular checkpoints only, so the setup
+# lists what the installed build's own catalog offers (`xe-serve launcher`), refreshed after every
+# install/update; catalog.json is the copy shipped with this repo (tools/update-catalogs.sh).
+[setup]
+models  = "catalog"
+catalog = "catalog.json"
+[[setup.param]]
+id = "context"
+label = "Context (shared by all slots)"
+env = "MAX_SEQ"
+kind = "context"
+affects = "context"
+[[setup.param]]
+id = "slots"
+label = "Parallel requests"
+env = "MAX_CONCURRENT"
+min = 1
+max = 8
+default = "1"
+needs = "parallel"
+affects = "slots"
+[[setup.param]]
+id = "kv"
+label = "KV cache type"
+env = "KV_QUANT"
+kind = "choice"
+choices = ["", "int8", "k8v4", "int4"]
+default = ""
+needs = "kv-quant"
+affects = "kv"
+help = "Empty = bf16 (engine default); int8 halves the cache."
+[[setup.param]]
+id = "mtp"
+label = "MTP draft depth (0 = off)"
+env = "MTP_K"
+min = 0
+max = 7
+default = "2"
+needs = "mtp"
 
 [source]
 legacy_src  = "~/src/xe-serve"     # where earlier versions of this repo built it; install.sh offers to adopt it

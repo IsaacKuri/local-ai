@@ -11,6 +11,7 @@ quant       = "XeBit4.3"
 bits        = 4.3
 format      = "safetensors"
 capabilities = ["tools", "reasoning"]  # vision is detected from `vision`
+features     = ["mtp", "parallel", "kv-quant"]   # settings the guided setup offers (engine.toml [[setup.param]] needs)
 description = """Upstream pick for 10-24 GB cards: 16.2 GiB checkpoint + 19.4 GiB INT8
 PLE n-gram table held in host RAM (needs >= 32 GiB RAM)."""
 size_gib    = 35.6

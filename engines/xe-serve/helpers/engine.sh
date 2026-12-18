@@ -21,6 +21,7 @@
 #   status           is it running, pid, health
 #   bench            quick end-to-end speed test through the running server
 #   download         download the XeBit4.3 checkpoint + PLE table (resumable)
+#   catalog          the models this build lists for the selected card, as JSON (guided model setup)
 #   models [list]    model files, sizes, free disk space
 #   models verify    check every file against Hugging Face (size + sha256)
 #   uninstall        stop the server and delete the xe-serve checkout/build,
@@ -83,8 +84,10 @@ EXTRA_ARGS="${EXTRA_ARGS:-}"       # anything else, passed through verbatim
 # Largest single GPU buffer, in MiB. Under WSL the driver reports 1024 MiB, and
 # xe-serve refuses a bigger tensor before trying (Gemma-4 26B's embedding table is
 # 1.38 GiB). The compute runtime's OverrideMaxMemAllocSizeMb debug key raises it;
-# keep it below 4096 (the stateful-addressing limit). Empty = driver default.
-MAX_ALLOC_MB="${MAX_ALLOC_MB:-}"
+# keep it below 4096 (the stateful-addressing limit). Default under WSL: 3584, since every model's
+# KV/weight buffers outgrow 1 GiB at long contexts (Qwen3.8-27B at 100K: one 2.37 GiB buffer).
+# Empty = driver default; native Linux reports the real limit.
+MAX_ALLOC_MB="${MAX_ALLOC_MB-$(is_wsl && echo 3584)}"
 if [[ -n "$MAX_ALLOC_MB" ]]; then
   export NEOReadDebugKeys=1 OverrideMaxMemAllocSizeMb="$MAX_ALLOC_MB"
 fi
@@ -168,6 +171,34 @@ cmd_download() {
 }
 
 cmd_check() { "$(find_bin)" --list-devices; free -g; }
+
+# The build's own model list: `xe-serve launcher` on a free loopback port, its recipe catalog
+# (GET /api/state) converted by catalog.py. Only the selected card is visible to it, or it plans
+# tensor parallelism across every Level Zero device (an iGPU too).
+cmd_catalog() {
+  local bin dev port pid tmp ok=""
+  bin="$(find_bin)"
+  tmp="$(mktemp)"
+  port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+  dev="$(device_index)"
+  ZE_AFFINITY_MASK="${dev:-0}" "$bin" launcher --host 127.0.0.1 --port "$port" --serve-port "$((port + 1))" \
+    --models-dir "$MODELS_ROOT" >"$tmp.log" 2>&1 &
+  pid=$!
+  for _ in $(seq 60); do
+    if curl -sf "http://127.0.0.1:$port/api/state" -o "$tmp"; then ok=1; break; fi
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.5
+  done
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  if [[ -z "$ok" ]]; then
+    cat "$tmp.log" >&2
+    rm -f "$tmp" "$tmp.log"
+    die "xe-serve launcher gave no catalog"
+  fi
+  python3 "$SCRIPT_DIR/catalog.py" "$tmp" "$MODELS_ROOT" "$(cmd_version 2>/dev/null || echo unknown)"
+  rm -f "$tmp" "$tmp.log"
+}
 
 server_args() {
   local -a a=(serve --model "$MODEL_DIR" --max-seq "$MAX_SEQ" --host "$HOST" --port "$PORT")
@@ -308,7 +339,7 @@ for a in "$@"; do
 done
 set -- "${_args[@]}"
 case "${1:-}" in
-  install|version|info|download|check|serve|args|start|stop|restart|status|bench|paths|models|uninstall)
+  install|version|info|download|check|serve|args|start|stop|restart|status|bench|paths|models|uninstall|catalog)
      c="$1"; shift
      case "$c" in
        install)   ik_log_on_exit install xe-serve "${1:-latest}" ;;
