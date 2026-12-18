@@ -26,7 +26,8 @@ from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import Context, Engine, Preset
+from . import enginelog
+from .config import Context, Engine, Preset, helper_argv
 from .idle import WakeProxy
 
 PR_SET_PDEATHSIG = 1
@@ -87,6 +88,13 @@ class ServerState:
     exit_code: int | None = None
     unloaded_at: float = 0.0
     reloads: int = 0             # times the model was loaded again after an idle unload
+    error: str = ""              # after a crash: the most telling error line of the engine output
+
+    @property
+    def crash_text(self) -> str:
+        """One line for crash messages: exit code, the cause if one was printed, where to look."""
+        where = f"; full history: {self.engine.log_dir / enginelog.NAME}" if self.engine else ""
+        return (f"exited with code {self.exit_code}" + (f": {self.error}" if self.error else "") + where)
 
     @property
     def url(self) -> str:
@@ -163,6 +171,7 @@ class ServerManager:
             rc = proc.poll()
             if rc is not None and st.phase not in ("stopped", "stopping"):
                 st.exit_code = rc
+                st.error = enginelog.last_error(list(self.lines)[-300:])
                 st.phase = "crashed"
                 st.pid = None
                 self.proc = None
@@ -223,10 +232,15 @@ class ServerManager:
         log_file.parent.mkdir(parents=True, exist_ok=True)
         env = {**self.ctx.env_for(engine, preset), "PORT": str(backend)}
         reloads = self.state.reloads + 1 if reload else 0
-        self.proc = subprocess.Popen(
-            [str(engine.helper), "serve"], cwd=engine.dir, env=env,
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            start_new_session=True, preexec_fn=_bind_to_parent, bufsize=1, text=True, errors="replace")
+        elog = enginelog.for_dir(engine.log_dir)
+        try:
+            self.proc = subprocess.Popen(
+                helper_argv([str(engine.helper), "serve"]), cwd=engine.dir, env=env,
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                start_new_session=True, preexec_fn=_bind_to_parent, bufsize=1, text=True, errors="replace")
+        except OSError as exc:
+            elog.write("server", f"cannot start {engine.helper}: {exc}", "E")
+            return f"cannot start {engine.name}: {exc} (see {elog.path})"
         self.state = ServerState(engine=engine, preset=preset, port=backend, public_port=public, host=host,
                                  pid=self.proc.pid, owned=True, phase="starting",
                                  started_at=time.time(), log_file=log_file, reloads=reloads)
@@ -235,7 +249,9 @@ class ServerManager:
         return None
 
     def _pump(self, proc: subprocess.Popen, log_file: Path, preset: Preset, append: bool = False) -> None:
-        """Copy server output to the ring buffer and logs/server.log."""
+        """Copy server output to the ring buffer, logs/server.log (this run) and logs/engine.log (history)."""
+        log_dir = self._log_dir_for(preset)
+        elog = enginelog.for_dir(log_dir) if log_dir else None
         with open(log_file, "a" if append else "w", buffering=1) as fh:
             why = "reloaded on request after idle unload" if append else "started"
             gpu = self.ctx.gpu.label if self.ctx.gpu else "no GPU registered"
@@ -243,11 +259,25 @@ class ServerManager:
                     f"model={preset.model or '-'} gpu={gpu} env={preset.env}\n")
             fh.write(head)
             self.lines.append(head.rstrip())
+            if elog:
+                elog.write("server", head, "I")
             assert proc.stdout is not None
             for line in proc.stdout:
                 fh.write(line)
                 self.lines.append(line.rstrip("\n"))
-            fh.write(f"=== server exited with code {proc.wait()}\n")
+                if elog:
+                    elog.write("server", line)
+            rc = proc.wait()
+            fh.write(f"=== server exited with code {rc}\n")
+            if elog:
+                stopped = rc == 0 or self.state.phase in ("stopping", "stopped", "unloaded")
+                cause = "" if stopped else enginelog.last_error(list(self.lines)[-300:]) or "no error line printed"
+                elog.write("server", f"=== server exited with code {rc}" + (" (stopped)" if stopped else f" (crash: {cause})"),
+                           "I" if stopped else "E")
+
+    def _log_dir_for(self, preset: Preset) -> Path | None:
+        eng = self.engines.get(preset.engine) if preset else None
+        return eng.log_dir if eng else None
 
     # ---------------------------------------------------------------- stop --
     def _terminate(self, timeout: float) -> int | None:

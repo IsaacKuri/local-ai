@@ -244,7 +244,7 @@ cmd_start() {
                       | sed "s/'/'\\\\''/g; s/^\([^=]*\)=\(.*\)$/export \1='\2';/" | tr '\n' ' ' || true)"
   mkdir -p "$LOG_DIR"
   tmux new-session -d -s "$SESSION" \
-    "$vars \"$SCRIPT_DIR/engine.sh\" serve 2>&1 | tee \"$LOG_DIR/server.log\""
+    "$vars IK_ENGINE_LOGGED=1 \"$SCRIPT_DIR/engine.sh\" serve 2>&1 | tee \"$LOG_DIR/server.log\" | $(ik_engine_log_cmd server)"
   log "Started in tmux session '$SESSION' -> http://$HOST:$PORT/v1  (log: $LOG_DIR/server.log)"
 }
 

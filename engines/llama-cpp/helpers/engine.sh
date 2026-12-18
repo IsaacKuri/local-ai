@@ -439,7 +439,7 @@ cmd_start() {
   local vars; vars="$(env | grep -E '^(CTX|PARALLEL|BATCH|UBATCH|KV_TYPE|CPU_MOE|MTP|MTP_DEPTH|MTP_FILE|REASONING|SAMPLING|SPARSE_FA|QUANT|ENGRAM|VISION|MMPROJ|MMPROJ_FILE|MODEL_FILE|EXTRA_ARGS|MMPROJ_OFFLOAD|PORT|HOST|THREADS|MODEL_DIR|LLAMA_DIR|BUILD_DIR|BACKEND|INSTALL_METHOD|MODELS_DIR|GPU_VENDOR|GPU_ARCH|GPU_PCI|GPU_NAME)=' | sed 's/^/export /; s/$/;/' | tr '\n' ' ' || true)"
   mkdir -p "$LOG_DIR"
   tmux new-session -d -s "$SESSION" \
-    "$vars \"$SCRIPT_DIR/engine.sh\" serve 2>&1 | tee \"$LOG_DIR/server.log\""
+    "$vars IK_ENGINE_LOGGED=1 \"$SCRIPT_DIR/engine.sh\" serve 2>&1 | tee \"$LOG_DIR/server.log\" | $(ik_engine_log_cmd server)"
   log "Started in tmux session '$SESSION' -> http://$HOST:$PORT  (log: $LOG_DIR/server.log)"
 }
 

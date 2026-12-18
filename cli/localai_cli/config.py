@@ -307,6 +307,13 @@ class Preset:
     context: int = 0                      # tokens per request (engine context env, else its default)
     slots: int = 1                        # parallel requests
     model_key: str = ""                   # provider model id, the title as a slug: qwen4-35b-a3b-128k-xebit4.3-int8-4slots
+    # Set when an AI agent tuned this preset (`ik-local-ai-cli tune save`, docs/AI-TUNING.md):
+    # by = "ai", agent, at (date), trial (id of the measured trial), notes, baseline (trial id).
+    tuning: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def ai_tuned(self) -> bool:
+        return self.tuning.get("by") == "ai"
 
 
 @dataclass
@@ -475,8 +482,16 @@ class Engine:
     # ---- helpers
     def run(self, args: list[str], env: dict[str, str], timeout: float | None = 30,
             helper: Path | None = None) -> subprocess.CompletedProcess:
-        return subprocess.run([str(helper or self.helper), *args], env=env, cwd=self.dir,
+        return subprocess.run(helper_argv([str(helper or self.helper), *args]), env=env, cwd=self.dir,
                               capture_output=True, text=True, timeout=timeout)
+
+
+def helper_argv(args: list[str]) -> list[str]:
+    """Run a shell helper through bash when it lost its executable bit (a copy or an edit from
+    Windows resets file modes), instead of failing with PermissionError."""
+    if args and args[0].endswith(".sh") and os.path.isfile(args[0]) and not os.access(args[0], os.X_OK):
+        return ["bash", *args]
+    return args
 
 
 def _load_profiles(engine_id: str, d: Path, cards: dict[str, Card], warnings: list[str]) -> list[GpuProfile]:
@@ -522,7 +537,8 @@ def _load_profiles(engine_id: str, d: Path, cards: dict[str, Card], warnings: li
                     description=str(p.get("description", "")).strip(), model=p.get("model", ""),
                     env={k: str(v) for k, v in p.get("env", {}).items()}, origin=origin, profile_dir=pdir,
                     vram_gib=float(p.get("vram_gib", 0) or 0), decode_tps=float(p.get("decode_tps", 0) or 0),
-                    prefill_tps=float(p.get("prefill_tps", 0) or 0), uses=[str(u) for u in p.get("uses", [])])
+                    prefill_tps=float(p.get("prefill_tps", 0) or 0), uses=[str(u) for u in p.get("uses", [])],
+                    tuning={str(k): str(v) for k, v in (p.get("tuning") or {}).items()})
         profiles.append(GpuProfile(
             engine=engine_id, dir=pdir, card=card, also=also,
             default_preset=meta.get("default_preset", next(iter(presets), "")), presets=list(presets.values())))
@@ -587,6 +603,9 @@ def _load_models(engine_id: str, d: Path, warnings: list[str]) -> dict[str, Mode
     return out
 
 
+AI_TUNED = "AI-tuned"
+
+
 def quant_label(m: ModelManifest) -> str:
     """Short quantization name; `[fit] label` tells apart manifests that share `quant`."""
     return (m.fit.label if m.fit and m.fit.label else "") or m.quant or m.id
@@ -612,6 +631,9 @@ def _name_preset(eng: Engine, p: Preset) -> None:
     parts.append(f"{p.slots} slot" + ("s" if p.slots > 1 else ""))
     p.name = " · ".join(parts)
     p.model_key = "-".join(slug(x) for x in parts[:-1]) + f"-{p.slots}slot" + ("s" if p.slots > 1 else "")
+    if p.ai_tuned:                       # the identifier travels with the title and the provider model id
+        p.name += f" · {AI_TUNED}"
+        p.model_key += "-ai-tuned"
 
 
 def slug(s: str) -> str:

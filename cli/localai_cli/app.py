@@ -24,7 +24,7 @@ from textual.widgets import (ContentSwitcher, DataTable, Footer, Header, Label, 
 from textual.widgets.option_list import Option
 from textual_plotext import PlotextPlot
 
-from . import activity
+from . import activity, enginelog
 from . import models as mdl
 from . import recommend as rec
 from .config import DATA_DIR, REPO_ROOT, SUPPORTED, Context, Engine, Preset, is_wsl
@@ -414,7 +414,8 @@ class LocalAIApp(DownloadsMixin, SetupMixin, StorageMixin, EnginesMixin, App):
                 continue
             lf = self.manager.engine_paths(eng).get("LOG_FILE") or str(eng.log_dir / "server.log")
             if self.manager.state.engine is eng:
-                start = len(sources)
+                start = len(sources) + 1                # its server log (the live view)
+            sources.append((f"{eng.name} engine log (history: server, builds, downloads)", eng.log_dir / enginelog.NAME))
             sources.append((f"{eng.name} server", Path(lf)))
             sources.append((f"{eng.name} install", eng.log_dir / "install.log"))
             sources.append((f"{eng.name} models", eng.log_dir / "models.log"))
@@ -532,7 +533,7 @@ class LocalAIApp(DownloadsMixin, SetupMixin, StorageMixin, EnginesMixin, App):
                 if err:
                     return err
             elif st.phase == "crashed":
-                return f"the engine exited with code {st.exit_code} while loading (see the log view)"
+                return f"the engine {st.crash_text}"
             elif st.phase in ("stopped", "external"):
                 return "the server was stopped"
             time.sleep(0.25)
@@ -677,7 +678,8 @@ class LocalAIApp(DownloadsMixin, SetupMixin, StorageMixin, EnginesMixin, App):
             "    ", ("Auto-unload ", "bold"), self.idle_text(st),
             (f"   (reloaded {st.reloads}×)" if st.reloads else "", "dim"))
         if st.phase == "crashed":
-            status.append(f"\nExited with code {st.exit_code} — open Logs (l) to see why", style="red")
+            status.append(f"\nExited with code {st.exit_code}" + (f": {st.error}" if st.error else "")
+                          + " — open Logs (l) → engine log for the history", style="red")
         scr.query_one("#dash-status", Static).update(status)
 
         se = self.stats.series
@@ -836,7 +838,10 @@ class LocalAIApp(DownloadsMixin, SetupMixin, StorageMixin, EnginesMixin, App):
                 live = st.preset and st.preset.id == p.id and st.phase in ("starting", "ready", "unloaded")
                 mark = "▶" if live else "●" if sel and p.id == sel.id else "○"
                 row = Text(f" {mark} {p.name}", style="bold green" if live else "")
-                if p.origin == "custom":
+                if p.ai_tuned:
+                    row = Text(f" {mark} {p.name.replace(' · AI-tuned', '')}", style="bold green" if live else "")
+                    row.append("  AI-tuned", style="bold magenta")
+                elif p.origin == "custom":
                     row.append("  ✎", style="dim")
                 opts.append(Option(row, id=f"preset:{p.id}"))
             if not presets:
@@ -892,6 +897,11 @@ class LocalAIApp(DownloadsMixin, SetupMixin, StorageMixin, EnginesMixin, App):
             t.append("  ● selected\n", style="green")
         else:
             t.append("  Enter to select\n", style="dim")
+        if p.ai_tuned:
+            tu = p.tuning
+            t.append(f"  AI-tuned by {tu.get('agent', '?')} on {tu.get('at', '?')}", style="bold magenta")
+            t.append(f"  (trial {tu.get('trial', '?')}; from {tu.get('base_preset', '?')}: {tu.get('changes', '')})\n",
+                     style="dim")
         if f.notes:
             t.append(f"  {f.notes}\n")
 

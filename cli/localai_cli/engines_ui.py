@@ -266,8 +266,8 @@ class EnginesMixin:
                          "id as a curated one replaces it; a new id adds one. Enter opens your file in $EDITOR "
                          f"({os.environ.get('EDITOR') or 'nano'}); Model setup makes presets without editing.\n", style="dim")
                 for p in prof.presets:
-                    t.append(f"  {'✎' if p.origin == 'custom' else '·'} {p.id:<16} {p.name}\n",
-                             style="cyan" if p.origin == "custom" else "")
+                    t.append(f"  {'🤖' if p.ai_tuned else '✎' if p.origin == 'custom' else '·'} {p.id:<16} {p.name}\n",
+                             style="magenta" if p.ai_tuned else "cyan" if p.origin == "custom" else "")
         elif act == "uninstall":
             t.append("Deletes the engine's source and build and its logs.\n"
                      f"  {eng.src_dir(self.ctx.cfg)}\n"

@@ -13,6 +13,7 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import Footer, Header, Input, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
+from . import enginelog
 from .guard import RAM_CHOICES, VRAM_CHOICES, Safeguards
 from .idle import DEFAULT_IDLE_MINUTES, IDLE_CHOICES, fmt_minutes, parse_minutes
 
@@ -100,9 +101,11 @@ class LogScreen(Screen):
         for raw in chunk.splitlines():
             line = Text.from_ansi(raw)          # scripts colour their ==> / ERROR prefixes
             plain = line.plain
-            if ERROR_RE.search(plain):
+            m = enginelog.LINE_RE.match(plain)    # engine.log lines carry their level (I/W/E)
+            lvl = m[2] if m else ("E" if ERROR_RE.search(plain) else "W" if WARN_RE.search(plain) else "I")
+            if lvl == "E":
                 line.stylize("bold red")
-            elif WARN_RE.search(plain):
+            elif lvl == "W":
                 line.stylize("yellow")
             elif self.errors_only:
                 continue

@@ -16,7 +16,7 @@ engines/<id>/
 │   ├── _default.toml           curated presets (shipped; replaced on updates)
 │   └── _custom.toml            the user's presets (git-ignored, never overwritten)
 ├── models/<model-id>.toml      model manifests (weights live in the user's models folder)
-└── logs/                       server.log, install.log, models.log (git-ignored)
+└── logs/                       engine.log (history, rotated), server.log, install.log, models.log (git-ignored)
 ```
 
 `strata/` is a **scaffold**: metadata and support matrix only, with
@@ -98,7 +98,11 @@ The CLI calls the helper with this environment:
 The helpers also read `~/.config/ik-local-ai/{config,gpus}.toml` through
 `lib/common.sh` (`ik_conf`, `ik_gpu`, `ik_engine_src`), so they work without
 the CLI too. Run by hand, `install`, `uninstall` and `download` add a line to the activity log
-(`ik_log_on_exit` in the dispatcher records the result, failures included).
+(`ik_log_on_exit` in the dispatcher records the result, failures included), and their output
+also goes to the engine log `logs/engine.log` (`ik_engine_log_self`; `start` pipes the tmux
+server through `ik_engine_log_cmd server`). Print failures as `error: <what went wrong>` on
+stderr: the CLI shows the last such line as the cause of a failed job or a crash. The log format
+and how to interpret it: [docs/ENGINE-LOGS.md](../docs/ENGINE-LOGS.md).
 
 ## GPU profiles
 

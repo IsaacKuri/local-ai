@@ -25,6 +25,10 @@ ik-local-ai-cli --help         # headless and listing flags
 | `--quiet` | Headless: don't mirror the engine log to stdout |
 | `--versions` · `--update [V]` · `--rollback [V]` · `--channel stable\|rc\|beta` | Versions of the CLI itself (see below); `--yes` accepts the changelog |
 | `--list presets\|engines\|models\|gpus\|provider\|recommend` | Print and exit (`provider` = what `/v1/models` offers; `recommend` = what to run here, per application) |
+| `engine list\|status\|deps\|versions\|install` | Engines without the UI, for scripts and agents (`--json`; `install` shows the plan until `--yes`) |
+| `tune guide\|knobs\|trial\|trials\|show\|save\|list\|remove` | Measured tuning trials on test ports, and saving the best as an **AI-tuned** preset ([docs/AI-TUNING.md](../docs/AI-TUNING.md)) |
+| `--set KEY=VALUE` · `--exit-on-crash` | Headless with `--preset`: change a setting for this run only; exit when the engine crashes |
+| `logs [engine] [--errors] [--source S] [--since T] [-n N] [--json]` | Read the persistent engine logs (see *Engine logs*) |
 | `model guide\|engines\|list\|search\|files\|add\|download\|check\|params\|preset\|remove\|catalog` | Guided model setup without the UI, for scripts and agents (`--json` on each; [docs/MODEL-SETUP.md](../docs/MODEL-SETUP.md)) |
 | `settings export [PATH]` · `settings import ZIP [--paths]` | Save / restore your settings, presets and added models as one zip |
 
@@ -39,7 +43,7 @@ with code 2 and says how to fix it.
 | `↑` / `↓` | Move in the menu or list. The view follows the menu highlight. |
 | `Enter` / `→` | Enter the highlighted view, or run the highlighted action |
 | `Esc` / `←` | Back (closes a dialog, or returns to the menu) |
-| `l` | Logs (full screen): `←/→` switch log (server / install / models per engine), `f` follow, `e` errors only, `c` clear |
+| `l` | Logs (full screen): `←/→` switch log (engine log / server / install / models per engine), `f` follow, `e` errors only, `c` clear |
 | `r` | Rescan (storage, engines, recommendations) |
 | `q` / `Ctrl+C` | Quit. This also stops a server the UI started, and cancels running jobs. |
 
@@ -109,8 +113,38 @@ PgUp/PgDn to scroll long text such as release notes.
   through Enter → Uninstall. The last change is shown under the totals.
 - **Recommended:** what to run on this machine, per application (see below).
 - **Benchmarks:** opens and closes the local benchmark page (see below).
-- **Logs:** live tails of each engine's `server.log`, `install.log` and `models.log`, and
+- **Logs:** per engine its **engine log** (the whole history, below), then live tails of
+  `server.log`, `install.log` and `models.log` (the latest run of each), and
   **Activity**: every install, update, uninstall, download, verify and delete.
+
+### Engine logs (for debugging an engine)
+
+`engines/<id>/logs/engine.log` keeps everything an engine did, across restarts: server output
+of every start, reload and exit, builds, downloads, verifications and uninstalls, from the UI,
+`--headless`, and the helpers when you run them by hand (`engine.sh install`, `start`, …).
+Each line has a time, a level (`I`, `W`, `E`) and where it came from:
+
+```
+2026-12-18 16:38:51.352 E [server] error: invalid argument: --no-such-flag
+2026-12-18 16:38:51.382 E [server] === server exited with code 1 (crash: error: invalid argument: --no-such-flag)
+```
+
+Each file is capped at 100 MiB and rotated, keeping 3 files (`engine.log`, `.1`, `.2`; at most
+300 MiB per engine). Change it with `IK_ENGINE_LOG_MAX_MB` and `IK_ENGINE_LOG_FILES`.
+Read it in Logs (`e` shows only errors and warnings), or:
+
+```bash
+ik-local-ai-cli logs                         # every engine: size and its last errors
+ik-local-ai-cli logs llama-cpp --errors      # one engine's error history
+ik-local-ai-cli logs xe-serve --source server --since "2026-12-18 09:00" -n 500 [--json]
+```
+
+How to read and interpret the logs (format, markers, levels, JSON, triage steps, common causes):
+[docs/ENGINE-LOGS.md](../docs/ENGINE-LOGS.md).
+
+When a server crashes or a job fails, the message names the cause (the most telling error line
+the engine printed) and points at the engine log. A helper that lost its executable bit (a copy
+or an edit from Windows) runs through `bash` with a warning, instead of failing.
 
 ### Activity log
 
@@ -406,6 +440,8 @@ cli/
     ├── updates.py         GitHub releases, changelogs, install state
     ├── models.py          manifest status, download, verify, delete
     ├── jobs.py            background jobs (builds, downloads) with logs + progress
+    ├── enginelog.py       persistent per-engine log (capped, rotated) + error detection
+    ├── logs_cli.py        `logs` command: read the engine logs
     ├── headless.py        --headless runner and --list
     ├── provider.py        model provider: catalog + capabilities, routing, on-demand load/switch
     ├── api_ollama.py      Ollama API on the provider (/api/*)

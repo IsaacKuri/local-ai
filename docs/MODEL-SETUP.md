@@ -7,6 +7,9 @@ same result.
 
 ## For agents: the short version
 
+To install engines and then *tune* a model's speed and capabilities with measured trials, see
+[AI-TUNING.md](AI-TUNING.md); this page covers adding models.
+
 Every command takes `--json` and exits 0 on success, 1 on an error (the message is on stderr,
 as `{"error": …}` with `--json`).
 

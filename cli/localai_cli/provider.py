@@ -227,6 +227,7 @@ class ModelEntry:
                                "aliases": self.aliases,
                                "ollama_name": self.ollama_name,
                                "origin": self.preset.origin, "gpu_support": self.support, "slots": self.slots,
+                               "ai_tuned": self.preset.ai_tuned, "tuning": self.preset.tuning or None,
                                "vision": self.vision, "state": state, "size_bytes": self.size_bytes,
                                "description": self.summary}
         return card
@@ -472,8 +473,7 @@ class Controller:
                 self.mgr.stop()
                 continue
             if attempted and st.phase == "crashed":
-                return (f"{eng.name} exited with code {st.exit_code} while loading '{pid}'"
-                        + (f" (log: {st.log_file})" if st.log_file else ""))
+                return f"{eng.name} {st.crash_text} (while loading '{pid}')"
             if attempted and st.phase == "stopped":
                 return "the server was stopped while the model was loading"
             if st.phase in ("stopped", "crashed") or (same and st.phase == "unloaded"):

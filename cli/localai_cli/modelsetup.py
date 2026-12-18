@@ -695,14 +695,16 @@ def suggest_name(ctx: Context, eng: Engine, m: ModelManifest, values: dict[str, 
 
 
 def save_preset(ctx: Context, eng: Engine, m: ModelManifest, values: dict[str, str], variant: str = "",
-                pid: str = "", source: str = "ui") -> tuple[str, Path]:
-    """Add (or replace, same id) a preset for this card in profiles/<engine>/<card>.toml."""
+                pid: str = "", source: str = "ui", description: str = "", measured: dict[str, float] | None = None,
+                tuning: dict[str, str] | None = None, id_suffix: str = "") -> tuple[str, Path]:
+    """Add (or replace, same id) a preset for this card in profiles/<engine>/<card>.toml.
+    `measured` (vram_gib, decode_tps, prefill_tps) and `tuning` (AI-tuned presets) are stored with it."""
     card = card_id(ctx, eng)
     from .config import USER_PROFILES_DIR
     path = USER_PROFILES_DIR / eng.id / f"{card}.toml"
     p = _preset(eng, m, values, variant=variant)
     if not pid:
-        base = slug(f"{m.id}-{p.context // 1024}k" + (f"-{p.slots}slots" if p.slots > 1 else ""))
+        base = slug(f"{m.id}-{p.context // 1024}k" + (f"-{p.slots}slots" if p.slots > 1 else "") + id_suffix)
         taken = {x.id for e in ctx.engines.values() for prof in e.profiles for x in prof.presets
                  if prof.dir.name == card}
         pid, n = base, 2
@@ -711,8 +713,10 @@ def save_preset(ctx: Context, eng: Engine, m: ModelManifest, values: dict[str, s
     env = {k: v for k, v in values.items() if v != ""}
     block = (f"[[preset]]\nid          = {_tv(pid)}\nname        = {_tv(variant or 'Custom')}\n"
              f"model       = {_tv(m.id)}\n"
-             f"description = {_tv('Made with the guided setup; memory estimated, not measured yet.')}\n"
-             f"env = {_tv(env)}\n\n")
+             f"description = {_tv(description or 'Made with the guided setup; memory estimated, not measured yet.')}\n"
+             + "".join(f"{k:<11} = {_tv(v)}\n" for k, v in (measured or {}).items() if v)
+             + (f"tuning      = {_tv(tuning)}\n" if tuning else "")
+             + f"env = {_tv(env)}\n\n")
     text = path.read_text() if path.exists() else (
         f"# Your presets for {card} ({eng.name}). Kept by updates; saved by `ik-local-ai-cli settings export`.\n"
         "# Same format as engines/<id>/gpu-profiles/<card>/_default.toml: the same id replaces a curated preset.\n\n")

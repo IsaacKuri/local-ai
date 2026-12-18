@@ -17,6 +17,38 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
 ## [Unreleased]
 
+### Added
+- Engine logs for debugging: `engines/<id>/logs/engine.log` keeps every engine's history (server
+  output of each start and exit, builds, downloads, verifications, uninstalls; also helpers run by
+  hand), each line timestamped with a level and its source. Files are capped at 100 MiB and
+  rotated over 3 files (`IK_ENGINE_LOG_MAX_MB`, `IK_ENGINE_LOG_FILES`). Shown first per engine in
+  Logs; `ik-local-ai-cli logs [engine] [--errors]` reads them from scripts.
+- AI tuning for agents (`docs/AI-TUNING.md`): `ik-local-ai-cli tune trial <preset> [--set k=v]` starts a
+  preset with changed settings on test ports, measures decode/prefill speed, time to first token
+  and GPU memory, tests long-context recall, tool calls, JSON mode, reasoning and vision through
+  the provider, then stops and records the trial; `tune trials` compares them; `tune save` keeps
+  the best as a preset marked AI-tuned (`tuning.by = "ai"` with the agent, date, trial and
+  baseline; titles end in "· AI-tuned", provider model ids in "-ai-tuned"; labelled in the UI);
+  `tune remove` deletes AI-tuned presets only. Trials never change the user's settings.
+- `ik-local-ai-cli engine list|status|deps|versions|install`: engines without the UI. `install`
+  shows the plan and release notes until `--yes`; missing dependencies return exit code 3 with
+  the commands for the user (sudo).
+- Headless `--set KEY=VALUE` changes a preset's setting for one run; `--exit-on-crash` exits
+  when the engine crashes, also while serving the provider.
+- `docs/ENGINE-LOGS.md`: how to read and interpret the engine logs (line format, markers, levels,
+  `logs --json` output, triage steps, exit codes, common causes), for agents and people.
+
+### Changed
+- Crash and failure messages name the cause: the engine's most telling error line, plus where
+  the full history is (UI, `--headless`, provider errors and failed jobs). A job that raises
+  keeps its traceback in the engine log.
+
+### Fixed
+- An engine helper without its executable bit (after a copy or an edit from Windows) failed
+  every build with `PermissionError`; it now runs through `bash` with a warning.
+- `server.log` was overwritten on every start, so the output of a crash was lost after a
+  restart; the engine log keeps it.
+
 ## [0.1.0-beta.2] - 2026-12-17
 
 ### Highlights

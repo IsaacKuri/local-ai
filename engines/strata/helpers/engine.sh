@@ -198,7 +198,7 @@ cmd_start() {
   server_running && die "already running on port $PORT (./engine.sh status / stop)"
   local vars; vars="$(env | grep -E '^(STRATA_[A-Z_]+|PORT|HOST|MODELS_DIR|GPU_VENDOR|GPU_ARCH|GPU_PCI)=' | sed 's/^/export /; s/$/;/' | tr '\n' ' ' || true)"
   mkdir -p "$LOG_DIR"
-  tmux new-session -d -s "$SESSION" "$vars \"$SCRIPT_DIR/engine.sh\" serve 2>&1 | tee \"$LOG_DIR/server.log\""
+  tmux new-session -d -s "$SESSION" "$vars IK_ENGINE_LOGGED=1 \"$SCRIPT_DIR/engine.sh\" serve 2>&1 | tee \"$LOG_DIR/server.log\" | $(ik_engine_log_cmd server)"
   log "Started in tmux session '$SESSION' -> http://$HOST:$PORT  (log: $LOG_DIR/server.log)"
 }
 

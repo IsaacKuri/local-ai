@@ -92,6 +92,15 @@ def run(args) -> int:
             say(got)
             return 2
         eng, preset = got
+        if getattr(args, "set", None):
+            from .tune import TrialError, apply_overrides
+            try:
+                sets = dict(x.split("=", 1) for x in args.set if "=" in x)
+                preset, done = apply_overrides(ctx, eng, preset, sets)
+            except TrialError as exc:
+                say(f"--set: {exc}")
+                return 2
+            say(f"this run only: {' '.join(f'{k}={v}' for k, v in done.items())}  ->  {preset.name}")
         if err := preflight(ctx, eng, preset, args.force):
             say(err)
             return 2
@@ -180,8 +189,8 @@ def run(args) -> int:
                 if st.phase == "ready":
                     say(f"ready: {name} on {st.url}  (engine pid {st.pid} on port {st.port})")
                 elif st.phase == "crashed":
-                    say(f"engine exited with code {st.exit_code} ({name}); see {st.log_file}")
-                    if not router:
+                    say(f"engine ({name}) {st.crash_text}")
+                    if not router or getattr(args, "exit_on_crash", False):
                         rc = 1
                         break
                 elif st.phase == "unloaded":
@@ -251,7 +260,7 @@ def list_items(what: str) -> int:
     else:
         for eng, prof, p in ctx.presets():
             default = "*" if p.id == prof.default_preset else " "
-            print(f"{default} {p.id:<14} {eng.id:<10} {p.origin:<8} {p.model:<30} {p.name}")
+            print(f"{default} {p.id:<14} {eng.id:<10} {'ai-tuned' if p.ai_tuned else p.origin:<8} {p.model:<30} {p.name}")
         if not ctx.presets():
             print(f"no presets for {ctx.gpu.label if ctx.gpu else 'this machine'}")
     return 0

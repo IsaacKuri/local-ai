@@ -204,6 +204,11 @@ downloads per vendor; `strata/` drives an upstream CLI) and keep
   `ik-local-ai-cli model guide`, then `model add/download/preset` with `--json`.
   Keep the safe defaults unless asked, and never save a preset whose estimate is
   over the plan without saying so.
+- **Tuning for a user (speed, context, capabilities):** follow `docs/AI-TUNING.md`:
+  measure with `ik-local-ai-cli tune trial` on test ports, change one setting per
+  trial, and save only measured winners with `tune save --agent "<you>"` (marked
+  AI-tuned). Never edit presets by hand to tune them, never present an untested or
+  failing preset as tuned, and ask the user before sudo dependency installs.
 - **Manifest:** `engines/<engine>/models/<model-id>.toml` (format in
   `engines/README.md`). `<model-id>` = `<family>-<params>-<quant>`, lower case.
 - **Be truthful about capabilities:**
@@ -274,3 +279,6 @@ The provider (port 18740) speaks four dialects to clients and one to engines:
   - provider changes passed the review suite (OpenAI, Ollama and LM Studio
     sections) against a real model for each affected engine.
 - **Report measured results only.** If something couldn't be run, say so.
+- **Debugging an engine:** read its history with `ik-local-ai-cli logs <engine> --errors --json`
+  and follow `docs/ENGINE-LOGS.md` (format, markers, triage). Never delete or truncate
+  `engines/<id>/logs/engine.log*` while investigating.

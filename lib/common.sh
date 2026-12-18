@@ -239,8 +239,29 @@ ik_activity() {
 ik_log_on_exit() {
   _IK_ACT=("$@")
   trap _ik_log_exit EXIT
+  ik_engine_log_self "$1"
+}
+
+# Persistent engine log (cli/localai_cli/enginelog.py): engines/<id>/logs/engine.log, each file
+# capped at IK_ENGINE_LOG_MAX_MB (100) and rotated over IK_ENGINE_LOG_FILES (3) files.
+# ik_engine_log_cmd prints the command that tees stdin into it (for a tmux pipeline).
+ik_engine_log_cmd() {   # <source>
+  local py="$REPO_ROOT/cli/localai_cli/enginelog.py"
+  if command -v python3 >/dev/null && [[ -f "$py" && -n "${LOG_DIR:-}" ]]; then
+    printf 'python3 %q tee %q %q' "$py" "$LOG_DIR/engine.log" "$1"
+  else
+    printf 'cat'
+  fi
+}
+# When run by hand (not by the CLI, which logs its jobs itself), copy this command's output there too.
+ik_engine_log_self() {  # <source>
+  [[ -n "${IK_ACTIVITY_BY_CLI:-}" || -n "${IK_ENGINE_LOGGED:-}" ]] && return 0
+  [[ -n "${LOG_DIR:-}" ]] && mkdir -p "$LOG_DIR" 2>/dev/null || return 0
+  export IK_ENGINE_LOGGED=1
+  exec > >(eval "$(ik_engine_log_cmd "$1")") 2>&1
 }
 _ik_log_exit() {
   local rc=$?
+  [[ -n "${IK_ENGINE_LOGGED:-}" ]] && echo "=== ${_IK_ACT[0]} exited with code $rc"
   ik_activity "$([[ $rc == 0 ]] && echo ok || echo "failed($rc)")" "${_IK_ACT[@]}"
 }

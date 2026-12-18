@@ -51,7 +51,8 @@ GUIDE = """Guided model setup — the same steps as the UI (Model setup view). A
       time, offload only when needed). The preset is saved for the selected card and prints its id.
  6. Run it:              ik-local-ai-cli --headless --preset <preset-id>
       or through the provider: the preset is listed in /v1/models and loads on request.
- 7. Keep it:             ik-local-ai-cli settings export ~/ik-local-ai-settings.zip
+ 7. Tune it (agents):    ik-local-ai-cli tune guide   — measured trials, saved as AI-tuned presets
+ 8. Keep it:             ik-local-ai-cli settings export ~/ik-local-ai-settings.zip
                          ik-local-ai-cli settings import <zip> [--paths]
 
 Everything you add lives in ~/.config/ik-local-ai (models/, profiles/, cards/) and survives updates.

@@ -20,6 +20,9 @@ def parse(argv: list[str]) -> argparse.Namespace:
                "  ik-local-ai-cli --list presets                   presets for the selected GPU\n"
                "  ik-local-ai-cli --list provider                  models the provider offers (/v1/models)\n"
                "  ik-local-ai-cli --list recommend                 what to run on this machine, per application\n"
+               "  ik-local-ai-cli engine status llama-cpp            an engine: version, deps, presets (engine --help)\n"
+               "  ik-local-ai-cli tune guide                        let an AI agent measure and tune presets\n"
+               "  ik-local-ai-cli logs xe-serve --errors            an engine's error history (logs --help)\n"
                "  ik-local-ai-cli --versions                       releases of this CLI in your channel\n"
                "  ik-local-ai-cli --update                         newest release in your channel (changelog first)\n"
                "  ik-local-ai-cli --rollback [0.1.0-beta.1]        previous version, or a specific one\n"
@@ -40,6 +43,11 @@ def parse(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--model", metavar="ID", help="with --engine: a preset that uses this model manifest")
     ap.add_argument("--gpu", metavar="ID", help="GPU id from gpus.toml (default: the selected one)")
     ap.add_argument("--idle", metavar="DUR", help="auto-unload after DUR without requests: off, 15, 30m, 2h, 1h30m")
+    ap.add_argument("--set", action="append", metavar="KEY=VALUE",
+                    help="headless with --preset: change a setting for this run only (setting id or env var); "
+                         "used by `tune trial`")
+    ap.add_argument("--exit-on-crash", action="store_true",
+                    help="headless: exit (code 1) when the preset's engine crashes, also while serving the provider")
     ap.add_argument("--force", action="store_true", help="run even if the engine is not supported on the GPU")
     ap.add_argument("--quiet", action="store_true", help="headless: do not mirror the engine log to stdout")
     ap.add_argument("--list", choices=["presets", "engines", "models", "gpus", "provider", "recommend"], metavar="WHAT",
@@ -65,6 +73,15 @@ def parse(argv: list[str]) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "tune":                      # AI tuning trials and AI-tuned presets (tune_cli.py)
+        from .tune_cli import run as tune_run
+        return tune_run(argv)
+    if argv and argv[0] == "engine":                    # engines without the UI (engine_cli.py)
+        from .engine_cli import run as engine_run
+        return engine_run(argv)
+    if argv and argv[0] == "logs":                      # persistent engine logs (logs_cli.py)
+        from .logs_cli import run as logs_run
+        return logs_run(argv)
     if argv and argv[0] in ("model", "settings"):        # guided model setup / settings backup (setup_cli.py)
         from .setup_cli import run as setup_run
         return setup_run(argv)

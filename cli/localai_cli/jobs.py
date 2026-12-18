@@ -16,7 +16,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from . import activity
+from . import activity, enginelog
+from .config import helper_argv
 
 
 @dataclass
@@ -37,6 +38,8 @@ class Job:
     fn: Callable | None = None           # the work, kept so the job can be retried
     retry_of: int = 0                    # id of the job this one retries
     samples: deque = field(default_factory=lambda: deque(maxlen=30))   # (time, done_bytes) for the speed
+    elog: enginelog.RotatingLog | None = None     # the engine's persistent engine.log (None: not an engine job)
+    _file: enginelog.RotatingLog | None = None    # this job's log file, capped like the engine log
 
     @property
     def kind(self) -> str:
@@ -72,11 +75,19 @@ class Job:
             except OSError:
                 self.proc.terminate()
 
-    def log(self, text: str) -> None:
+    def log(self, text: str, lvl: str | None = None) -> None:
         line = text.rstrip("\n")
         self.lines.append(line)
-        with open(self.log_file, "a", errors="replace") as fh:
-            fh.write(line + "\n")
+        if self._file is None:
+            self._file = enginelog.RotatingLog(self.log_file, keep=2, stamp=False)
+        self._file.write(self.kind, line)
+        if self.elog:
+            self.elog.write(self.kind, line, lvl)
+
+    @property
+    def cause(self) -> str:
+        """The most telling error line of this job's output ("" if none)."""
+        return enginelog.last_error(list(self.lines))
 
     @property
     def progress(self) -> float | None:
@@ -84,10 +95,17 @@ class Job:
 
     def run_cmd(self, args: list[str], env: dict[str, str], cwd: Path | None = None) -> int:
         """Run a command, streaming its output into the job log. Returns the exit code."""
+        argv = helper_argv(args)
+        if argv is not args:
+            self.log(f"warning: {args[0]} is not executable; running it with bash (fix: chmod 755 it)")
         self.log("$ " + " ".join(args))
-        self.proc = subprocess.Popen(args, env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        try:
+            self.proc = subprocess.Popen(argv, env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1,
                                      start_new_session=True)
+        except OSError as exc:              # missing helper, bad interpreter, …: a failed job, not a crash
+            self.log(f"error: cannot run {args[0]}: {exc}", "E")
+            return 127
         assert self.proc.stdout is not None
         for line in self.proc.stdout:
             self.log(line)
@@ -119,6 +137,8 @@ class JobRunner:
             self._next += 1
             self.jobs.append(job)
         log_file.parent.mkdir(parents=True, exist_ok=True)
+        if log_file.parent.name == "logs":                  # engines/<id>/logs/: also into its engine.log
+            job.elog = enginelog.for_dir(log_file.parent)
         job.log(f"=== {time.strftime('%F %T')}  {title}")
 
         def run() -> None:
@@ -126,14 +146,21 @@ class JobRunner:
                 err = fn(job)
             except Exception as exc:  # a job must never take the app down
                 err = f"{type(exc).__name__}: {exc}"
+                import traceback
+                for ln in traceback.format_exc().splitlines():
+                    job.log(ln, "E")
             job.ended = time.time()
             if job.cancel.is_set():
                 job.status, job.message = "cancelled", "cancelled"
             elif err:
+                cause = job.cause
+                if cause and cause not in err:
+                    err = f"{err.rstrip()} Cause: {cause}"
                 job.status, job.message = "failed", err
             else:
                 job.status = "ok"
-            job.log(f"=== {job.status.upper()}{': ' + job.message if job.message else ''}")
+            job.log(f"=== {job.status.upper()}{': ' + job.message if job.message else ''}",
+                    "E" if job.status == "failed" else "I")
             action, _, what = job.title.partition(" ")
             activity.record(action, what or job.engine, engine=job.engine, size=job.total_bytes or None,
                             result=job.status, detail=job.message, source=self.source)
