@@ -41,7 +41,7 @@ from typing import Callable
 from . import __version__
 from . import describe
 from . import models as mdl
-from . import toolemu
+from . import security, toolemu
 from . import updates
 from .config import UNSUPPORTED, Context, Engine, GpuProfile, ModelManifest, Preset
 from .httpio import EngineError, Request, engine_request, read_request, response, sse, stream_head
@@ -490,6 +490,10 @@ class Controller:
 
 
 # ================================================================== router ==
+SELF_ID = secrets.token_urlsafe(24)   # this process's own callers (benchmark page) skip the key check
+INTERNAL_HEADER = "X-IK-Internal"
+
+
 def oai_error(message: str, etype: str = "invalid_request_error", code: str | None = None) -> dict:
     return {"error": {"message": message, "type": etype, "code": code}}
 
@@ -544,6 +548,11 @@ class ProviderRouter:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._server = None
         self._thread: threading.Thread | None = None
+        # security (ui/headless set these from Settings): keys always on the LAN gateway, optional here
+        self.require_key_local = False
+        self._lan_server = None
+        self.lan_port = 0                 # gateway port in WSL while LAN access is open, else 0
+        self.lan_requests = 0
 
     @property
     def url(self) -> str:
@@ -577,7 +586,38 @@ class ProviderRouter:
         started.wait(10)
         return err[0] if err else None
 
+    def open_lan(self, port: int) -> str | None:
+        """Open the LAN gateway: a second listener on 127.0.0.1:<port> where every request needs a key
+        (Windows forwards the LAN port to it, see lanwin.py). Returns an error or None."""
+        if self._lan_server and self.lan_port == port:
+            return None
+        self.close_lan()
+        if not self._loop or self._loop.is_closed():
+            return "the model provider is not running"
+        if not security.store().keys:
+            return "create an API key first: the network needs one"
+
+        async def _open():
+            return await asyncio.start_server(lambda r, w: self._handle(r, w, lan=True), "127.0.0.1", port,
+                                              reuse_address=True, limit=1 << 20)
+        try:
+            self._lan_server = asyncio.run_coroutine_threadsafe(_open(), self._loop).result(10)
+        except OSError as exc:
+            return f"cannot listen on 127.0.0.1:{port}: {exc.strerror or exc}"
+        except Exception as exc:  # timeout or a closed loop: report, don't crash the UI
+            return f"cannot open the LAN gateway: {exc}"
+        self.lan_port = port
+        return None
+
+    def close_lan(self) -> None:
+        srv, loop = self._lan_server, self._loop
+        self._lan_server, self.lan_port = None, 0
+        if srv and loop and not loop.is_closed():
+            loop.call_soon_threadsafe(srv.close)
+
     def stop(self) -> None:
+        self.close_lan()
+        security.store().flush()
         loop, srv = self._loop, self._server
         if not loop or loop.is_closed():
             return
@@ -801,10 +841,16 @@ class ProviderRouter:
     def start_stream(self, req: Request, writer, ctype: str, code: int = 200) -> None:
         writer.write(stream_head(code, ctype, req.cors()))
 
-    async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, lan: bool = False) -> None:
         try:
             req = await read_request(reader, writer)
             if req:
+                if lan:
+                    self.lan_requests += 1
+                if req.method != "OPTIONS" and (err := self._auth(req, lan)):
+                    self.reply(req, writer, 401, oai_error(err, "authentication_error", "invalid_api_key"),
+                               extra=['WWW-Authenticate: Bearer realm="ik-local-ai"'])
+                    return
                 await self._dispatch(req, writer)
         except asyncio.CancelledError:
             pass
@@ -816,6 +862,22 @@ class ProviderRouter:
             except (ConnectionError, OSError):
                 pass
             writer.close()
+
+    def _auth(self, req: Request, lan: bool) -> str | None:
+        """None when the request may pass. Keys: always from the network, here only when required."""
+        if not lan and not self.require_key_local:
+            return None
+        if not lan and secrets.compare_digest(req.header(INTERNAL_HEADER.lower()) or "-", SELF_ID):
+            return None
+        ks = security.store()
+        if ks.check(ks.presented(req.header)):
+            return None
+        ks.failures += 1
+        ks.last_failure = f"{time.strftime('%H:%M:%S')} {'network' if lan else 'this computer'} {req.method} {req.path}"
+        if not ks.keys:
+            return "this provider requires an API key, and none exists yet (ik-local-ai-cli provider key new NAME)"
+        return ("missing or invalid API key: send it as 'Authorization: Bearer <key>' "
+                "(or 'x-api-key: <key>' for Anthropic clients)")
 
     def _trace(self, req: Request) -> None:
         data = req.json() if req.body else None

@@ -149,6 +149,14 @@ def run(args) -> int:
             else:
                 ids = [e.id for e in router.entries()]
                 say(f"model provider: {router.url}  models: {', '.join(ids) or 'none ready yet'}")
+                from . import lanwin
+                if problem := lanwin.apply(router, settings):
+                    say(f"LAN access not open: {problem}")
+                if router.lan_port:
+                    say(f"LAN access open (API key required): Windows port {settings.lan_port} -> gateway "
+                        f"127.0.0.1:{router.lan_port}")
+                if router.require_key_local:
+                    say("API key required on this computer too")
     if not preset and not router:
         say("nothing to serve: no --preset/--engine and the provider is off or its port is busy")
         return 2

@@ -340,7 +340,8 @@ def run_trial(ctx: Context, preset_id: str, sets: dict[str, str], tests: list[st
            "--preset", base.id]
     for k, v in overrides.items():
         cmd += ["--set", f"{k}={v}"]
-    env = {**os.environ, "IK_PROVIDER_PORT": str(pport), "PORT": str(eport), "PYTHONUNBUFFERED": "1"}
+    env = {**os.environ, "IK_PROVIDER_PORT": str(pport), "PORT": str(eport), "PYTHONUNBUFFERED": "1",
+           "IK_LAN": "0", "IK_REQUIRE_KEY_LOCAL": "0"}        # the trial's own provider: test ports, no LAN, no key
     say(f"trial {tid}: starting {trial_p.name}" + (f" with {overrides}" if overrides else ""))
     t0 = time.time()
     with open(log_path, "w") as logf:

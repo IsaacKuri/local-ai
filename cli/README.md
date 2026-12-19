@@ -26,6 +26,7 @@ ik-local-ai-cli --help         # headless and listing flags
 | `--versions` · `--update [V]` · `--rollback [V]` · `--channel stable\|rc\|beta` | Versions of the CLI itself (see below); `--yes` accepts the changelog |
 | `--list presets\|engines\|models\|gpus\|provider\|recommend` | Print and exit (`provider` = what `/v1/models` offers; `recommend` = what to run here, per application) |
 | `engine list\|status\|deps\|versions\|install` | Engines without the UI, for scripts and agents (`--json`; `install` shows the plan until `--yes`) |
+| `provider status\|key\|lan\|local-key` | API keys and LAN access of the model provider (see *API keys and LAN access*) |
 | `tune guide\|knobs\|trial\|trials\|show\|save\|list\|remove` | Measured tuning trials on test ports, and saving the best as an **AI-tuned** preset ([docs/AI-TUNING.md](../docs/AI-TUNING.md)) |
 | `--set KEY=VALUE` · `--exit-on-crash` | Headless with `--preset`: change a setting for this run only; exit when the engine crashes |
 | `logs [engine] [--errors] [--source S] [--since T] [-n N] [--json]` | Read the persistent engine logs (see *Engine logs*) |
@@ -52,6 +53,9 @@ PgUp/PgDn to scroll long text such as release notes.
 
 ## Views
 
+- **Network & keys:** LAN access on/off, the one-time Windows forwarding, allowed devices,
+  API keys (new, revoke, last use) and whether this computer needs a key too (see *API keys and
+  LAN access* below).
 - **Dashboard:** server state, preset, PID, uptime and endpoint, plus 3-minute graphs:
   - **Generation:** live tok/s across all requests (line), plus each request's decode speed (●).
   - **Prompt processing:** prefill tok/s over time. Each request's prefill is drawn back into the seconds it ran once the request finishes, because that's when the engine reports it.
@@ -392,6 +396,41 @@ ik-local-ai`) to manage servers from the UI.
 - **Images:** Hermes doesn't take vision from any listing for a custom provider. Set
   `providers.ik-local-ai.models.<id>.supports_vision true` so images go to the model directly
   instead of through a separate vision model.
+
+### API keys and LAN access (Network & keys)
+
+Both are off by default: the provider answers on `127.0.0.1` without a key, as before.
+
+- **API keys:** Network & keys → *New API key…* generates a key (`ik-…`, 256 bits), shows it
+  once and copies it to the clipboard; only its SHA-256 is kept
+  (`~/.config/ik-local-ai/provider-keys.json`, mode 600, never in settings exports). Give each
+  device or app its own key and revoke it there. Clients send it as
+  `Authorization: Bearer <key>` (OpenAI, Ollama and LM Studio clients) or `x-api-key: <key>`
+  (Anthropic clients).
+- **Require a key on this computer** (off by default): local apps need a key too. Clients that
+  can't send one (some Ollama apps) stop working; the benchmark page keeps working.
+- **LAN access** (WSL on Windows): other devices use `http://<windows-ip>:18748/v1` and always
+  need a key. Nothing listens on another address inside WSL: the provider opens a *gateway* on
+  WSL `127.0.0.1:18749`, WSL's localhost forwarding brings it to Windows, and a Windows port
+  proxy exposes it on port 18748 [ref: wsl-networking] [ref: netsh-portproxy]. The Windows part
+  is set up **once**: the first time you turn LAN access on, Windows shows an administrator
+  (UAC) prompt to add the port proxy and a firewall rule (your subnet, or the addresses you list,
+  on Private networks only). After that the toggle opens and closes the gateway without a prompt;
+  while it is off, connections to 18748 are refused. *Windows forwarding → Remove* undoes the
+  setup. On native Linux, LAN access isn't available yet.
+
+The same from a terminal (for scripts and agents; `--json` on each):
+
+```bash
+ik-local-ai-cli provider key new laptop       # prints the key once
+ik-local-ai-cli provider key list | revoke laptop
+ik-local-ai-cli provider lan setup            # once, administrator prompt [--allow 192.168.1.20,192.168.1.21]
+ik-local-ai-cli provider lan on | off | status | remove
+ik-local-ai-cli provider local-key on | off
+```
+
+Settings changed with the CLI apply when the UI or `--headless` starts; the Network & keys
+view applies them at once. Rejected requests get HTTP 401 and are counted in the view.
 
 ## Server lifetime
 

@@ -17,6 +17,14 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
 ## [Unreleased]
 
+### Highlights
+- **Optional API keys and LAN access.** A new **Network & keys** view generates API keys (shown
+  once, stored as fingerprints) and turns LAN access on and off. From the network every request
+  needs a key; on this computer a key is optional. Under WSL the provider still listens on
+  127.0.0.1 only: a gateway on 127.0.0.1:18749 is forwarded by Windows to port 18748, set up once
+  with an administrator prompt; after that the toggle needs no prompt. Off by default; nothing
+  changes until you turn it on. Same from the terminal: `ik-local-ai-cli provider key|lan|local-key`.
+
 ### Added
 - Engine logs for debugging: `engines/<id>/logs/engine.log` keeps every engine's history (server
   output of each start and exit, builds, downloads, verifications, uninstalls; also helpers run by

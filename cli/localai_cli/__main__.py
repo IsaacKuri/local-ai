@@ -21,6 +21,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
                "  ik-local-ai-cli --list provider                  models the provider offers (/v1/models)\n"
                "  ik-local-ai-cli --list recommend                 what to run on this machine, per application\n"
                "  ik-local-ai-cli engine status llama-cpp            an engine: version, deps, presets (engine --help)\n"
+               "  ik-local-ai-cli provider key new laptop           an API key for the provider (provider --help)\n"
                "  ik-local-ai-cli tune guide                        let an AI agent measure and tune presets\n"
                "  ik-local-ai-cli logs xe-serve --errors            an engine's error history (logs --help)\n"
                "  ik-local-ai-cli --versions                       releases of this CLI in your channel\n"
@@ -73,6 +74,9 @@ def parse(argv: list[str]) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "provider":                  # API keys and LAN access (provider_cli.py)
+        from .provider_cli import run as provider_run
+        return provider_run(argv)
     if argv and argv[0] == "tune":                      # AI tuning trials and AI-tuned presets (tune_cli.py)
         from .tune_cli import run as tune_run
         return tune_run(argv)

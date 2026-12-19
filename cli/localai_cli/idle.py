@@ -62,6 +62,10 @@ class Settings:
     last_preset: str = ""
     safeguards: dict = field(default_factory=dict)   # guard.Safeguards as a dict (off by default)
     downloads_hidden: list = field(default_factory=list)   # Downloads entries the user hid (engine:model:bytes)
+    lan_enabled: bool = False             # provider reachable from the local network (through Windows, keys required)
+    lan_port: int = 18748                 # the port devices use (the gateway in WSL listens on lan_port + 1)
+    lan_allow: str = "LocalSubnet"        # Windows firewall remote addresses for the LAN port
+    require_key_local: bool = False       # also require an API key on this computer (127.0.0.1)
 
     @classmethod
     def load(cls) -> "Settings":
@@ -71,7 +75,11 @@ class Settings:
             sg = data.get("safeguards", {})
             return cls(idle_unload_minutes=m if 0 <= m <= MAX_IDLE_MINUTES else DEFAULT_IDLE_MINUTES,
                        last_preset=str(data.get("last_preset", "")), safeguards=sg if isinstance(sg, dict) else {},
-                       downloads_hidden=[str(x) for x in data.get("downloads_hidden", []) if isinstance(x, str)])
+                       downloads_hidden=[str(x) for x in data.get("downloads_hidden", []) if isinstance(x, str)],
+                       lan_enabled=bool(data.get("lan_enabled", False)),
+                       lan_port=int(data.get("lan_port", 18748)) if 1024 <= int(data.get("lan_port", 18748)) < 65535 else 18748,
+                       lan_allow=str(data.get("lan_allow", "LocalSubnet")) or "LocalSubnet",
+                       require_key_local=bool(data.get("require_key_local", False)))
         except (OSError, ValueError, TypeError):
             return cls()
 
@@ -80,7 +88,9 @@ class Settings:
         tmp = SETTINGS_FILE.with_suffix(".tmp")
         tmp.write_text(json.dumps({"idle_unload_minutes": self.idle_unload_minutes,
                                    "last_preset": self.last_preset, "safeguards": self.safeguards,
-                                   "downloads_hidden": self.downloads_hidden}, indent=2) + "\n")
+                                   "downloads_hidden": self.downloads_hidden, "lan_enabled": self.lan_enabled,
+                                   "lan_port": self.lan_port, "lan_allow": self.lan_allow,
+                                   "require_key_local": self.require_key_local}, indent=2) + "\n")
         tmp.replace(SETTINGS_FILE)
 
 

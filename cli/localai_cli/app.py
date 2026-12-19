@@ -38,6 +38,7 @@ from .server import ServerManager, port_pid
 from .stats import HISTORY, StatsCollector
 from .storage import human
 from .downloads_ui import DownloadsMixin
+from .network_ui import NetworkMixin
 from .setup_ui import SetupMixin
 from .storage_ui import StorageMixin, StorageTable
 
@@ -67,10 +68,11 @@ class MainScreen(Screen):
         Binding("q", "app.quit_app", "Quit"),
     ]
 
-    NAV = [("dashboard", "◉  Dashboard"), ("server", "▶  Server & presets"), ("engines", "⚙  Engines"),
+    NAV = [("dashboard", "◉  Dashboard"), ("server", "▶  Server & presets"), ("network", "⇄  Network & keys"),
+           ("engines", "⚙  Engines"),
            ("setup", "✚  Model setup"), ("downloads", "⇣  Downloads"), ("storage", "▤  Models & storage"),
            ("recommend", "★  Recommended"), ("bench", "⏱  Benchmarks"), ("logs", "≡  Logs (live) ↗"), ("quit", "⏻  Quit")]
-    VIEWS = ("dashboard", "server", "engines", "setup", "downloads", "storage", "recommend", "bench")
+    VIEWS = ("dashboard", "server", "network", "engines", "setup", "downloads", "storage", "recommend", "bench")
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -91,6 +93,10 @@ class MainScreen(Screen):
                     yield OptionList(id="server-menu")
                     with VerticalScroll(id="server-detail-wrap"):
                         yield Static(id="server-detail")
+                with Horizontal(id="network"):
+                    yield OptionList(id="net-menu")
+                    with VerticalScroll(id="net-detail-wrap"):
+                        yield Static(id="net-detail")
                 with Horizontal(id="engines"):
                     yield OptionList(id="engines-menu")
                     with VerticalScroll(id="engines-detail-wrap"):
@@ -135,6 +141,8 @@ class MainScreen(Screen):
                 self.app.refresh_recommendations()
             if key == "downloads":
                 self.app._dl_built_for = None       # rescan half-downloaded models when the view opens
+            if key == "network":
+                self.app.net_refresh_windows()      # ask Windows about the forwarding (background)
             self.app.tick()
 
     @on(ListView.Selected, "#nav")
@@ -154,7 +162,7 @@ class MainScreen(Screen):
         if self.focused is not self.query_one("#nav"):
             return
         cur = self.query_one("#content", ContentSwitcher).current
-        target = {"server": "#server-menu", "engines": "#engines-menu", "setup": "#setup-menu", "downloads": "#dl-menu", "storage": "#storage-table",
+        target = {"server": "#server-menu", "network": "#net-menu", "engines": "#engines-menu", "setup": "#setup-menu", "downloads": "#dl-menu", "storage": "#storage-table",
                   "recommend": "#rec-menu", "bench": "#bench-menu"}.get(cur)
         if target:
             self.query_one(target).focus()
@@ -169,7 +177,7 @@ class MainScreen(Screen):
             self.app.refresh_recommendations()
 
 
-class LocalAIApp(DownloadsMixin, SetupMixin, StorageMixin, EnginesMixin, App):
+class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, EnginesMixin, App):
     TITLE = "ik-local-ai-cli"
     CSS = """
     #sidebar { width: 30; border-right: tall $primary-darken-2; }
@@ -185,7 +193,8 @@ class LocalAIApp(DownloadsMixin, SetupMixin, StorageMixin, EnginesMixin, App):
     #bench-menu { width: 44; border: none; }
     #setup-menu { width: 46; border: none; }
     #dl-menu { width: 46; border: none; }
-    #server-detail-wrap, #engines-detail-wrap, #rec-detail-wrap, #bench-detail-wrap, #setup-detail-wrap, #dl-detail-wrap {
+    #net-menu { width: 46; border: none; }
+    #server-detail-wrap, #engines-detail-wrap, #rec-detail-wrap, #bench-detail-wrap, #setup-detail-wrap, #dl-detail-wrap, #net-detail-wrap {
         padding: 0 2; border-left: solid $primary-darken-3; }
     #storage-summary { height: auto; padding: 0 1 1 1; }
     #storage-table { height: auto; max-height: 50%; }
@@ -277,6 +286,10 @@ class LocalAIApp(DownloadsMixin, SetupMixin, StorageMixin, EnginesMixin, App):
             self.provider_note = err
             self.router = None
             self.notify(f"Model provider not available: {err}", severity="error", timeout=12)
+            return
+        from . import lanwin
+        if problem := lanwin.apply(self.router, self.settings):
+            self.notify(f"LAN access is not open: {problem}", severity="warning", timeout=12)
 
     def _provider_start(self, p: Preset) -> str | None:
         """Main thread: load a preset because a provider request asked for it."""
@@ -658,6 +671,8 @@ class LocalAIApp(DownloadsMixin, SetupMixin, StorageMixin, EnginesMixin, App):
             self._update_setup_menu(scr)
         elif cur == "downloads":
             self._update_dl_menu(scr)
+        elif cur == "network":
+            self._update_net_menu(scr)
         elif cur == "recommend":
             self._update_rec_menu(scr)
         elif cur == "bench":
@@ -1137,6 +1152,35 @@ class LocalAIApp(DownloadsMixin, SetupMixin, StorageMixin, EnginesMixin, App):
     def _dl_select(self, ev: OptionList.OptionSelected) -> None:
         if ev.option.id:
             self.downloads_action(ev.option.id)
+
+    # ----------------------------------------------------- network & keys --
+    def _update_net_menu(self, scr) -> None:
+        menu = scr.query_one("#net-menu", OptionList)
+        key = self.net_menu_key()
+        if key != getattr(self, "_net_built_for", None):
+            self._net_built_for = key
+            oid = menu.highlighted_option.id if menu.highlighted is not None and menu.highlighted_option else None
+            menu.clear_options()
+            menu.add_options(self.build_network_menu())
+            ids = [menu.get_option_at_index(i).id for i in range(menu.option_count)]
+            sel = [i for i, x in enumerate(ids) if x and not menu.get_option_at_index(i).disabled]
+            menu.highlighted = ids.index(oid) if oid in ids else (sel[0] if sel else None)
+        self._show_net_detail(scr)
+
+    def _show_net_detail(self, scr) -> None:
+        menu = scr.query_one("#net-menu", OptionList)
+        opt = menu.highlighted_option if menu.highlighted is not None else None
+        scr.query_one("#net-detail", Static).update(self.network_detail(opt.id if opt else None))
+
+    @on(OptionList.OptionHighlighted, "#net-menu")
+    def _net_highlight(self, ev) -> None:
+        if isinstance(self.screen, MainScreen):
+            self._show_net_detail(self.screen)
+
+    @on(OptionList.OptionSelected, "#net-menu")
+    def _net_select(self, ev: OptionList.OptionSelected) -> None:
+        if ev.option.id:
+            self.network_action(ev.option.id)
 
     # ------------------------------------------------------- model setup --
     def _update_setup_menu(self, scr) -> None:

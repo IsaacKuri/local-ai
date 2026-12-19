@@ -46,7 +46,7 @@ def _files() -> list[tuple[Path, str]]:
     out: list[tuple[Path, str]] = []
     if CONFIG_DIR.is_dir():
         for p in sorted(CONFIG_DIR.rglob("*")):
-            if p.is_file() and not p.name.endswith((".tmp", ".lock")):
+            if p.is_file() and not p.name.endswith((".tmp", ".lock")) and p.name != "provider-keys.json":   # secrets stay
                 out.append((p, "config/" + p.relative_to(CONFIG_DIR).as_posix()))
     for p in sorted(ENGINES_DIR.glob("*/gpu-profiles/*/_custom.toml")):
         eng, card = p.parts[-4], p.parts[-2]

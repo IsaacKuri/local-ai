@@ -96,6 +96,12 @@ class Cancelled(Exception):
     pass
 
 
+def _internal() -> dict:
+    """The provider in this process lets its own benchmark page in when it requires API keys."""
+    from ..provider import INTERNAL_HEADER, SELF_ID
+    return {INTERNAL_HEADER: SELF_ID}
+
+
 def stream_chat(base: str, body: dict, cancel: threading.Event, timeout: float = ITEM_TIMEOUT_S) -> dict:
     """POST a streamed chat completion; returns timings, text and usage."""
     u = urllib.parse.urlsplit(base)
@@ -105,7 +111,7 @@ def stream_chat(base: str, body: dict, cancel: threading.Event, timeout: float =
     content, reasoning, usage, finish, err = [], [], {}, None, None
     try:
         conn.request("POST", u.path.rstrip("/") + "/chat/completions", json.dumps(body),
-                     {"Content-Type": "application/json", "Accept": "text/event-stream"})
+                     {"Content-Type": "application/json", "Accept": "text/event-stream", **_internal()})
         resp = conn.getresponse()
         if resp.status != 200:
             raw = resp.read(4000).decode(errors="replace")
@@ -178,7 +184,7 @@ class Runner:
         return bool(self._thread and self._thread.is_alive())
 
     def models(self) -> list[dict]:
-        with urllib.request.urlopen(self.base + "/models", timeout=10) as r:
+        with urllib.request.urlopen(urllib.request.Request(self.base + "/models", headers=_internal()), timeout=10) as r:
             data = json.load(r).get("data", [])
         return [{"id": m["id"], "name": m.get("name") or m["id"],
                  "loaded": (m.get("status") or m.get("state") or "") in ("loaded", "ready")} for m in data]

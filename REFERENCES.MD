@@ -189,6 +189,23 @@ CUDA on WSL user guide — https://docs.nvidia.com/cuda/wsl-user-guide/
 - Used for: the Windows driver provides CUDA inside WSL (`/usr/lib/wsl/lib`); never install a Linux driver there.
 - Cited in: `lib/deps.sh`, `engines/llama-cpp/deps.toml`.
 
+### wsl-networking
+Accessing network applications with WSL — https://learn.microsoft.com/en-us/windows/wsl/networking
+- Referenced: 2026-12-18 · Checked: 2026-12-18
+- Used for: in the default NAT mode a server in WSL is reachable from Windows apps on `localhost`
+  (localhost forwarding), and LAN access needs a Windows port proxy (`netsh interface portproxy`)
+  plus a firewall rule. Microsoft's example forwards to the WSL VM's address, which requires the
+  server to listen on 0.0.0.0 in WSL; we forward to Windows' 127.0.0.1 instead, so the provider and
+  its LAN gateway keep listening on 127.0.0.1 ([ref: m-lan-gateway]).
+- Cited in: `cli/localai_cli/lanwin.py`, `cli/README.md`.
+
+### netsh-portproxy
+Netsh interface portproxy commands — https://learn.microsoft.com/en-us/windows-server/networking/technologies/netsh/netsh-interface-portproxy
+- Referenced: 2026-12-18 · Checked: 2026-12-18
+- Used for: `add v4tov4 listenaddress listenport connectaddress connectport`, `delete v4tov4`,
+  `show v4tov4` (needs an administrator to add or delete).
+- Cited in: `cli/localai_cli/lanwin.py`.
+
 ## Client APIs
 
 ### ollama-api
@@ -319,3 +336,14 @@ Hugging Face model trees (file sizes) — https://huggingface.co/api/models/<rep
 ### m-llama-cpp-context
 Qwen4-35B-A3B UD-IQ4_XS, llama.cpp b13209 (SYCL) — 2026-12-16
 - 256K and 128K context (one slot, MTP 2, q8_0 KV) run out of VRAM while allocating compute buffers. 64K works (preset `llama-agent`).
+
+### m-lan-gateway
+Provider API keys and LAN gateway, WSL2 NAT mode on Windows 11 — 2026-12-18
+- Gateway on WSL 127.0.0.1:28749 (test port): without a key 401, with `Authorization: Bearer` 200,
+  revoked key 401; reached from Windows through localhost forwarding (`curl.exe
+  http://127.0.0.1:28749/v1/models`: 200 with the key, 401 without). With LAN access off the port
+  is closed (connection refused).
+- Provider with the local key rule on: no key 401, Bearer 200, `x-api-key` 200, wrong key 401,
+  Ollama `/api/tags` with a key 200, CORS preflight 204 without a key.
+- The Windows step (administrator setup: port proxy 0.0.0.0:<lan> → 127.0.0.1:<lan+1> plus the
+  firewall rule) was set up from the UI and tested by the owner on the LAN: works.
