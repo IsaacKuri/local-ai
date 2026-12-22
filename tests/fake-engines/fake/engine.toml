@@ -1,0 +1,32 @@
+# A scripted engine for the tests: no GPU, no model, installs in a second.
+[engine]
+id = "fake"
+name = "Fake"
+summary = "scripted engine for tests"
+default_port = 28742
+
+[metrics]
+path = "/metrics"
+running = "fake:running"
+
+[provider]
+context_env = "CTX"
+context_default = 32768
+slots_env = "SLOTS"
+features = ["chat", "responses", "messages", "tools"]
+
+[build]
+isolated = true
+disk_gib = 0.01
+activate = true
+
+[headroom]
+vram = "engine"
+
+[fit]
+context_per_slot = false
+
+[[support]]
+vendor = "*"
+archs = ["*"]
+status = "supported"

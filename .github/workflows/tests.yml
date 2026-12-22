@@ -1,0 +1,33 @@
+# The checks of tests/run.sh: shell and Python linting, and the CLI against a scripted engine
+# (builds, sandbox, rollback, headroom, broken replies, crash loops, the UI). No GPU needed.
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.14"]   # 3.11 is the oldest install.sh accepts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build sandbox (bubblewrap needs user namespaces, which Ubuntu restricts)
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q bubblewrap shellcheck iproute2
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Python packages
+        run: pip install -q -r cli/requirements.txt -r tests/requirements.txt
+      - name: Tests
+        run: PYTHON="$(command -v python)" ./tests/run.sh -rs

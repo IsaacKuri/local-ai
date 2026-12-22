@@ -1,0 +1,21 @@
+[model]
+id = "fake-model"
+name = "Fake model"
+family = "Fake"
+quant = "Q0"
+paths = ["{models}/fake-model/model.bin"]
+size_gib = 0.001
+capabilities = ["tools"]
+
+[[source]]
+repo = "nobody/fake"
+dest = "fake-model"
+include = ["model.bin"]
+
+[env]
+FAKE_MODEL = "{models}/fake-model/model.bin"
+
+[fit]
+gpu_gib = 10
+kv_kib_per_token = 64
+max_context = 131072

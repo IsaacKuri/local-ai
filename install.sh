@@ -8,7 +8,7 @@
 #                Python environment, the `ik-local-ai-cli` command, git hooks
 #   gpus         detect GPUs again and rewrite ~/.config/ik-local-ai/gpus.toml
 #   status       show what is installed and configured
-#   dev          git hooks only: pre-commit + gitleaks secret scan (.venv-dev)
+#   dev          for contributors: git hooks (gitleaks secret scan) and the test packages (.venv-dev; ./tests/run.sh)
 #   service      [install|remove|status] background model provider (systemd user
 #                service running `ik-local-ai-cli --headless`), optional
 #   versions     list releases of the CLI (channel: stable, rc or beta)
@@ -248,7 +248,7 @@ cmd_dev() {
   log "Creating $DEV_VENV with pre-commit $PRE_COMMIT_VER"
   python3 -m venv "$DEV_VENV"
   "$DEV_VENV/bin/pip" install --quiet --upgrade pip
-  "$DEV_VENV/bin/pip" install --quiet "pre-commit==$PRE_COMMIT_VER"
+  "$DEV_VENV/bin/pip" install --quiet "pre-commit==$PRE_COMMIT_VER" -r "$CLI_DIR/requirements.txt" -r "$REPO_ROOT/tests/requirements.txt"
   (cd "$REPO_ROOT" && "$DEV_VENV/bin/pre-commit" install)
   log "Preparing hook environments (first run downloads and builds gitleaks)"
   (cd "$REPO_ROOT" && "$DEV_VENV/bin/pre-commit" install-hooks)

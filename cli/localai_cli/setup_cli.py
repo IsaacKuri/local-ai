@@ -14,6 +14,9 @@
   ik-local-ai-cli model catalog ENGINE [--refresh]    the build's model list (catalog engines)
   ik-local-ai-cli settings export [PATH]              zip of your settings, presets and added models
   ik-local-ai-cli settings import ZIP [--paths]       restore one (backs up the current settings first)
+  ik-local-ai-cli settings headroom [--vram GIB] [--ram GIB] [--engine ID]     memory to keep free (auto, off or GiB)
+  ik-local-ai-cli settings reply-checks [--noise on|off] [--first MIN] [--stall MIN]    what counts as a broken engine
+  ik-local-ai-cli settings safeguards [--on|--off] [--vram-max PCT] [--ram-max PCT]     refuse or stop loads over a limit
 
 Every command takes --json for machine-readable output. Exit code 0 = done, 1 = error, 2 = usage.
 """
@@ -26,6 +29,9 @@ import time
 from dataclasses import asdict
 
 from . import backup, hf, modelsetup as ms
+from . import headroom, health
+from .guard import Safeguards
+from .idle import Settings
 from . import catalog as cat
 from . import models as mdl
 from .config import Context, Engine
@@ -178,6 +184,19 @@ def run(argv: list[str]) -> int:
         p = parent.add_parser(name, help=help_)
         p.add_argument("--json", action="store_true", help="machine-readable output")
         return p
+    p = cmd(sp, "headroom", "VRAM and host RAM engines leave free (no option: show)")
+    p.add_argument("--vram", metavar="GIB", help="auto, off or GiB")
+    p.add_argument("--ram", metavar="GIB", help="auto, off or GiB")
+    p.add_argument("--engine", default="", help="only for this engine (auto = the value for all engines)")
+    p = cmd(sp, "reply-checks", "when the provider restarts an engine (no option: show)")
+    p.add_argument("--noise", choices=["on", "off"])
+    p.add_argument("--first", type=int, metavar="MIN", help="longest wait for the first text, 0 = off")
+    p.add_argument("--stall", type=int, metavar="MIN", help="longest pause inside a reply, 0 = off")
+    p = cmd(sp, "safeguards", "memory limits that refuse or stop a load (no option: show)")
+    p.add_argument("--on", action="store_const", const=True, default=None, dest="enabled")
+    p.add_argument("--off", action="store_const", const=False, dest="enabled")
+    p.add_argument("--vram-max", type=int, metavar="PCT")
+    p.add_argument("--ram-max", type=int, metavar="PCT")
     cmd(mp, "guide", "the steps")
     cmd(mp, "engines", "engines and their setup mode")
     p = cmd(mp, "list", "models an engine can set up")
@@ -255,7 +274,67 @@ def _values(ctx: Context, eng: Engine, m, sets: dict[str, str]) -> tuple[dict[st
     return vals, why
 
 
+def _gib(text: str | None, kind: str, cur: float | None) -> float | None:
+    if text is None:
+        return cur
+    t = text.strip().lower()
+    if t in ("auto", "off"):
+        return None if t == "auto" else 0.0
+    try:
+        v = float(t.removesuffix("gib").removesuffix("gb").removesuffix("g"))
+    except ValueError:
+        v = -1.0
+    if not 0 <= v <= headroom.MAX_GIB[kind]:
+        raise SystemExit(f"--{kind} must be auto, off or 0..{headroom.MAX_GIB[kind]:g} GiB")
+    return v
+
+
+def _memory_settings(a) -> int:
+    """settings headroom | reply-checks | safeguards: change what was given, then show it."""
+    s = Settings.load()
+    if a.cmd == "headroom":
+        h, ctx = headroom.Headroom.from_dict(s.headroom), Context()
+        if a.engine:
+            _engine(ctx, a.engine)
+        v = h.engines.setdefault(a.engine, headroom.Values()) if a.engine else h.default
+        v.vram_gib, v.ram_gib = _gib(a.vram, "vram", v.vram_gib), _gib(a.ram, "ram", v.ram_gib)
+        changed, s.headroom = a.vram is not None or a.ram is not None, h.to_dict()
+        rows = []
+        for e in ctx.engines.values():
+            if not e.scaffold:
+                x = h.for_engine(e.id)
+                rows.append({"engine": e.id, "vram_gib": x.vram, "ram_gib": round(headroom.ram_reserve(x.ram_gib), 1),
+                             "vram_by": e.headroom_vram})
+        data = {"headroom": s.headroom, "effective": rows}
+        text = "\n".join(f"  {r['engine']:<10} keeps {r['vram_gib']:g} GiB VRAM and {r['ram_gib']:g} GiB RAM free" for r in rows)
+    elif a.cmd == "reply-checks":
+        for k, x in (("--first", a.first), ("--stall", a.stall)):
+            if x is not None and not 0 <= x <= 1440:
+                raise SystemExit(f"{k} must be 0..1440 minutes")
+        w = health.Watch.from_dict(s.reply_checks)
+        w.noise = w.noise if a.noise is None else a.noise == "on"
+        w.first_min = w.first_min if a.first is None else a.first
+        w.stall_min = w.stall_min if a.stall is None else a.stall
+        changed, s.reply_checks = not (a.noise is a.first is a.stall is None), w.to_dict()
+        data, text = w.to_dict(), f"  {w.summary()}"
+    else:
+        sg = Safeguards.from_dict(s.safeguards)
+        for k, x in (("--vram-max", a.vram_max), ("--ram-max", a.ram_max)):
+            if x is not None and not 50 <= x <= 100:
+                raise SystemExit(f"{k} must be 50..100 percent")
+        sg.enabled = sg.enabled if a.enabled is None else a.enabled
+        sg.vram_max_pct, sg.ram_max_pct = a.vram_max or sg.vram_max_pct, a.ram_max or sg.ram_max_pct
+        changed, s.safeguards = not (a.enabled is a.vram_max is a.ram_max is None), sg.to_dict()
+        data, text = sg.to_dict(), f"  {sg.summary()}"
+    if changed:
+        s.save()
+    _out(a, data, text + ("\nSaved. An open UI keeps its own values until it is restarted." if changed else ""))
+    return 0
+
+
 def _run(a) -> int:
+    if a.group == "settings" and a.cmd in ("headroom", "reply-checks", "safeguards"):
+        return _memory_settings(a)
     if a.group == "settings":
         if a.cmd == "export":
             path, n = backup.export(a.path, source="cli")

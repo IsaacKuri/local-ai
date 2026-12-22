@@ -98,7 +98,7 @@ dependencies, engines and models.
 |---|---|
 | Install | Idempotent; re-running repairs. No `sudo` except package installs through `deps.sh`, run in the terminal. |
 | Status | One command shows what is installed and its version (`install.sh status`, `deps.sh check`, `engine.sh version`). |
-| Update | Shows the changelog and needs an explicit **Accept**. Records the previous version for rollback. Keeps only the active build. |
+| Update | Shows the changelog and needs an explicit **Accept**. Records the previous version for rollback. Keeps the active and the previous build where the engine supports side-by-side builds (`[build] isolated`); otherwise only the active one. |
 | Uninstall | Removes exactly what install created (source, build, links, service, logs). Keeps models, configuration and shared system packages unless the user asks (`--purge`, delete model). |
 
 - Downloads resume and are verified (size, and sha256 where the host provides it).

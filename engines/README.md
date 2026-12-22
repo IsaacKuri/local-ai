@@ -39,6 +39,9 @@ engines/<id>/
 | `[provider] features` | What the engine's HTTP server does, as verified through the provider: `chat`, `completions`, `responses`, `messages`, `count_tokens`, `tokenize`, `tools`, `json_schema`, `json_object`, `logprobs`, `reasoning`, `min_p`, `repeat_penalty`, `embeddings`, `rerank`. Endpoints and capabilities the engine lacks are refused or not advertised. |
 | `[provider] served_model` | `true` when the engine answers only to its own model name (Strata): the provider reads it from the engine's `/v1/models` and rewrites `model` before forwarding. |
 | `[provider] reasoning_efforts`, `live_caps`, `live_efforts` | The `reasoning_effort` values the engine accepts (low → high, plus its "off" word). `live_caps` is a GET path whose JSON has the live list at the dotted key `live_efforts`, read once a model is loaded. Requests are mapped onto these levels. |
+| `[build] isolated` | `true`: every version is built in its own folder (a new, empty `ENGINE_SRC`) in a sandbox and load-tested before it becomes active. `install` may then only write to `ENGINE_SRC`. |
+| `[build] disk_gib`, `activate` | Free disk space a build needs; `activate = true` calls the helper's `activate` after a switch, for things outside `ENGINE_SRC`. |
+| `[headroom] vram` | `"engine"`: the helper passes `IK_VRAM_RESERVE_MB` on to an engine that keeps it free. `"check"` (default): only checked before a load. |
 | `[source] github` | `owner/repo`. Its releases are the versions users can install or roll back to; release notes are the changelog. |
 | `prereleases` | Also offer prereleases (llama.cpp publishes every build as one). |
 | `build_time` | Shown before the user accepts a build. |
@@ -85,13 +88,15 @@ The CLI calls the helper with this environment:
 | model env | The `[env]` table of the preset's model manifest, with `{models}` expanded. |
 | preset env | The preset's `env` table. Overrides the model env. |
 | `PORT` | For `serve`: the port to listen on (public port + 1 behind the CLI's proxy). |
+| `ENGINE_SEED` | For `install`: an older checkout whose git history can be copied (`ik_git_checkout` in `lib/common.sh` does). |
+| `IK_VRAM_RESERVE_MB`, `IK_RAM_LIMIT_MB` | For `serve`: VRAM to keep free (only when the user set it), and the RAM limit the engine runs under. |
 | `IK_ACTIVITY_BY_CLI` | `1` when the CLI runs the helper: the CLI writes the activity-log line itself. |
 
 | Command | Must |
 |---|---|
 | `info` | Print `KEY=VALUE` lines: `PORT HOST SESSION ENGINE_DIR BIN MODEL_DIRS LOG_FILE MODEL`. Fast, no side effects. |
 | `version` | Print the installed version (`git describe --tags --always`), or exit 1 when not installed. |
-| `install <ref>` | Fetch, check out `<ref>` (a release tag, branch or commit) and build it for `GPU_VENDOR`/`GPU_ARCH`. No sudo. Non-zero exit on failure. Upgrades and rollbacks both call this, and only the active build is kept. |
+| `install <ref>` | Fetch, check out `<ref>` (a release tag, branch or commit) and build it for `GPU_VENDOR`/`GPU_ARCH`. No sudo. Non-zero exit on failure. Must work in an empty folder. With `isolated` every version gets its own; otherwise upgrades and rollbacks run in place. |
 | `serve` | Run the server in the foreground on `HOST:PORT`, `exec`'d so signals reach it. |
 | `uninstall [-y]` | Delete the source, build and logs. Never models or system packages. |
 | `start` `stop` `status` `check` `bench` `download` `models verify` | Optional, for standalone use and `method = "helper"` models. |

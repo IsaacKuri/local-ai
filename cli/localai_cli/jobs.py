@@ -93,12 +93,12 @@ class Job:
     def progress(self) -> float | None:
         return self.done_bytes / self.total_bytes if self.total_bytes else None
 
-    def run_cmd(self, args: list[str], env: dict[str, str], cwd: Path | None = None) -> int:
+    def run_cmd(self, args: list[str], env: dict[str, str], cwd: Path | None = None, show: str = "") -> int:
         """Run a command, streaming its output into the job log. Returns the exit code."""
         argv = helper_argv(args)
         if argv is not args:
             self.log(f"warning: {args[0]} is not executable; running it with bash (fix: chmod 755 it)")
-        self.log("$ " + " ".join(args))
+        self.log("$ " + (show or " ".join(args)))
         try:
             self.proc = subprocess.Popen(argv, env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1,

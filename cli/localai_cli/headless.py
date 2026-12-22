@@ -21,10 +21,12 @@ import urllib.request
 from . import models as mdl
 from . import updates
 from .config import SUPPORTED, Context, Engine, Preset
+from .guard import Safeguards, Watchdog, check_load
+from .headroom import mem_gib
 from .idle import Settings, fmt_minutes, parse_minutes
 from .provider import Controller, MainThreadQueue, catalog, make_router, pick_default
 from .server import ServerManager, port_pid
-from .stats import parse_prometheus
+from .stats import gpu_sampler, parse_prometheus
 
 
 def say(msg: str) -> None:
@@ -119,6 +121,20 @@ def run(args) -> int:
     ctl = Controller(ctx, mgr, start_on_main=lambda p: mainq.call(mgr.start, p), say=say, quitting=stopping.is_set)
     mgr.wake_cb = lambda: ctl.ensure(mgr.state.preset.id) if mgr.state.preset else "no model selected"
 
+    # safeguards, as in the UI (guard.py)
+    sg, watchdog, sg_blocked = Safeguards.from_dict(settings.safeguards), Watchdog(), {}
+    if sg.enabled:
+        mgr.sampler = gpu_sampler(ctx.gpu)
+        mgr.sampler.start()
+        say(f"safeguards: {sg.summary()}")
+
+    def guard(p: Preset) -> str | None:
+        if p.id in sg_blocked:
+            return f"safeguard: {p.name} went over the limits when it last ran ({sg_blocked[p.id]})"
+        avail, total = mem_gib()
+        return check_load(sg, ctx, p, total - avail, total, mgr.advise(p) if sg.enabled else None)
+    mgr.guard = guard
+
     def on_signal(signum, frame) -> None:
         stopping.set()
     signal.signal(signal.SIGINT, on_signal)
@@ -162,6 +178,9 @@ def run(args) -> int:
         return 2
 
     if preset:
+        if advice := mgr.advise(preset):
+            say(f"warning: headroom: {advice.text}"
+                + (f"; {advice.context // 1024}K of context would fit" if advice.context else ""))
         err = mgr.start(preset)                 # main thread (PR_SET_PDEATHSIG)
         if err:
             say(f"cannot start: {err}")
@@ -171,7 +190,7 @@ def run(args) -> int:
             return 1
         say(f"loading… clients use {mgr.state.url}  (engine log: {mgr.state.log_file})")
 
-    log_pos, log_path, last_phase, last_metrics = 0, None, "", 0.0
+    log_pos, log_path, last_phase, last_metrics, last_guard = 0, None, "", 0.0, 0.0
     rc = 0
     try:
         while not stopping.is_set():
@@ -216,6 +235,16 @@ def run(args) -> int:
                     pass
             if router and (router.inflight or router.waiting):
                 mgr.touch()
+            if sg.enabled and time.time() - last_guard >= 1:
+                last_guard = time.time()
+                avail, total = mem_gib()
+                vram = mgr.sampler.vram_bytes
+                over = watchdog.feed(sg, total - avail, total, vram / 2**30 if vram is not None else None, ctx.vram_gib)
+                if over and st.owned and st.preset and st.phase in ("starting", "ready"):
+                    say(f"safeguard: {over}: {'stopping the load of' if st.phase == 'starting' else 'unloading'} "
+                        f"{st.preset.id}")
+                    sg_blocked[st.preset.id] = over
+                    mgr.unload() if st.phase == "ready" else mgr.stop()
             if idle and st.phase == "ready" and mgr.idle_seconds() >= idle * 60:
                 say(f"no requests for {fmt_minutes(idle)}: unloading {st.preset.id if st.preset else ''}")
                 mgr.unload()
@@ -227,6 +256,8 @@ def run(args) -> int:
         if router:
             router.stop()
         mgr.shutdown()
+        if mgr.sampler:
+            mgr.sampler.stop()
         say("stopped")
     return rc
 

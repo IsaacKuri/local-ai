@@ -31,6 +31,8 @@ ik-local-ai-cli --help         # headless and listing flags
 | `--set KEY=VALUE` · `--exit-on-crash` | Headless with `--preset`: change a setting for this run only; exit when the engine crashes |
 | `logs [engine] [--errors] [--source S] [--since T] [-n N] [--json]` | Read the persistent engine logs (see *Engine logs*) |
 | `model guide\|engines\|list\|search\|files\|add\|download\|check\|params\|preset\|remove\|catalog` | Guided model setup without the UI, for scripts and agents (`--json` on each; [docs/MODEL-SETUP.md](../docs/MODEL-SETUP.md)) |
+| `engine install ENGINE [REF] [--no-test]` · `engine rollback ENGINE` | Build and load-test a release, then switch to it · switch back to the kept build |
+| `settings headroom [--vram GIB] [--ram GIB] [--engine ID]` · `settings reply-checks` · `settings safeguards` | [Memory to keep free](#memory-headroom), [broken-engine checks](#when-an-engine-breaks), load limits |
 | `settings export [PATH]` · `settings import ZIP [--paths]` | Save / restore your settings, presets and added models as one zip |
 
 Headless refuses to start when the engine isn't supported on the GPU (unless
@@ -89,7 +91,7 @@ PgUp/PgDn to scroll long text such as release notes.
   - **Support** on the selected GPU (✓ supported / ⚠ experimental / ✖ unsupported, with the engine's notes).
   - **Dependencies:** what this GPU and platform need, with live checks. Installing runs in the terminal; the UI steps aside so sudo can prompt.
   - **Install / Update:** the release notes for everything you'd gain, then *Accept*. Builds run as background jobs with progress here and in the install log.
-  - **Versions & rollback:** every release, marked installed / newer / older. A rollback shows the notes you'd **lose**. Only the active build is kept, so switching rebuilds.
+  - **Versions & rollback:** every release, marked installed / newer / older. A rollback shows the notes you'd **lose**. llama.cpp and xe-serve are [built side by side](#engine-builds): the previous build is kept and switching back to it is instant.
   - **Models:** download (resumable), verify (size + sha256), delete (files shared with another downloaded model are kept).
   - **Customize presets:** opens your presets for the card (`~/.config/ik-local-ai/profiles/<engine>/<card>.toml`, created from a copy of the default preset) in `$EDITOR`.
   - **Uninstall engine:** removes the source, build and logs. Models stay.
@@ -224,6 +226,59 @@ driver, the display and other apps) and the host RAM minus 6 GiB. The *This mach
 entry shows what was detected: platform (WSL or Linux), CPU and its vector features,
 host RAM (on WSL, `.wslconfig` sets it) and each GPU. `--list recommend` prints the
 same list.
+
+## Engine builds
+
+llama.cpp and xe-serve versions are built side by side (`[build] isolated` in `engine.toml`). An
+install or update:
+
+1. checks the free disk space;
+2. builds in a new folder, `~/.local/share/ik-local-ai/engines/<engine>/versions/<version>-<time>`, inside a
+   sandbox: only that folder is writable, your home folder, Windows drives and credentials are hidden,
+   and the build's memory is limited. The network stays on for downloads;
+3. loads your smallest downloaded model with the new build and asks one question. This is skipped,
+   with a note in the log, when no model is downloaded or the GPU is in use;
+4. switches to it, and keeps the build you had. **Versions → Switch back** or
+   `ik-local-ai-cli engine rollback <engine>` returns to it without rebuilding.
+
+If a step fails or you cancel, the installed version was never touched. A build you had before this
+layout (for example `~/src/llama.cpp`) becomes the kept one on the first update and is never deleted
+automatically. The sandbox needs `bubblewrap` and memory limits need a systemd user session; without
+them the build runs unprotected and the log says so (`IK_BUILD_SANDBOX=off` turns the sandbox off,
+`require` refuses to build without it). It protects against a bad build, not against a malicious engine:
+the result runs as your user. Strata is prebuilt and installs in place.
+
+## Memory headroom
+
+Server & presets → *Settings* → *Headroom*, or `ik-local-ai-cli settings headroom`: memory an engine
+leaves free for everything else, for all engines or per engine. Automatic is 1 GiB of VRAM, and 6 GiB of
+RAM (a fifth of the RAM on small machines).
+
+| Engine | VRAM | Host RAM |
+|---|---|---|
+| all | Before a load, the preset's need is compared with what is free. If it is too tight you are asked, and offered a context that fits. Never reduced silently. | The engine is stopped when it uses more than was available at start minus the headroom |
+| xe-serve | also keeps the value you set free itself (`--vram-reserve-mb`) | |
+| llama.cpp | | its prompt cache (8 GiB) shrinks to a quarter of the limit when RAM is short |
+| Strata | also keeps it free itself on NVIDIA and AMD (`vram-reserve-mib`; not tested on hardware) | |
+
+Loads from the provider or `--headless` can't ask: they go ahead with a warning in the engine log, or
+are refused when [safeguards](#safeguards) are on. VRAM used by other programs is known in the UI, and
+headless with safeguards on; otherwise the whole card counts as free.
+
+## When an engine breaks
+
+An engine can go wrong without crashing. For requests through the model provider (Settings → *Reply
+checks*, or `ik-local-ai-cli settings reply-checks`):
+
+- **Unreadable output:** when at least 48 of the last 256 characters are invalid (and 20 %), the
+  reply ends with an error. Requests that contain such characters themselves aren't checked.
+- **Stalls:** no text for 60 minutes at the start of a reply (long prompts are slow), or for 10 minutes
+  inside one.
+
+Either way the engine is unloaded, and the next request starts it fresh. A reply cut off by a crash also
+ends with an error instead of looking finished. A preset that fails 3 times in 10 minutes isn't loaded
+automatically until the window has passed; starting it by hand always works. The engine's own port
+isn't checked.
 
 ## Safeguards
 
@@ -494,6 +549,10 @@ cli/
     ├── recommend.py       Recommended view and --list recommend
     ├── selfupdate.py      versions of the CLI: channels, update, rollback
     ├── guard.py           hardware safeguards (limits, pre-load check, watchdog)
+    ├── headroom.py        VRAM and RAM to keep free: settings, check before a load, RAM limit
+    ├── builds.py          side-by-side engine builds: sandbox, load test, switch, rollback
+    ├── sandbox.py         bubblewrap and memory-limited scopes
+    ├── health.py          reply checks (noise, stalls) and the crash-loop limit
     └── bench/             benchmark web page (separate module, opened on demand)
         ├── server.py      HTTP server bound to the UI, JSON API, sandboxed /artifact
         ├── runner.py      runs through the provider, timing, grading

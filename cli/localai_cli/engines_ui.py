@@ -20,6 +20,7 @@ from textual import work
 from . import models as mdl
 from . import selfupdate as su
 from . import updates
+from . import builds
 from .updates import EngineState
 from .config import EXPERIMENTAL, SUPPORTED, DepSpec, Engine
 from .screens import ConfirmScreen, PickScreen
@@ -217,6 +218,9 @@ class EnginesMixin:
                          f"{' · previous ' + st.previous if st.previous else ''}\n", style="dim")
             if info.other_gpu:
                 t.append(f"  ⚠ {info.other_gpu}\n", style="yellow")
+            if st.failed_ref:
+                t.append(f"  ✖ {st.failed_ref} failed {time.strftime('%F %H:%M', time.localtime(st.failed_at))}: "
+                         f"{st.failed_why}\n", style="red")
             t.append(f"  source + build: {eng.src_dir(self.ctx.cfg)}\n", style="dim")
             t.append("\nReleases  ", style="bold")
             t.append(f"github.com/{eng.github}" + (" (incl. prereleases)" if eng.prereleases else "") + "\n", style="dim")
@@ -237,7 +241,10 @@ class EnginesMixin:
                           "newer": "  It is newer than every listed release; installing one of them is a rollback.\n"}.get(
                     rel, "  It isn't a listed release (a branch or local build); a listed release is a switch.\n"),
                          style="yellow")
-            t.append(f"\nUpgrades and rollbacks rebuild the chosen release in place (only the active build is kept). "
+            t.append(("\nA new version is built in its own folder, in a sandbox, and has to load a model before it "
+                      "becomes active; if anything fails, the installed one stays. The previous build is kept, so "
+                      "switching back is instant. " if eng.isolated else
+                      "\nUpgrades and rollbacks install the chosen release in place. ") +
                      f"Build time: {eng.build_time or 'a few minutes'}. You'll see the release notes and must accept "
                      "before anything changes.", style="dim")
         elif act == "models":
@@ -457,6 +464,10 @@ class EnginesMixin:
         cur_tag, ahead = updates.base_tag(info.version)
         cur_pos = updates.position(info.releases, info.version)
         items = []
+        kept = builds.previous(eng) if eng.isolated else None
+        if kept:
+            items += [("kept:", Text.assemble(("↶  Switch back to ", "bold"), (info.state.previous or kept.name, "bold cyan"),
+                                              ("  kept build, instant", "dim")), False), (None, Text(""), True)]
         for i, r in enumerate(info.releases):
             if r.tag == cur_tag:
                 mark, style, note = "●", "bold cyan", f"installed{f' (+{ahead} commits)' if ahead else ''}"
@@ -470,13 +481,27 @@ class EnginesMixin:
                                                ("prerelease  " if r.prerelease else "", "yellow"), (note, "dim")), False))
 
         def detail(tag: str) -> Text:
+            if tag == "kept:":
+                return Text(f"Makes the kept build active again; nothing is rebuilt.\n\n{kept}\n\n{info.version} is "
+                            "kept in its place, so you can switch forward the same way.", style="dim")
             r = next(x for x in info.releases if x.tag == tag)
             t = Text.assemble((f"{r.name}\n", "bold"), (f"{r.date} · {r.url}\n\n", "dim"))
             t.append(updates.trim_notes(r.body, 30) or "(no release notes)")
             return t
         self.push_screen(PickScreen(f"{eng.name} — versions (installed: {info.version or 'none'})", items, detail,
                                     start=cur_tag or None),
-                         lambda tag: tag and self.confirm_install(eng, next(x for x in info.releases if x.tag == tag)))
+                         lambda tag: tag and (self._switch_back(eng) if tag == "kept:" else self.confirm_install(
+                             eng, next(x for x in info.releases if x.tag == tag))))
+
+    def _switch_back(self, eng: Engine) -> None:
+        st = self.manager.state
+        if st.engine is eng and st.phase in ("starting", "ready", "unloaded", "external"):
+            self._stop_then(lambda: self._switch_back(eng))
+            return
+        res = self.jobs.start(eng.id, "rollback to the kept build", eng.log_dir / "rollback.log",
+                              lambda job: builds.rollback(self.ctx, eng, job.log))
+        self.notify(res if isinstance(res, str) else f"Switching {eng.name} to the kept build",
+                    severity="error" if isinstance(res, str) else "information")
 
     def confirm_install(self, eng: Engine, rel: updates.Release) -> None:
         info = self.engine_info.get(eng.id, EngineInfo())
@@ -496,8 +521,10 @@ class EnginesMixin:
             body.append((updates.trim_notes(r.body, 40) or "(no release notes)") + "\n\n")
         if len(rels) > 10:
             body.append(f"… {len(rels) - 10} more releases: https://github.com/{eng.github}/releases\n\n", style="dim")
-        body.append(f"Build: {eng.build_time or 'a few minutes'}, in {eng.src_dir(self.ctx.cfg)}\n", style="dim")
-        body.append("Only the active build is kept: going back later means rebuilding.\n", style="dim")
+        body.append(f"Build: {eng.build_time or 'a few minutes'}\n", style="dim")
+        body.append("It is built apart and has to load a model before it replaces the installed version, which is kept "
+                    "for an instant rollback.\n" if eng.isolated else
+                    "Installed in place: going back later means installing the older version again.\n", style="dim")
         st = self.manager.state
         if st.engine is eng and st.phase in ("starting", "ready", "unloaded", "external"):
             body.append("The running server of this engine will be stopped first.\n", style="yellow")
@@ -646,7 +673,7 @@ class EnginesMixin:
             return
 
         def job_fn(job) -> str | None:
-            rc = job.run_cmd([str(eng.helper), "uninstall", "-y"], self.ctx.env_for(eng), cwd=eng.dir)
+            rc = builds.uninstall(self.ctx, eng, job)
             updates.forget(eng)
             return None if rc == 0 else f"uninstall exited with {rc}"
         # the helper deletes engines/<id>/logs, so this log lives in the data dir

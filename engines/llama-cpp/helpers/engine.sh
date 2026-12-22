@@ -300,18 +300,7 @@ cmd_install() {
     command -v icpx >/dev/null || die "no oneAPI compiler (icpx) found, only its runtime. Install it: Engines -> llama-cpp -> Dependencies, or: sudo apt install intel-oneapi-compiler-dpcpp-cpp"
     log "Compiler: $(icpx --version 2>/dev/null | head -n 1)"
   fi
-  if [[ ! -d "$LLAMA_DIR/.git" ]]; then
-    log "Cloning llama.cpp into $LLAMA_DIR"
-    mkdir -p "$(dirname "$LLAMA_DIR")"
-    # blobless partial clone: full history for checkouts, a fraction of the download
-    git clone --filter=blob:none https://github.com/ggml-org/llama.cpp "$LLAMA_DIR"
-  fi
-  git -C "$LLAMA_DIR" fetch --quiet --tags --force origin
-  if git -C "$LLAMA_DIR" show-ref --verify --quiet "refs/remotes/origin/$ref"; then
-    git -C "$LLAMA_DIR" checkout --quiet -B "$ref" "origin/$ref"
-  else
-    git -C "$LLAMA_DIR" -c advice.detachedHead=false checkout --quiet "$ref"
-  fi
+  ik_git_checkout https://github.com/ggml-org/llama.cpp "$LLAMA_DIR" "$ref"
   log "llama.cpp at $(git -C "$LLAMA_DIR" describe --tags --always) ($(git -C "$LLAMA_DIR" log -1 --format='%h %cs %s'))"
 
   local args=(-DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF) targets=(llama-server llama-bench llama-cli)
@@ -440,6 +429,10 @@ server_args() {
   if [[ "$SAMPLING" == qwen ]]; then
     if [[ "$REASONING" == off ]]; then a+=(--temp 0.7 --top-p 0.8 --top-k 20 --min-p 0 --presence-penalty 1.5)
     else a+=(--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0); fi
+  fi
+  # The prompt cache in host RAM (8 GiB by default) takes at most a quarter of the RAM limit
+  if [[ -n "${IK_RAM_LIMIT_MB:-}" && " $EXTRA_ARGS" != *" --cache-ram "* && " $EXTRA_ARGS" != *" -cram "* ]]; then
+    (( IK_RAM_LIMIT_MB / 4 >= 8192 )) || a+=(--cache-ram "$((IK_RAM_LIMIT_MB / 4))")
   fi
   # shellcheck disable=SC2206  # EXTRA_ARGS is a flag list on purpose
   [[ -n "$EXTRA_ARGS" ]] && a+=($EXTRA_ARGS)

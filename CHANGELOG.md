@@ -18,6 +18,16 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 ## [Unreleased]
 
 ### Highlights
+- **Engine updates can't break a working engine.** llama.cpp and xe-serve versions are now built side by
+  side in a sandbox (your home folder is hidden, memory is limited), have to load a model and answer
+  before they become active, and the previous build is kept: *Versions → Switch back* or `engine rollback`
+  is instant. Your current build stays where it is and becomes the kept one on the first update.
+- **Memory headroom.** Choose how much VRAM and host RAM engines leave free, for all or per engine
+  (*Settings → Headroom*, `settings headroom`). A preset that would leave too little VRAM asks first and
+  offers a context that fits; an engine that exceeds its RAM limit is stopped, not the machine. **On by
+  default** with 1 GiB VRAM and 6 GiB RAM.
+- **Broken engines are noticed.** When a reply turns into unreadable characters or stops moving, the
+  provider ends it with an error and starts the engine fresh for the next request.
 - **Retuned Qwen4 and new Muse Glimmer 1.5 presets for the Arc Pro B60**, each measured on the card
   (xe-serve 0.17.1). Qwen4: *Agents* (128K, 4 slots), new *Agents · 8 slots* (64K), *Single agent*
   (128K) and *Long context* now 640K (was 256K) — MTP depth 2 instead of 3 (~10% faster) and INT8 KV
@@ -32,6 +42,9 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
   changes until you turn it on. Same from the terminal: `ik-local-ai-cli provider key|lan|local-key`.
 
 ### Added
+- Automatic tests (`tests/run.sh`, GitHub Actions): builds, sandbox, rollback, headroom, broken replies, crash
+  loops and the UI against a scripted engine; `tests/gpu/run.sh` runs the UI with real engines.
+- `settings headroom|reply-checks|safeguards` and `engine rollback` from the terminal.
 - Engine logs for debugging: `engines/<id>/logs/engine.log` keeps every engine's history (server
   output of each start and exit, builds, downloads, verifications, uninstalls; also helpers run by
   hand), each line timestamped with a level and its source. Files are capped at 100 MiB and
@@ -53,11 +66,20 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
   `logs --json` output, triage steps, exit codes, common causes), for agents and people.
 
 ### Changed
+- Safeguards also work with `--headless`, and refuse loads that wouldn't leave the headroom free, counting
+  the VRAM other programs use.
+- A preset that fails 3 times in 10 minutes is no longer reloaded by every request; starting it by hand
+  always works.
+- Builds check the free disk space first, and only one install per engine runs at a time.
 - Crash and failure messages name the cause: the engine's most telling error line, plus where
   the full history is (UI, `--headless`, provider errors and failed jobs). A job that raises
   keeps its traceback in the engine log.
 
 ### Fixed
+- Stopping an engine at the moment it ended by itself raised an error and left its port taken.
+- A failed or repeated install no longer replaces the version you can roll back to.
+- A first llama.cpp install from source failed because git doesn't clone into a folder with files.
+- A reply cut off by an engine crash looked complete to streaming clients; it now ends with an error.
 - llama.cpp (SYCL) failed to build with "icx ... not found in the PATH" after an `apt upgrade` that
   installed a newer oneAPI runtime without its compiler. Builds now use the newest compiler, MKL and
   oneDNN that are completely installed, and a missing compiler is named with the command for it.

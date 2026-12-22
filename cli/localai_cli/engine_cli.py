@@ -5,6 +5,7 @@
   ik-local-ai-cli engine deps ENGINE                dependency check; prints the commands for missing ones
   ik-local-ai-cli engine versions ENGINE            releases (newest first) and which one is installed
   ik-local-ai-cli engine install ENGINE [REF]       build/install a release (default: newest); --yes to run
+  ik-local-ai-cli engine rollback ENGINE            switch back to the kept previous build (nothing is rebuilt)
 
 Every command takes --json. Exit code 0 = done, 1 = error, 2 = usage, 3 = needs the user
 (dependencies need sudo; `install` without --yes only shows the plan and the changelog).
@@ -16,7 +17,7 @@ import json
 import sys
 import time
 
-from . import updates
+from . import builds, updates
 from .config import SUPPORTED, Context, Engine
 from .jobs import JobRunner
 from .server import ServerManager, port_pid
@@ -83,6 +84,8 @@ def run(argv: list[str]) -> int:
     p.add_argument("ref", nargs="?", default="", help="release tag (default: the newest release)")
     p.add_argument("--yes", action="store_true", help="accept the changelog and run the build")
     p.add_argument("--force", action="store_true", help="also when the engine is not supported on this GPU")
+    p.add_argument("--no-test", action="store_true", help="switch to the new build without loading a model with it first")
+    cmd("rollback", "switch back to the kept previous build")
     a = ap.parse_args(argv[1:] if argv[:1] == ["engine"] else argv)
     try:
         return _run(a)
@@ -119,6 +122,8 @@ def _run(a) -> int:
         prof = eng.profile_for(ctx.gpu)
         data = {"engine": eng.id, "name": eng.name, "gpu": gpu, "support": sup.status, "support_notes": sup.notes,
                 "installed": updates.installed_version(ctx, eng) or None, "last_install": st.status or None,
+                "previous": st.previous or None, "previous_kept": bool(eng.isolated and builds.previous(eng)),
+                "last_failure": {"ref": st.failed_ref, "why": st.failed_why} if st.failed_ref else None,
                 "source": str(eng.src_dir(ctx.cfg)), "deps": rows,
                 "presets": [{"id": p.id, "title": p.name, "model": p.model, "ai_tuned": p.ai_tuned}
                             for p in (prof.presets if prof else [])],
@@ -127,6 +132,15 @@ def _run(a) -> int:
              f"  deps: {sum(r['ok'] for r in rows)}/{len(rows)} ready\n"
              f"  presets for this GPU: {', '.join(p['id'] for p in data['presets']) or 'none'}\n"
              f"  engine log: {data['log']}")
+        return 0
+    if a.cmd == "rollback":
+        if busy := [r for r in running_engines(ctx) if r["engine"] == eng.id]:
+            raise SystemExit(f"{eng.name} is running (port {busy[0]['port']}, pid {busy[0]['pid']}); stop it first")
+        if err := builds.rollback(ctx, eng):
+            raise SystemExit(err)
+        ver = updates.installed_version(ctx, eng)
+        _out(a, {"engine": eng.id, "version": ver, "previous": updates.load_state(eng).previous},
+             f"{eng.name}: now {ver} ({updates.load_state(eng).previous} is kept)")
         return 0
     rels = updates.fetch_releases(eng)
     cur = updates.installed_version(ctx, eng)
@@ -167,7 +181,7 @@ def _run(a) -> int:
     log = eng.log_dir / "install.log"
     if log.exists():
         log.rename(log.with_suffix(".log.1"))
-    job = runner.start(eng.id, f"build {ref}", log, lambda j: updates.install(ctx, eng, ref, j))
+    job = runner.start(eng.id, f"build {ref}", log, lambda j: updates.install(ctx, eng, ref, j, not a.no_test))
     if isinstance(job, str):
         raise SystemExit(job)
     last = 0.0

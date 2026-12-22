@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# tests/gpu/run.sh — UI walk-throughs with your real engines, models and GPU (made for the Arc Pro B60
+# presets). Uses a copy of your config, its own data folder and test ports; loads one model at a time.
+#   ./tests/gpu/run.sh [ui|setup]      default: both. `setup` searches Hugging Face (needs the network).
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+[[ -z "$(ss -ltnH | grep -E ':2874[0-9] ')" ]] || { echo "test ports 28740-28749 are busy" >&2; exit 1; }
+work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
+export IK_PROVIDER_PORT=28741 PORT=28742 IK_CONFIG_DIR="$work/config" PYTHONPATH="$PWD/cli"
+for t in ${1:-ui setup}; do
+  rm -rf "$work/config"
+  cp -R "${XDG_CONFIG_HOME:-$HOME/.config}/ik-local-ai" "$work/config"
+  rm -f "$work/config/provider-keys.json"
+  sed -i -E 's/"(lan_enabled|require_key_local)": true/"\1": false/' "$work/config/settings.json" 2>/dev/null || true
+  if [[ $t == setup ]]; then          # starts without your own models and presets
+    rm -rf "$work/config/models" "$work/config/profiles"
+    mkdir -p "$work/data"
+    # the installed builds are reached through their real folders
+    data="${XDG_DATA_HOME:-$HOME/.local/share}/ik-local-ai/engines"
+    if [[ -d "$data" ]]; then
+      mkdir -p "$work/data/engines"
+      for e in "$data"/*/; do
+        mkdir -p "$work/data/engines/$(basename "$e")"
+        [[ -e "$e/current" ]] && ln -s "$(readlink -f "$e/current")" "$work/data/engines/$(basename "$e")/current"
+      done
+    fi
+    export IK_DATA_DIR="$work/data"
+  fi
+  echo "== $t"; cli/.venv/bin/python "tests/gpu/$t.py"
+done

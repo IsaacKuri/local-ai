@@ -8,7 +8,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import activity
+from . import activity, builds
 from . import models as mdl
 from .config import Context, Engine, ModelManifest
 human = mdl.fmt_size   # re-exported for the UI
@@ -136,8 +136,14 @@ def collect(ctx: Context) -> StorageReport:
                                      present=st.present, model=m, eng=eng, presets=users.get(m.id, [])))
         if not eng.scaffold:
             src = eng.src_dir(ctx.cfg)
+            kept = builds.previous(eng) if eng.isolated else None
+            size = dir_size(src)
+            if kept and size is not None:
+                size += dir_size(kept) or 0
             items.append(StorageItem(engine=eng.id, kind="engine", label=f"{eng.name} source + build",
-                                     path=src, size=dir_size(src), note="" if src.exists() else "not installed",
+                                     path=src, size=size,
+                                     note="not installed" if not src.exists() else
+                                     f"includes the previous build ({kept.name})" if kept else "",
                                      present=src.exists(), eng=eng))
     other = 0
     for top, size, files in _unclaimed(md, claimed):

@@ -27,7 +27,7 @@ from pathlib import Path
 
 CLI_DIR = Path(__file__).resolve().parent.parent
 REPO_ROOT = CLI_DIR.parent
-ENGINES_DIR = REPO_ROOT / "engines"
+ENGINES_DIR = Path(os.environ.get("IK_ENGINES_DIR") or REPO_ROOT / "engines")   # the variable is for tests
 CARDS_DIR = REPO_ROOT / "gpu-db" / "cards"
 GPU_DB_DIR = REPO_ROOT / "gpu-db"
 CONFIG_DIR = Path(os.environ.get("IK_CONFIG_DIR") or
@@ -461,8 +461,21 @@ class Engine:
     setup_params: list[SetupParam] = field(default_factory=list)
     model_env: dict[str, str] = field(default_factory=dict)   # [setup.model_env]: env var per downloaded file role
 
+    # builds (engine.toml [build], builds.py) and memory headroom ([headroom], headroom.py)
+    isolated: bool = False                # every version is built in its own folder, tested, then switched to
+    build_disk_gib: float = 2.0           # free disk space a build needs
+    build_activate: bool = False          # the helper has `activate` (things outside the build that follow it)
+    headroom_vram: str = "check"          # engine: keeps IK_VRAM_RESERVE_MB free itself; check: only checked before a load
+
     # ---- source / build location
     def src_dir(self, cfg: UserConfig) -> Path:
+        """The active build: `current` once a version was installed side by side, else the configured folder."""
+        link = DATA_DIR / "engines" / self.id / "current"
+        if self.isolated and link.is_dir():
+            return link.resolve()
+        return self.configured_src(cfg)
+
+    def configured_src(self, cfg: UserConfig) -> Path:
         if self.id in cfg.engine_src:
             return Path(os.path.expanduser(cfg.engine_src[self.id]))
         return Path(self.default_src.replace("{data}", str(DATA_DIR)))
@@ -696,6 +709,10 @@ def load_engines(warnings: list[str] | None = None) -> dict[str, Engine]:
                 kv_bytes=float(data.get("fit", {}).get("kv_bytes", 2.0)),
                 max_buffer_gib=float(data.get("fit", {}).get("max_buffer_gib", 0) or 0),
                 max_buffer_note=str(data.get("fit", {}).get("max_buffer_note", "")),
+                isolated=bool(data.get("build", {}).get("isolated", False)),
+                build_disk_gib=float(data.get("build", {}).get("disk_gib", 2.0)),
+                build_activate=bool(data.get("build", {}).get("activate", False)),
+                headroom_vram=str(data.get("headroom", {}).get("vram", "check")),
                 setup_models=str(data.get("setup", {}).get("models", "manifests")),
                 catalog_file=str(data.get("setup", {}).get("catalog", "")),
                 setup_params=[_parse_param(x) for x in data.get("setup", {}).get("param", [])],

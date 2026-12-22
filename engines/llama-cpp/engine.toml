@@ -37,6 +37,13 @@ reasoning_efforts = ["none", "low", "high", "xhigh"]   # low -> high; requests a
 live_caps       = "/props"          # refines reasoning_efforts once a model is loaded
 live_efforts    = "chat_template_caps.reasoning_effort_levels"
 
+[build]                           # cli/localai_cli/builds.py
+isolated = true                   # each version in its own folder, sandboxed, load-tested, previous one kept
+disk_gib = 3
+
+[headroom]                        # cli/localai_cli/headroom.py
+vram = "check"                    # --fit can't: presets fix the layers and the context
+
 [fit]                             # memory estimates (Recommended, preset details)
 context_per_slot = true            # CTX is per slot: the KV cache holds CTX x PARALLEL tokens
 kv_env   = "KV_TYPE"

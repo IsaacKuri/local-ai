@@ -14,6 +14,7 @@ unload the model when idle and load it again on the next request.
 """
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import os
 import resource
@@ -26,8 +27,9 @@ from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import enginelog
+from . import enginelog, headroom, sandbox
 from .config import Context, Engine, Preset, helper_argv
+from .health import CrashLimiter
 from .idle import WakeProxy
 
 PR_SET_PDEATHSIG = 1
@@ -89,12 +91,17 @@ class ServerState:
     unloaded_at: float = 0.0
     reloads: int = 0             # times the model was loaded again after an idle unload
     error: str = ""              # after a crash: the most telling error line of the engine output
+    ram_limit_gib: float = 0.0   # host RAM the engine may use (headroom.py), 0 = no limit
 
     @property
     def crash_text(self) -> str:
         """One line for crash messages: exit code, the cause if one was printed, where to look."""
         where = f"; full history: {self.engine.log_dir / enginelog.NAME}" if self.engine else ""
-        return (f"exited with code {self.exit_code}" + (f": {self.error}" if self.error else "") + where)
+        cause = f": {self.error}" if self.error else ""
+        if self.exit_code in (-9, 137) and self.ram_limit_gib:
+            cause = (f": killed, most likely at its RAM limit of {self.ram_limit_gib:.0f} GiB "
+                     f"(Server settings → Headroom){cause}")
+        return f"exited with code {self.exit_code}" + cause + where
 
     @property
     def url(self) -> str:
@@ -116,6 +123,9 @@ class ServerManager:
         self.wake_cb = lambda: "not available"
         # set by the app when safeguards are on: preset -> reason to refuse the load, or None
         self.guard = lambda preset: None
+        self.limiter = CrashLimiter()   # automatic reloads of a preset that keeps failing
+        self.sampler = None             # a stats.gpu_sampler when the owner runs one (VRAM in use)
+        self.last_exit = 0.0            # when our last engine ended: older VRAM samples still contain it
 
     @property
     def engines(self) -> dict[str, Engine]:
@@ -174,6 +184,9 @@ class ServerManager:
                 st.error = enginelog.last_error(list(self.lines)[-300:])
                 st.phase = "crashed"
                 st.pid = None
+                self.last_exit = time.time()
+                if st.preset:
+                    self.limiter.failed(st.preset.id)
                 self.proc = None
             elif rc is None and st.phase == "starting" and st.engine:
                 if http_ok(f"http://{st.host}:{st.port}{st.engine.health}"):
@@ -187,6 +200,18 @@ class ServerManager:
 
     def idle_seconds(self) -> float:
         return time.time() - self.last_activity
+
+    def vram_in_use(self) -> float | None:
+        """GiB other programs hold on the GPU, or None when unknown (no sampler, or no sample yet since our
+        last engine ended)."""
+        s = self.sampler
+        if s is None or s.vram_bytes is None or s.updated < max(self.last_exit + 2.5, time.time() - 30):
+            return None
+        return s.vram_bytes / 2**30
+
+    def advise(self, preset: Preset) -> headroom.Advice | None:
+        """What loading `preset` now would leave too little of (headroom.py), or None."""
+        return headroom.check(self.ctx, preset, headroom.load().for_engine(preset.engine), self.vram_in_use())
 
     # --------------------------------------------------------------- start --
     def start(self, preset: Preset) -> str | None:
@@ -230,12 +255,18 @@ class ServerManager:
             self.proxy = proxy
         log_file = Path(p.get("LOG_FILE") or (engine.log_dir / "server.log"))
         log_file.parent.mkdir(parents=True, exist_ok=True)
-        env = {**self.ctx.env_for(engine, preset), "PORT": str(backend)}
+        room = headroom.load().for_engine(engine.id)
+        limit = headroom.ram_limit(room.ram_gib)
+        scope = sandbox.memory_scope(limit)
+        limit = limit if scope else 0.0
+        env = {**self.ctx.env_for(engine, preset), **headroom.engine_env(room, limit), "PORT": str(backend)}
         reloads = self.state.reloads + 1 if reload else 0
         elog = enginelog.for_dir(engine.log_dir)
+        if advice := self.advise(preset):
+            elog.write("server", f"headroom: {advice.text}", "W")
         try:
             self.proc = subprocess.Popen(
-                helper_argv([str(engine.helper), "serve"]), cwd=engine.dir, env=env,
+                [*scope, *helper_argv([str(engine.helper), "serve"])], cwd=engine.dir, env=env,
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 start_new_session=True, preexec_fn=_bind_to_parent, bufsize=1, text=True, errors="replace")
         except OSError as exc:
@@ -243,7 +274,7 @@ class ServerManager:
             return f"cannot start {engine.name}: {exc} (see {elog.path})"
         self.state = ServerState(engine=engine, preset=preset, port=backend, public_port=public, host=host,
                                  pid=self.proc.pid, owned=True, phase="starting",
-                                 started_at=time.time(), log_file=log_file, reloads=reloads)
+                                 started_at=time.time(), log_file=log_file, reloads=reloads, ram_limit_gib=limit)
         self.touch()
         threading.Thread(target=self._pump, args=(self.proc, log_file, preset, reload), daemon=True).start()
         return None
@@ -281,16 +312,21 @@ class ServerManager:
 
     # ---------------------------------------------------------------- stop --
     def _terminate(self, timeout: float) -> int | None:
-        assert self.proc is not None
-        pgid = os.getpgid(self.proc.pid)
-        os.killpg(pgid, signal.SIGTERM)
+        proc = self.proc
+        if proc is None:                       # it ended (and was noticed) while we were about to stop it
+            return self.state.exit_code
+        # start_new_session made the pid the group id; the group may be gone already
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGTERM)
         try:
-            self.proc.wait(timeout)
+            proc.wait(timeout)
         except subprocess.TimeoutExpired:
-            os.killpg(pgid, signal.SIGKILL)
-            self.proc.wait(5)
-        rc = self.proc.returncode
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait(5)
+        rc = proc.returncode
         self.proc = None
+        self.last_exit = time.time()
         return rc
 
     def close_proxy(self) -> None:
@@ -311,8 +347,22 @@ class ServerManager:
                                      log_file=st.log_file, unloaded_at=time.time(), reloads=st.reloads)
             return True
 
+    def recover(self, reason: str, started_at: float) -> bool:
+        """The engine answers, but wrongly (noise, a stall): unload it, so the next request starts it
+        fresh. `started_at` says which run was seen failing; a newer one is left alone."""
+        st = self.state
+        if not st.engine or not st.preset or st.phase != "ready" or st.started_at != started_at:
+            return False
+        enginelog.for_dir(st.engine.log_dir).write("server", f"engine unloaded by ik-local-ai: {reason}", "E")
+        self.limiter.failed(st.preset.id)
+        return self.unload()
+
     def stop(self, timeout: float = 20.0) -> str:
         """Stop the current server (blocking). Safe to call from a worker thread."""
+        with self._lock:                       # not while unload() is ending the same engine
+            return self._stop(timeout)
+
+    def _stop(self, timeout: float) -> str:
         st = self.state
         if st.owned and st.phase == "unloaded":
             self.close_proxy()

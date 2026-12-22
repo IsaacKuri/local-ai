@@ -309,7 +309,7 @@ class SafeguardScreen(ModalScreen[Safeguards | None]):
             yield Static(Text.assemble(
                 ("Hardware safeguards\n", "bold"),
                 ("Off by default. When on, a load is refused if the preset's VRAM need is over the VRAM "
-                 "limit or host RAM is already over the RAM limit; and if RAM or VRAM stays over its limit "
+                 "limit, if it wouldn't leave the headroom free, or if host RAM is already over the RAM limit; and if RAM or VRAM stays over its limit "
                  "while a model loads or runs, the load is stopped or the model is unloaded.", "dim")),
                 id="modal-title")
             yield OptionList(id="modal-choices")
@@ -352,6 +352,52 @@ class SafeguardScreen(ModalScreen[Safeguards | None]):
 
     def action_back(self) -> None:
         self.dismiss(None)
+
+
+class CycleScreen(ModalScreen[bool]):
+    """A list of settings; Enter steps a setting to its next value. Rows are (id, label, values, text of a
+    value, get, set); id None is a heading. Dismisses with True on Done, False on Esc."""
+
+    BINDINGS = [Binding("escape", "back", "Cancel")]
+
+    def __init__(self, title: str, help_: str, rows: list[tuple]) -> None:
+        super().__init__()
+        self.title_text, self.help_, self.rows = title, help_, rows
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="modal-box"):
+            yield Static(Text.assemble((self.title_text + "\n", "bold"), (self.help_, "dim")), id="modal-title")
+            yield OptionList(id="modal-choices")
+            yield Static(Text("Enter: next value · Esc: cancel", style="dim"))
+
+    def on_mount(self) -> None:
+        self._fill()
+        lst = self.query_one("#modal-choices", OptionList)
+        lst.highlighted = next(i for i, r in enumerate(self.rows) if r[0])
+        lst.focus()
+
+    def _fill(self, keep: int | None = None) -> None:
+        lst = self.query_one("#modal-choices", OptionList)
+        lst.clear_options()
+        for rid, label, _, show, get, _ in self.rows:
+            lst.add_option(Option(Text.assemble((f"{label:<34}", "bold"), show(get())), id=rid) if rid
+                           else Option(Text(label, style="dim"), disabled=True))
+        lst.add_options([None, Option(Text("✓ Done (save)", style="bold green"), id="done")])
+        if keep is not None:
+            lst.highlighted = keep
+
+    @on(OptionList.OptionSelected, "#modal-choices")
+    def _picked(self, ev: OptionList.OptionSelected) -> None:
+        if ev.option.id == "done":
+            self.dismiss(True)
+            return
+        _, _, values, _, get, set_ = next(r for r in self.rows if r[0] == ev.option.id)
+        cur = get()
+        set_(values[(values.index(cur) + 1) % len(values)] if cur in values else values[0])
+        self._fill(ev.option_index)
+
+    def action_back(self) -> None:
+        self.dismiss(False)
 
 
 class InputScreen(ModalScreen[str | None]):
@@ -577,7 +623,7 @@ class ParamScreen(ModalScreen[dict | None]):
 
 
 MODAL_CSS = """
-ConfirmScreen, PickScreen, IdleScreen, SafeguardScreen, InputScreen, ParamScreen { align: center middle; }
+ConfirmScreen, PickScreen, IdleScreen, SafeguardScreen, CycleScreen, InputScreen, ParamScreen { align: center middle; }
 #param-est { height: auto; margin-bottom: 1; }
 #param-help { height: auto; margin: 1 0; }
 #input-msg { height: auto; }

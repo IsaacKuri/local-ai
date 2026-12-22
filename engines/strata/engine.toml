@@ -41,6 +41,12 @@ features        = ["chat", "responses", "messages", "reasoning"]
 reasoning_efforts = ["off", "low", "high", "xhigh"]
 served_model    = true             # Strata answers only to its own model name (e.g. "qwen3.8-flash-next")
 
+[build]
+isolated = false                  # prebuilt and signed; its versions share folders, so it installs in place
+
+[headroom]
+vram = "check"                    # on NVIDIA and AMD the helper also passes --set vram-reserve-mib
+
 [fit]
 context_per_slot = false
 adaptive = true                    # Strata fills the card with hot experts and keeps the rest in RAM:

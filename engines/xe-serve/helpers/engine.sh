@@ -10,6 +10,7 @@
 # Usage:  ./engine.sh <command>
 #   install [ref]    clone/fetch xe-serve, check out <ref> (release tag, branch or
 #                    commit; default: main) and build it (no sudo)
+#   activate         point ~/.local/bin/xe-serve at this build
 #   version          installed version (git describe), exit 1 if not installed
 #   info             ports/paths as KEY=VALUE (used by the CLI)
 #   check            list the Level Zero devices xe-serve sees
@@ -131,22 +132,20 @@ cmd_install() {
     intel:bmg-g21|intel:bmg-g31|:) ;;
     *) warn "selected GPU is $GPU_VENDOR/$GPU_ARCH: xe-serve kernels are for Battlemage (bmg-g21/g31) only" ;;
   esac
-  if [[ ! -d "$XS_DIR/.git" ]]; then
-    log "Cloning xe-serve into $XS_DIR"
-    mkdir -p "$(dirname "$XS_DIR")"
-    git clone --filter=blob:none https://github.com/SergiioB/xe-serve.git "$XS_DIR"
-  fi
-  git -C "$XS_DIR" fetch --quiet --tags --force origin
-  if git -C "$XS_DIR" show-ref --verify --quiet "refs/remotes/origin/$ref"; then
-    git -C "$XS_DIR" checkout --quiet -B "$ref" "origin/$ref"        # branch: track it
-  else
-    git -C "$XS_DIR" -c advice.detachedHead=false checkout --quiet "$ref"   # tag / commit
-  fi
+  ik_git_checkout https://github.com/SergiioB/xe-serve.git "$XS_DIR" "$ref"
   log "xe-serve at $(git -C "$XS_DIR" describe --tags --always) ($(git -C "$XS_DIR" log -1 --format='%h %cs %s'))"
   # Upstream installer: downloads the SHA-256-verified Xe2 kernel pack, builds,
   # and symlinks ~/.local/bin/xe-serve. Installs into $HOME only, no sudo.
   (cd "$XS_DIR" && ./install.sh --install-bin)
   log "Installed: $(find_bin)"
+}
+
+# ~/.local/bin/xe-serve follows the active build (the CLI calls this after switching)
+cmd_activate() {
+  local link="$HOME/.local/bin/xe-serve"
+  if [[ -e "$link" && ! -L "$link" ]]; then warn "$link is not a link; left alone"; return 0; fi
+  mkdir -p "$(dirname "$link")"
+  ln -sfn "$(find_bin)" "$link"
 }
 
 cmd_version() {
@@ -226,6 +225,11 @@ server_args() {
   [[ -n "$DFLASH_K" ]] && a+=(--dflash-k "$DFLASH_K")
   [[ "$VISION" == 0 && " $EXTRA_ARGS " != *" --no-vision "* ]] && a+=(--no-vision)
   [[ "$REASONING" == off ]] && a+=(--no-think)
+  # Headroom you set (Server settings -> Headroom); without one xe-serve keeps its own 1024 MiB
+  if [[ -n "${IK_VRAM_RESERVE_MB:-}" && " $EXTRA_ARGS" != *" --vram-reserve-mb "* ]]; then
+    local mb="$IK_VRAM_RESERVE_MB"                     # xe-serve accepts 128..16384
+    a+=(--vram-reserve-mb "$(( mb < 128 ? 128 : mb > 16384 ? 16384 : mb ))")
+  fi
   # shellcheck disable=SC2206
   [[ -n "$EXTRA_ARGS" ]] && a+=($EXTRA_ARGS)
   local dev; dev="$(device_index)"
@@ -348,7 +352,7 @@ for a in "$@"; do
 done
 set -- "${_args[@]}"
 case "${1:-}" in
-  install|version|info|download|check|serve|args|start|stop|restart|status|bench|paths|models|uninstall|catalog)
+  install|activate|version|info|download|check|serve|args|start|stop|restart|status|bench|paths|models|uninstall|catalog)
      c="$1"; shift
      case "$c" in
        install)   ik_log_on_exit install xe-serve "${1:-latest}" ;;

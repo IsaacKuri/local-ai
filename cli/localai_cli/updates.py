@@ -1,9 +1,10 @@
 """Engine versions: GitHub releases, changelogs, install state, upgrade/rollback.
 
-Only the active build is kept (no side-by-side versions): upgrading or rolling
-back checks out the chosen release in the engine's source folder and rebuilds
-it. The state file remembers the previous release so a failed build can be
-reverted with one action.
+Engines with `[build] isolated = true` get every version in its own folder, tested
+before it becomes active, and keep the previous build for an instant rollback
+(builds.py). The others are installed in place: upgrading or rolling back runs the
+helper's install in the engine's folder. The state file remembers the previous
+release; a failed install never changes which one that is.
 
 State: ~/.local/share/ik-local-ai/engines/<id>/state.json
 """
@@ -15,7 +16,7 @@ import re
 import time
 import urllib.error
 import urllib.request
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .config import CACHE_DIR, DATA_DIR, Context, Engine
@@ -44,7 +45,11 @@ class EngineState:
     gpu_vendor: str = ""
     gpu_arch: str = ""
     installed_at: float = 0.0
-    status: str = ""              # ok | failed | ""
+    status: str = ""              # ok | failed (in place only: the active install may be broken) | ""
+    failed_ref: str = ""          # the last install that failed, while the active build stayed as it was
+    failed_at: float = 0.0
+    failed_why: str = ""
+    previous_state: dict = field(default_factory=dict)   # state of the kept previous build (builds.py)
 
 
 def state_file(eng: Engine) -> Path:
@@ -188,8 +193,25 @@ def trim_notes(body: str, max_lines: int = 60) -> str:
     return "\n".join(out).strip()
 
 
-def install(ctx: Context, eng: Engine, ref: str, job: Job) -> str | None:
-    """Build `ref` in place (job thread). Updates state.json; returns an error or None."""
+def install(ctx: Context, eng: Engine, ref: str, job: Job, test: bool = True) -> str | None:
+    """Install `ref` (job thread): side by side when the engine supports it, else in place.
+    Updates state.json; returns an error or None."""
+    if eng.isolated:
+        from . import builds
+        err = builds.install(ctx, eng, ref, job, test)
+    else:
+        err = _install_in_place(ctx, eng, ref, job)
+    if err:
+        return err
+    # engines that run listed models only: take the model list from the build just installed
+    from . import catalog
+    err = catalog.refresh(ctx, eng, log=job.log)
+    if err:
+        job.log(f"warning: {err} (the guided setup uses the catalog shipped with this repo)")
+    return None
+
+
+def _install_in_place(ctx: Context, eng: Engine, ref: str, job: Job) -> str | None:
     before = installed_version(ctx, eng) or ""
     st = load_state(eng)
     env = ctx.env_for(eng)
@@ -197,21 +219,23 @@ def install(ctx: Context, eng: Engine, ref: str, job: Job) -> str | None:
             f"(GPU {ctx.gpu.label if ctx.gpu else 'none'}; source {eng.src_dir(ctx.cfg)})")
     rc = job.run_cmd([str(eng.helper), "install", ref], env, cwd=eng.dir)
     after = installed_version(ctx, eng) or ""
-    st.previous = before or st.previous
+    ok = rc == 0 and bool(after)
+    if not ok:
+        st.failed_ref, st.failed_at, st.failed_why = ref, time.time(), f"exit {rc}"
+        st.status = "failed"
+        save_state(eng, st)
+        back = before if before and before != ref else st.previous
+        hint = f" Roll back to {back} from Engines -> Versions." if back else ""
+        return f"install of {ref} failed (exit {rc}).{hint}"
+    st.failed_ref, st.failed_at, st.failed_why = "", 0.0, ""
+    if before and before != after:       # a reinstall doesn't make the installed version the previous one
+        st.previous = before
     st.ref = ref
     st.version = after
     st.gpu_vendor, st.gpu_arch = (ctx.gpu.vendor, ctx.gpu.arch) if ctx.gpu else ("", "")
     st.installed_at = time.time()
-    st.status = "ok" if rc == 0 and after else "failed"
+    st.status = "ok"
     save_state(eng, st)
-    if st.status != "ok":
-        hint = f" Roll back to {before} from Engines -> Versions." if before else ""
-        return f"build of {ref} failed (exit {rc}).{hint}"
-    # engines that run listed models only: take the model list from the build just installed
-    from . import catalog
-    err = catalog.refresh(ctx, eng, log=job.log)
-    if err:
-        job.log(f"warning: {err} (the guided setup uses the catalog shipped with this repo)")
     return None
 
 

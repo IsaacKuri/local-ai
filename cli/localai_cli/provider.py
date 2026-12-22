@@ -43,12 +43,15 @@ from . import describe
 from . import models as mdl
 from . import security, toolemu
 from . import updates
+from .health import Deadline, NoiseDetector, Stalled, Watch, quotes_noise, reply_texts, timed
 from .config import UNSUPPORTED, Context, Engine, GpuProfile, ModelManifest, Preset
+from .idle import Settings
 from .httpio import EngineError, Request, engine_request, read_request, response, sse, stream_head
 
 OWNER = "ik-local-ai"
 DRAIN_TIMEOUT = 30 * 60          # max wait for running requests before a model switch
 LOAD_TIMEOUT = 15 * 60
+RECOVER_GRACE_S = 10
 CATALOG_TTL = 15.0
 GIB = 1 << 30
 
@@ -478,6 +481,11 @@ class Controller:
             if attempted and st.phase == "stopped":
                 return "the server was stopped while the model was loading"
             if st.phase in ("stopped", "crashed") or (same and st.phase == "unloaded"):
+                if blocked := self.mgr.limiter.blocked(pid):
+                    return blocked
+                if self.mgr.limiter.wait_s(pid) > 0:
+                    time.sleep(0.25)
+                    continue
                 self.say(f"loading '{pid}' ({eng.name}) for a request")
                 try:
                     err = self.start_on_main(p)
@@ -518,16 +526,21 @@ def _rewrite_model(obj, name: str):
     return obj
 
 
-def _rewrite_sse_line(line: bytes, name: str) -> bytes:
+def _sse_line(line: bytes, name: str) -> tuple[bytes, list[str]]:
+    """(the line with the client's model name, the text the model wrote in it)."""
     if not name or not line.startswith(b"data:"):
-        return line
+        return line, []
     payload = line[5:].strip()
     if not payload.startswith(b"{"):
-        return line
+        return line, []
     try:
-        return b"data: " + json.dumps(_rewrite_model(json.loads(payload), name)).encode()
+        obj = _rewrite_model(json.loads(payload), name)
+        return b"data: " + json.dumps(obj).encode(), reply_texts(obj)
     except (ValueError, UnicodeDecodeError):
-        return line
+        return line, []
+
+
+NOISE = "the engine's output became unreadable"
 
 
 class ProviderRouter:
@@ -541,6 +554,11 @@ class ProviderRouter:
         self.default_id, self.on_activity = default_id, on_activity
         self._unload = unload
         self.idle_expiry = idle_expiry or (lambda: None)
+        # reply checks (health.py): settings, which engine run is loaded, and what ends a broken run
+        self.watch: Callable[[], Watch] = Watch
+        self.engine_run: Callable[[], float] = lambda: 0.0
+        self.recover: Callable[[str, float], bool] = lambda reason, run: False
+        self.recoveries = 0
         self.inflight = 0              # requests being answered by the loaded model
         self.waiting = 0               # requests waiting for a load / switch
         self.swapping = False
@@ -558,6 +576,8 @@ class ProviderRouter:
         self._thread: threading.Thread | None = None
         # security (ui/headless set these from Settings): keys always on the LAN gateway, optional here
         self.require_key_local = False
+        self._recovering = 0.0            # the engine run being replaced
+        self._recovery: asyncio.Task | None = None
         self._lan_server = None
         self.lan_port = 0                 # gateway port in WSL while LAN access is open, else 0
         self.lan_requests = 0
@@ -735,6 +755,27 @@ class ProviderRouter:
             finally:
                 self.swapping = False
 
+    def sick(self, reason: str, run: float) -> None:
+        """A reply showed that engine run `run` is broken: unload it once its other requests ended
+        (they get a few seconds: their replies come from the same broken engine)."""
+        self.last_error = f"{reason}; the engine is restarted"
+        if self._recovering != run:
+            self._recovering = run
+            self._recovery = asyncio.get_running_loop().create_task(self._recover(reason, run))
+
+    async def _recover(self, reason: str, run: float) -> None:
+        assert self._lock is not None
+        async with self._lock:                 # new requests wait here and then load a fresh engine
+            self.swapping = True
+            try:
+                t0 = time.time()
+                while self.inflight > 0 and time.time() - t0 < RECOVER_GRACE_S:
+                    await asyncio.sleep(0.1)
+                if await asyncio.get_running_loop().run_in_executor(None, self.recover, reason, run):
+                    self.recoveries += 1
+            finally:
+                self.swapping = False
+
     async def _fetch_live_caps(self, e: ModelEntry) -> None:
         host, port = self.engine_addr()
         try:
@@ -815,7 +856,7 @@ class ProviderRouter:
                 "loaded": loaded, "loaded_preset": cur, "phase": phase,
                 "models": [e.id for e in entries], "inflight": self.inflight, "waiting": self.waiting,
                 "switching": self.swapping, "requests": self.requests, "switches": self.switches,
-                "last_model": self.last_model, "last_error": self.last_error,
+                "last_model": self.last_model, "last_error": self.last_error, "recoveries": self.recoveries,
                 "apis": {"openai": "/v1", "ollama": "/api", "lmstudio": "/api/v1 (and /api/v0)"}}
 
     async def _acquire(self, pid: str) -> str | None:
@@ -1088,30 +1129,61 @@ class ProviderRouter:
                       model_name: str | None, passive: bool) -> None:
         """Send to the engine and relay the answer. JSON and SSE bodies get the
         client's model name; anything else is piped unchanged."""
+        watch = Watch(False, 0, 0) if passive else self.watch()
+        run, deadline = self.engine_run(), Deadline(watch)
+        noise = NoiseDetector() if watch.noise and not quotes_noise(body) else None
         try:
-            resp = await engine_request(host, port, req.method, target,
-                                        body if (body or req.method not in ("GET", "HEAD")) else None, req.headers)
-        except OSError as exc:
+            resp = await timed(engine_request(host, port, req.method, target,
+                                              body if (body or req.method not in ("GET", "HEAD")) else None,
+                                              req.headers), watch.first_min, "the engine did not answer")
+        except Stalled as exc:
+            self.sick(str(exc), run)
+            self.reply(req, writer, 504, oai_error(f"{OWNER}: {exc}; it is restarted, try again", "server_error"))
+            return
+        except (OSError, asyncio.IncompleteReadError) as exc:
             self.reply(req, writer, 502, oai_error(f"{OWNER}: engine not reachable: {exc}", "server_error"))
             return
+        started = False
+
+        async def broken(why: str, code: int) -> None:
+            """End the reply with an error the client can see (a cut stream looks like a finished one)."""
+            err = oai_error(f"{OWNER}: {why}", "server_error", "engine_failure")
+            if not started:
+                self.reply(req, writer, code, err)
+            elif resp.is_sse:
+                if req.path == "/v1/messages":
+                    writer.write(sse({"type": "error", "error": {"type": "api_error", "message": f"{OWNER}: {why}"}},
+                                     "error"))
+                elif req.path == "/v1/responses":
+                    writer.write(sse({"type": "error", "code": "server_error", "message": f"{OWNER}: {why}"}, "error"))
+                else:
+                    writer.write(sse(err))
+                await writer.drain()
+
         try:
             keep = [resp.head_lines[0]] + [ln for ln in resp.head_lines[1:] if ln.split(":", 1)[0].strip().lower()
                                            not in ("connection", "keep-alive", "content-length", "transfer-encoding")
                                            and not ln.lower().startswith("access-control-")]
             keep += req.cors()
             if model_name and resp.is_json and not resp.is_sse:
-                raw = await resp.read()
+                raw = b"".join([c async for c in deadline.items(resp.chunks())])
                 try:
-                    raw = json.dumps(_rewrite_model(json.loads(raw), model_name)).encode()
+                    obj = _rewrite_model(json.loads(raw), model_name)
+                    raw = json.dumps(obj).encode()
                 except (ValueError, UnicodeDecodeError):
-                    pass
+                    obj = None
+                if noise and any([noise.feed(x) for x in reply_texts(obj)] + [noise.finish()]):
+                    self.sick(NOISE, run)
+                    await broken(f"{NOISE}; it is restarted, try again", 502)
+                    return
                 writer.write(("\r\n".join(keep + [f"Content-Length: {len(raw)}", "Connection: close", "", ""])
                               ).encode("latin-1") + raw)
                 return
             writer.write(("\r\n".join(keep + ["Connection: close", "", ""])).encode("latin-1"))
             await writer.drain()
+            started = True
             buf = b""
-            async for chunk in resp.chunks():
+            async for chunk in deadline.items(resp.chunks()):
                 if not passive:
                     self.on_activity()
                 if model_name and resp.is_sse:
@@ -1119,11 +1191,29 @@ class ProviderRouter:
                     if b"\n" not in buf:
                         continue
                     done, buf = buf.rsplit(b"\n", 1)
-                    chunk = b"\n".join(_rewrite_sse_line(ln, model_name) for ln in done.split(b"\n")) + b"\n"
+                    lines = [_sse_line(ln, model_name) for ln in done.split(b"\n")]
+                    texts = [t for _, ts in lines for t in ts]
+                    if texts:
+                        deadline.progress()
+                        if noise and any([noise.feed(t) for t in texts]):
+                            self.sick(NOISE, run)
+                            await broken(f"{NOISE}; it is restarted, try again", 502)
+                            return
+                    chunk = b"\n".join(ln for ln, _ in lines) + b"\n"
                 writer.write(chunk)
-                await writer.drain()      # raises if the client went away -> engine connection closes
+                try:
+                    await writer.drain()      # raises if the client went away -> engine connection closes
+                except (ConnectionError, OSError):
+                    return
             if buf:
-                writer.write(_rewrite_sse_line(buf, model_name or ""))
+                writer.write(_sse_line(buf, model_name or "")[0])
+            if noise and noise.finish():      # a short reply, already sent: only the engine can be fixed
+                self.sick(NOISE, run)
+        except Stalled as exc:
+            self.sick(str(exc), run)
+            await broken(f"{exc}; it is restarted, try again", 504)
+        except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, ConnectionError):
+            await broken("the engine closed the connection before the reply was complete", 502)
         finally:
             resp.close()
 
@@ -1169,6 +1259,9 @@ def make_router(ctx: Context, mgr, ensure: Callable[[str], str | None], default_
             return None
         return time.time() + max(0.0, minutes * 60 - mgr.idle_seconds())
 
-    return ProviderRouter("127.0.0.1", ctx.cfg.provider_port, entries=entries, current=current, ensure=ensure,
-                          default_id=default_id, on_activity=on_activity, unload=unload,
-                          idle_expiry=idle_expiry), invalidate
+    router = ProviderRouter("127.0.0.1", ctx.cfg.provider_port, entries=entries, current=current, ensure=ensure,
+                            default_id=default_id, on_activity=on_activity, unload=unload, idle_expiry=idle_expiry)
+    router.engine_run = lambda: mgr.state.started_at
+    router.recover = mgr.recover
+    router.watch = lambda: Watch.from_dict(Settings.load().reply_checks)
+    return router, invalidate

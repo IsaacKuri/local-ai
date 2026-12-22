@@ -3,12 +3,14 @@ the engine through its OpenAI streaming API and collect / relay the pieces.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import time
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable
 
+from .health import Deadline, NoiseDetector, Stalled, quotes_noise, reply_texts, timed
 from .httpio import EngineError, engine_request, error_message
 
 Delta = Callable[[str, object], Awaitable[None]]   # (kind, value): reasoning | content | tool_calls
@@ -69,16 +71,27 @@ async def run(router, entry, path: str, body: dict, on_delta: Delta | None = Non
     body = router.prepare_openai(entry, path, body)
     host, port = router.engine_addr()
     g = Generation(t_start=time.time())
+    from .provider import NOISE
+    raw_body = json.dumps(body).encode()
+    watch, engine_run = router.watch(), router.engine_run()
+    deadline = Deadline(watch)
+    noise = NoiseDetector() if watch.noise and not quotes_noise(raw_body) else None
+
+    def sick(why: str, status: int) -> EngineError:
+        router.sick(why, engine_run)
+        return EngineError(status, f"{why}; it is restarted, try again")
     try:
-        resp = await engine_request(host, port, "POST", path, json.dumps(body).encode())
-    except OSError as exc:
+        resp = await timed(engine_request(host, port, "POST", path, raw_body), watch.first_min, "the engine did not answer")
+    except Stalled as exc:
+        raise sick(str(exc), 504) from None
+    except (OSError, asyncio.IncompleteReadError) as exc:
         raise EngineError(502, f"engine not reachable: {exc}") from exc
     calls: dict[int, dict] = {}
     try:
         if resp.status != 200:
             raw = await resp.read()
             raise EngineError(resp.status, error_message(raw), raw)
-        async for _, data in resp.events():
+        async for _, data in deadline.items(resp.events()):
             if data.strip() == "[DONE]":
                 break
             try:
@@ -86,6 +99,10 @@ async def run(router, entry, path: str, body: dict, on_delta: Delta | None = Non
             except ValueError:
                 continue
             router.on_activity()
+            if texts := reply_texts(d):
+                deadline.progress()
+                if noise and any([noise.feed(t) for t in texts]):
+                    raise sick(NOISE, 502)
             if isinstance(d.get("error"), (dict, str)):
                 raise EngineError(500, error_message(data.encode()))
             if d.get("usage"):
@@ -119,6 +136,12 @@ async def run(router, entry, path: str, body: dict, on_delta: Delta | None = Non
                     slot["function"]["arguments"] += args if isinstance(args, str) else (json.dumps(args) if args else "")
                 if c.get("finish_reason"):
                     g.finish = c["finish_reason"]
+        if noise and noise.finish():
+            raise sick(NOISE, 502)
+    except Stalled as exc:
+        raise sick(str(exc), 504) from None
+    except asyncio.IncompleteReadError:
+        raise EngineError(502, "the engine closed the connection before the reply was complete") from None
     finally:
         resp.close()
     g.t_end = time.time()

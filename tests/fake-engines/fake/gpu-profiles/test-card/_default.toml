@@ -1,0 +1,15 @@
+[profile]
+default_preset = "fake-small"
+
+[[preset]]
+id = "fake-small"
+name = "Small"
+model = "fake-model"
+env = { CTX = "32768", SLOTS = "2" }
+
+[[preset]]
+id = "fake-big"
+name = "Big"
+model = "fake-model"
+env = { CTX = "131072", SLOTS = "1" }
+vram_gib = 23.5

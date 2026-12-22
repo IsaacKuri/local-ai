@@ -42,6 +42,14 @@ live_caps       = "/v1/capabilities"          # refines reasoning_efforts once a
 live_efforts    = "reasoning_efforts"
 live_default    = "default_reasoning_effort"   # Gemma-4 defaults to off: "on" then maps to a real level
 
+[build]                           # cli/localai_cli/builds.py
+isolated = true                   # each version in its own folder, sandboxed, load-tested, previous one kept
+disk_gib = 2.5
+activate = true                   # ~/.local/bin/xe-serve follows the active build
+
+[headroom]                        # cli/localai_cli/headroom.py
+vram = "engine"                    # --vram-reserve-mb keeps the headroom free
+
 [fit]                             # memory estimates (Recommended, preset details)
 context_per_slot = false           # MAX_SEQ is one paged KV pool shared by the MAX_CONCURRENT slots
 kv_env   = "KV_QUANT"

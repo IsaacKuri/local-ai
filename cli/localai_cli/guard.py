@@ -1,12 +1,13 @@
 """Hardware safeguards: keep loads under VRAM and RAM limits. Off by default.
 
-Two checks, both only when the user turns safeguards on:
+Two checks, both only when the user turns safeguards on, in the UI and in --headless:
   * before a load (ServerManager.guard): refuse a preset whose measured or
-    declared VRAM need is over the VRAM limit, or any load while host RAM is
-    already over the RAM limit;
-  * while running (Watchdog, fed once a second by the UI): when RAM or VRAM
-    stays over its limit for `sustain_s` seconds, the UI aborts a load in
-    progress or unloads the model, so the machine does not swap or crash.
+    declared VRAM need is over the VRAM limit, that wouldn't leave the headroom
+    free (headroom.py, counting what other programs use now), or any load while
+    host RAM is already over the RAM limit;
+  * while running (Watchdog, fed once a second): when RAM or VRAM stays over its
+    limit for `sustain_s` seconds, a load in progress is aborted or the model is
+    unloaded, so the machine does not swap or crash.
 
 VRAM in use is only known where the stats sampler can read it (WSL through the
 Windows GPU counters); without it the VRAM limit applies to the pre-load check only.
@@ -58,8 +59,8 @@ def vram_need(ctx, preset) -> tuple[float, str]:
     return 0.0, ""
 
 
-def check_load(sg: Safeguards, ctx, preset, ram_used_gib: float, ram_total_gib: float) -> str | None:
-    """Reason to refuse loading `preset`, or None."""
+def check_load(sg: Safeguards, ctx, preset, ram_used_gib: float, ram_total_gib: float, advice=None) -> str | None:
+    """Reason to refuse loading `preset`, or None. `advice` is headroom.check's result for it."""
     if not sg.enabled:
         return None
     gpu_gib = ctx.gpu.vram_gib if ctx.gpu else 0
@@ -74,6 +75,9 @@ def check_load(sg: Safeguards, ctx, preset, ram_used_gib: float, ram_total_gib: 
         if pct > sg.ram_max_pct:
             return (f"safeguard: host RAM is at {pct:.0f}%, over the {sg.ram_max_pct}% limit; "
                     "free some memory before loading a model.")
+    if advice:
+        fits = f" A context of {advice.context // 1024}K would fit." if advice.context else ""
+        return f"safeguard: {advice.text}.{fits} Lower the headroom or turn safeguards off to load it anyway."
     return None
 
 

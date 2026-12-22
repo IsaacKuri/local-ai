@@ -66,6 +66,8 @@ class Settings:
     lan_port: int = 18748                 # the port devices use (the gateway in WSL listens on lan_port + 1)
     lan_allow: str = "LocalSubnet"        # Windows firewall remote addresses for the LAN port
     require_key_local: bool = False       # also require an API key on this computer (127.0.0.1)
+    headroom: dict = field(default_factory=dict)       # headroom.Headroom as a dict ({} = automatic)
+    reply_checks: dict = field(default_factory=dict)   # health.Watch as a dict ({} = defaults)
 
     @classmethod
     def load(cls) -> "Settings":
@@ -79,7 +81,8 @@ class Settings:
                        lan_enabled=bool(data.get("lan_enabled", False)),
                        lan_port=int(data.get("lan_port", 18748)) if 1024 <= int(data.get("lan_port", 18748)) < 65535 else 18748,
                        lan_allow=str(data.get("lan_allow", "LocalSubnet")) or "LocalSubnet",
-                       require_key_local=bool(data.get("require_key_local", False)))
+                       require_key_local=bool(data.get("require_key_local", False)),
+                       **{k: data[k] for k in ("headroom", "reply_checks") if isinstance(data.get(k), dict)})
         except (OSError, ValueError, TypeError):
             return cls()
 
@@ -90,7 +93,8 @@ class Settings:
                                    "last_preset": self.last_preset, "safeguards": self.safeguards,
                                    "downloads_hidden": self.downloads_hidden, "lan_enabled": self.lan_enabled,
                                    "lan_port": self.lan_port, "lan_allow": self.lan_allow,
-                                   "require_key_local": self.require_key_local}, indent=2) + "\n")
+                                   "require_key_local": self.require_key_local, "headroom": self.headroom,
+                                   "reply_checks": self.reply_checks}, indent=2) + "\n")
         tmp.replace(SETTINGS_FILE)
 
 

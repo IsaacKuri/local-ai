@@ -1,0 +1,68 @@
+"""The shipped engines, presets and helpers are consistent (no GPU and no installed engine needed)."""
+import ast
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+from conftest import BASE, REPO
+
+HELPERS = sorted(p.parent.parent.name for p in REPO.glob("engines/*/helpers/engine.sh"))
+
+
+def test_modules_load_without_warnings():
+    env = {**os.environ, "PYTHONPATH": str(REPO / "cli"), "IK_ENGINES_DIR": ""}
+    code = ("import json; from localai_cli.config import Context; c = Context(); "
+            "print(json.dumps([c.warnings, {e.id: [e.isolated, [p.model for r in e.profiles for p in r.presets if p.model not in e.models]]"
+            " for e in c.engines.values()}]))")
+    warnings, engines = json.loads(subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True).stdout)
+    assert warnings == [] and set(HELPERS) <= set(engines)
+    assert all(not missing for _, missing in engines.values()), engines
+
+
+@pytest.mark.parametrize("eid", HELPERS)
+def test_helper_answers_without_an_install(eid):
+    h = REPO / f"engines/{eid}/helpers/engine.sh"
+    assert os.access(h, os.X_OK)
+    env = {**os.environ, "ENGINE_SRC": str(BASE / "nothing"), "LOG_DIR": str(BASE / "logs"), "GPU_VENDOR": "intel",
+           "GPU_ARCH": "bmg-g21", "IK_ACTIVITY_BY_CLI": "1"}
+    info = subprocess.run([h, "info"], env=env, capture_output=True, text=True, timeout=30)
+    assert info.returncode == 0 and "PORT=" in info.stdout and "HOST=127.0.0.1" in info.stdout, info.stderr
+    assert subprocess.run([h, "version"], env=env, capture_output=True, timeout=30).returncode != 0
+
+
+def test_ram_limit_reaches_llama_cpp():
+    h = REPO / "engines/llama-cpp/helpers/engine.sh"
+
+    def args(**kw):
+        return subprocess.run([h, "args"], env={**os.environ, "ENGINE_SRC": "/x", "MODEL_FILE": "/m.gguf", **kw},
+                              capture_output=True, text=True, check=True).stdout
+    assert "--cache-ram" not in args() + args(IK_RAM_LIMIT_MB="43000")
+    assert "--cache-ram 2048" in args(IK_RAM_LIMIT_MB="8192")
+
+
+def test_first_checkout_and_seeded_checkout(tmp_path):
+    """The folder may already hold a build folder, and a new version starts from the old one's history."""
+    up, sh = tmp_path / "up", ["bash", "-ec"]
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_ALLOW_PROTOCOL": "file"}
+    subprocess.run([*sh, f"""git init -q -b main {up}; cd {up}; git config uploadpack.allowFilter true
+      c() {{ git -c user.name=t -c user.email=t@example.invalid commit -qm x --allow-empty; }}
+      echo 1 > f; git add f; c; git tag v1; echo 2 > f; git add f; c; git tag v2"""], env=env, check=True)
+    lib = f"source {REPO}/lib/common.sh; ik_git_checkout file://{up}"
+    subprocess.run([*sh, f"mkdir -p {tmp_path}/a/build; {lib} {tmp_path}/a v1; {lib} {tmp_path}/a v2; {lib} {tmp_path}/a v1"], env=env, check=True)
+    assert (tmp_path / "a/f").read_text() == "1\n"
+    subprocess.run([*sh, f"export ENGINE_SEED={tmp_path}/a; mkdir -p {tmp_path}/b/build; {lib} {tmp_path}/b v1; {lib} {tmp_path}/b main"], env=env, check=True)
+    assert (tmp_path / "b/f").read_text() == "2\n" and (tmp_path / "a/f").read_text() == "1\n"
+
+
+def test_no_user_paths_in_the_repo():
+    out = subprocess.run(["git", "-C", REPO, "grep", "-nIE", r"/home/[a-z]+/|C:\\Users\\[a-z]", "--", ".", ":!tests"],
+                         capture_output=True, text=True).stdout
+    bad = [x for x in out.splitlines() if not any(ok in x for ok in ("/home/you/", "/home/user/", "/home/me/"))]
+    assert not bad, "\n".join(bad)
+
+
+def test_python_files_parse():
+    for f in subprocess.run(["git", "-C", REPO, "ls-files", "*.py"], capture_output=True, text=True).stdout.split():
+        ast.parse((REPO / f).read_text(), f)

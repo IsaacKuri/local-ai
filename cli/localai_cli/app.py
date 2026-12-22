@@ -32,7 +32,9 @@ from .engines_ui import SUPPORT_STYLE, EngineInfo, EnginesMixin
 from .guard import Safeguards, Watchdog, check_load, vram_need
 from .idle import Settings, fmt_minutes
 from .jobs import JobRunner
-from .screens import MODAL_CSS, IdleScreen, LogScreen, PickScreen, SafeguardScreen
+from . import headroom as hr
+from . import health
+from .screens import MODAL_CSS, ConfirmScreen, CycleScreen, IdleScreen, LogScreen, PickScreen, SafeguardScreen
 from .provider import Controller, make_router
 from .server import ServerManager, port_pid
 from .stats import HISTORY, StatsCollector
@@ -216,6 +218,7 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
         self.settings = Settings.load()
         self._unloading = False
         self.stats = StatsCollector(self.manager, self.ctx.vram_gib, self.ctx.gpu)
+        self.manager.sampler = self.stats.gpu
         self.selected: Preset | None = None
         self.storage = None
         self._storage_busy = False
@@ -293,7 +296,10 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
 
     def _provider_start(self, p: Preset) -> str | None:
         """Main thread: load a preset because a provider request asked for it."""
+        advice = self.manager.advise(p)
         err = self.manager.start(p)
+        if advice and not err:
+            self.notify(f"Headroom: {advice.text}", severity="warning", timeout=12)
         if err:
             self.notify(f"Provider could not load {p.name}: {err}", severity="error", timeout=10)
             return err
@@ -482,8 +488,29 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
         info = self.engine_info.get(eng.id, EngineInfo())
 
         def go() -> None:
+            advice = self.manager.advise(p)
+            if not advice or self.manager.state.phase in ("starting", "ready", "stopping", "external"):
+                start(p)
+                return
+            choices = [("cancel", "Cancel", "bold")]
+            if advice.context:
+                choices.append(("ctx", f"Start with {advice.context // 1024}K context (this run only)", "bold green"))
+            if not self.sg.enabled:            # with safeguards on the load would be refused
+                choices.append(("go", "Start as it is", "yellow"))
+
+            def picked(r: str | None) -> None:
+                if r == "go":
+                    start(p)
+                elif r == "ctx":
+                    from .tune import apply_overrides
+                    start(apply_overrides(self.ctx, eng, p, {eng.context_env: str(advice.context)})[0])
+            self.push_screen(ConfirmScreen("Little memory headroom", advice.text + ".\n\nThe headroom is set in "
+                                           "Server settings → Headroom.", choices), picked)
+
+        def start(p: Preset) -> None:
             if info.other_gpu:
                 self.notify(f"{eng.name}: {info.other_gpu}", severity="warning", timeout=12)
+            self.manager.limiter.clear(p.id)     # started by hand: automatic reloads are allowed again
             err = self.manager.start(p)   # main thread on purpose (PDEATHSIG)
             if err:
                 self.notify(err, severity="error", timeout=8)
@@ -556,6 +583,8 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
         st = self.manager.state
         if st.phase != "unloaded" or not st.preset:
             return None
+        if blocked := self.manager.limiter.blocked(st.preset.id):
+            return blocked
         err = self.manager.start(st.preset)
         if err:
             self.notify(f"Could not reload the model: {err}", severity="error", timeout=10)
@@ -989,11 +1018,80 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
         t.append(f"  {self.idle_text(st)}\n", style="dim")
         t.append("  After this long without requests the engine stops and frees its VRAM and RAM; the next "
                  "request loads it again. Health and metrics polls don't count.\n\n", style="dim")
+        t.append("Headroom  ", style="bold")
+        t.append(self._headroom_text() + "\n\n")
+        t.append("Reply checks  ", style="bold")
+        t.append(health.Watch.from_dict(self.settings.reply_checks).summary() + "\n\n")
         self._safeguard_detail(t)
+
+    def _headroom_text(self) -> str:
+        h = hr.Headroom.from_dict(self.settings.headroom)
+        own = [self.ctx.engines[e].name for e, v in h.engines.items() if v.to_dict() and e in self.ctx.engines]
+        return (f"{h.default.vram:g} GiB VRAM · {hr.ram_reserve(h.default.ram_gib):.1f} GiB RAM"
+                + (f" · own values: {', '.join(own)}" if own else ""))
+
+    def choose_headroom(self) -> None:
+        h = hr.Headroom.from_dict(self.settings.headroom)
+
+        def rows(v: hr.Values, rid: str, auto_v: str, auto_r: str) -> list[tuple]:
+            show = lambda auto: lambda x: auto if x is None else "off" if not x else f"{x:g} GiB"
+            return [(f"{rid}:vram", "  VRAM to keep free", hr.VRAM_CHOICES, show(auto_v),
+                     lambda: v.vram_gib, lambda x: setattr(v, "vram_gib", x)),
+                    (f"{rid}:ram", "  Host RAM to keep free", hr.RAM_CHOICES, show(auto_r),
+                     lambda: v.ram_gib, lambda x: setattr(v, "ram_gib", x))]
+        head = lambda s: (None, s, None, None, None, None)
+        items = [head("All engines"), *rows(h.default, "all", f"automatic ({hr.VRAM_AUTO_GIB:g} GiB)",
+                                            f"automatic ({hr.ram_reserve(None):.1f} GiB)")]
+        for eng in self.ctx.engines.values():
+            if eng.scaffold:
+                continue
+            how = "it keeps the VRAM free itself" if eng.headroom_vram == "engine" else "VRAM is checked before a load"
+            items += [head(f"{eng.name} ({how})"),
+                      *rows(h.engines.setdefault(eng.id, hr.Values()), eng.id, "as above", "as above")]
+
+        def done(ok: bool) -> None:
+            if ok:
+                self.settings.headroom = h.to_dict()
+                self._save_setting(f"Headroom: {self._headroom_text()} (from the next load)")
+        self.push_screen(CycleScreen(
+            "Headroom", "Memory an engine leaves free for everything else. If a preset would leave less VRAM, you are "
+            "asked before it starts. The engine is stopped if it uses more host RAM than was available minus this.",
+            items), done)
+
+    def choose_reply_checks(self) -> None:
+        w = health.Watch.from_dict(self.settings.reply_checks)
+        mins = lambda x: f"{x} min" if x else "off"
+
+        def row(k: str, label: str, values: list, show) -> tuple:
+            return k, label, values, show, lambda: getattr(w, k), lambda x: setattr(w, k, x)
+
+        def done(ok: bool) -> None:
+            if ok:
+                self.settings.reply_checks = w.to_dict()
+                self._save_setting(f"Reply checks: {w.summary()}")
+        self.push_screen(CycleScreen(
+            "Reply checks", "For requests through the model provider. When a check trips, the reply ends with an error "
+            "and the engine is unloaded, so the next request starts it fresh.",
+            [row("noise", "Unreadable output", [True, False], lambda x: "on" if x else "off"),
+             row("first_min", "Longest wait for the first text", health.FIRST_CHOICES, mins),
+             row("stall_min", "Longest pause inside a reply", health.STALL_CHOICES, mins)]), done)
+
+    def _save_setting(self, said: str) -> None:
+        try:
+            self.settings.save()
+        except OSError as exc:
+            self.notify(f"Could not save the setting: {exc}", severity="error")
+        else:
+            self.notify(said)
+        self._menu_built_for = None
+        self.tick()
 
     def choose_server_settings(self) -> None:
         items = [("idle", Text.assemble(("⏲  Auto-unload when idle  ", "bold"),
                                         fmt_minutes(self.settings.idle_unload_minutes)), False),
+                 ("hr", Text.assemble(("▥  Headroom  ", "bold"), self._headroom_text()), False),
+                 ("rc", Text.assemble(("✓  Reply checks  ", "bold"),
+                                      health.Watch.from_dict(self.settings.reply_checks).summary()), False),
                  ("sg", Text.assemble(("🛡  Safeguards  ", "bold"), self.sg.summary()), False)]
 
         def detail(oid: str) -> Text:
@@ -1001,6 +1099,18 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
             if oid == "idle":
                 t.append("After this long without requests the engine stops and frees its VRAM and RAM; the next "
                          "request loads it again.")
+            elif oid == "hr":
+                t.append("VRAM and host RAM an engine leaves free for everything else: one value for all engines, "
+                         "and your own per engine if you like.\n\n"
+                         "VRAM: if a preset would leave less, you are asked before it starts and offered a context "
+                         "that fits. A context is never reduced silently.\n"
+                         "Host RAM: the engine is stopped when it uses more than was available minus this, "
+                         "instead of the whole machine swapping.")
+            elif oid == "rc":
+                t.append("An engine can break without crashing. For requests through the model provider, a reply that "
+                         "turns into unreadable characters or stops moving ends with an error, and the next request "
+                         "starts the engine fresh.\n\nSeparately, a preset that fails 3 times in 10 minutes isn't "
+                         "loaded automatically for a while; starting it by hand always works.")
             else:
                 self._safeguard_detail(t)
             return t
@@ -1008,6 +1118,10 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
         def picked(oid: str | None) -> None:
             if oid == "idle":
                 self.choose_idle()
+            elif oid == "hr":
+                self.choose_headroom()
+            elif oid == "rc":
+                self.choose_reply_checks()
             elif oid == "sg":
                 self.choose_safeguards()
         self.push_screen(PickScreen("Server settings", items, detail, start="idle"), picked)
@@ -1218,7 +1332,8 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
             return (f"safeguard: {preset.name} went over the limits when it last ran ({self._sg_blocked[preset.id]}). "
                     "Change the safeguard limits to allow it again.")
         snap = self.stats.snap
-        return check_load(self.sg, self.ctx, preset, snap.ram_used_gib, snap.ram_total_gib)
+        return check_load(self.sg, self.ctx, preset, snap.ram_used_gib, snap.ram_total_gib,
+                          self.manager.advise(preset) if self.sg.enabled else None)
 
     def _check_safeguards(self) -> None:
         snap = self.stats.snap
@@ -1262,7 +1377,8 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
         t.append("Enter to change.\n\n", style="dim")
         t.append("When on:\n", style="bold")
         t.append(f"  • A load is refused when the preset needs more than {sg.vram_max_pct}% of the GPU's VRAM "
-                 f"(its measured VRAM, else the model's minimum) or host RAM is already over {sg.ram_max_pct}%.\n"
+                 f"(its measured VRAM, else the model's minimum), would leave less than the headroom, or host RAM is "
+                 f"already over {sg.ram_max_pct}%.\n"
                  f"  • If RAM or VRAM stays over its limit for {sg.sustain_s} s, a load in progress is stopped and a "
                  "running model is unloaded (the next request loads it again).\n\n")
         t.append("Now\n", style="bold")

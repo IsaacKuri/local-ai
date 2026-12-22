@@ -407,3 +407,17 @@ Provider API keys and LAN gateway, WSL2 NAT mode on Windows 11 — 2026-12-18
   Ollama `/api/tags` with a key 200, CORS preflight 204 without a key.
 - The Windows step (administrator setup: port proxy 0.0.0.0:<lan> → 127.0.0.1:<lan+1> plus the
   firewall rule) was set up from the UI and tested by the owner on the LAN: works.
+
+### bubblewrap
+bubblewrap, unprivileged sandboxing (bwrap 0.11.1 used here) — https://github.com/containers/bubblewrap — accessed 2026-12-21
+- `--ro-bind`, `--tmpfs`, `--unshare-pid`, `--die-with-parent`, `--new-session` build the build sandbox.
+
+### systemd-run
+systemd-run and MemoryMax/MemorySwapMax — https://www.freedesktop.org/software/systemd/man/latest/systemd-run.html — accessed 2026-12-21
+- `--user --scope` runs the command itself inside a transient cgroup; past MemoryMax the kernel kills it.
+
+### m-muse-noise
+Muse Glimmer 1.5 on xe-serve 0.17.1, 256K preset, Arc Pro B60 — 2026-12-19
+- After 8 minutes of normal use every reply was noise until the engine was restarted 2 hours later: 4,864 of
+  16,354 characters were U+FFFD (30 %). `/health` stayed ok, nothing was logged, and a fresh 152-token
+  request returned only U+FFFD. Cause unknown. The reply checks look for this pattern.

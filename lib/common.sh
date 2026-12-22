@@ -28,8 +28,41 @@ ik_conf() {
 # Directory where models live (chosen in install.sh). Never /mnt/c (9P is slow).
 ik_models_dir() { echo "${MODELS_DIR:-$(ik_conf models_dir "$HOME/models")}"; }
 
-# ik_engine_src <engine-id> <default>  where the engine's source/build lives
-ik_engine_src() { echo "${ENGINE_SRC:-$(ik_conf src "$2" "engines.$1")}"; }
+# ik_engine_src <engine-id> <default>  where the engine's source/build lives: what the CLI passes, else
+# the active side-by-side build (`current`, see cli/localai_cli/builds.py), else config.toml
+ik_engine_src() {
+  local cur="$IK_DATA_DIR/engines/$1/current"
+  if [[ -n "${ENGINE_SRC:-}" ]]; then echo "$ENGINE_SRC"
+  elif [[ -d "$cur" ]]; then readlink -f "$cur"
+  else ik_conf src "$2" "engines.$1"; fi
+}
+
+# ik_git_checkout <url> <dir> <ref>  clone (blobless) or fetch, then check out a tag, branch or commit.
+# ENGINE_SEED = an older checkout whose history is copied instead of downloaded.
+ik_git_checkout() {
+  local url="$1" dir="$2" ref="$3"
+  if [[ ! -d "$dir/.git" ]]; then
+    mkdir -p "$dir"
+    if [[ -n "${ENGINE_SEED:-}" && -d "$ENGINE_SEED/.git" ]]; then
+      log "Copying the git history of $ENGINE_SEED"
+      cp -R "$ENGINE_SEED/.git" "$dir/.git"
+    else
+      log "Cloning $url into $dir"
+      git init --quiet "$dir"              # not `git clone`: the folder may already hold a build folder
+      git -C "$dir" remote add origin "$url"
+      git -C "$dir" config remote.origin.promisor true
+      git -C "$dir" config remote.origin.partialclonefilter blob:none
+    fi
+  fi
+  git -C "$dir" fetch --quiet --tags --force origin
+  if git -C "$dir" show-ref --verify --quiet "refs/remotes/origin/$ref"; then
+    git -C "$dir" checkout --quiet --force -B "$ref" "origin/$ref"        # branch: track it
+  else
+    git -C "$dir" -c advice.detachedHead=false checkout --quiet --force "$ref"   # tag / commit
+  fi
+  # a new or copied checkout has no files yet; an existing one keeps your local changes
+  [[ -z "$(git -C "$dir" ls-files --deleted | head -n 1)" ]] || git -C "$dir" checkout --quiet --force -- .
+}
 
 # Intel oneAPI: what is really installed, not what the package names or the `latest` links say. An apt
 # upgrade can bring a newer runtime of a component without its compiler or headers.
