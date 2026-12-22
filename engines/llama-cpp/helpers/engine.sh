@@ -458,6 +458,7 @@ cmd_serve() {
     warn "Vulkan sees no GPU: the model runs on the CPU (install mesa-vulkan-drivers; check with vulkaninfo --summary)"
   fi
   [[ "$VISION" != 0 && -n "$(mmproj_file)" && ! -f "$(mmproj_file)" ]] && warn "no vision projector ($(mmproj_file)): images are rejected. Download the model again to add it."
+  export LLAMA_ARG_CORS_ORIGINS="${LLAMA_ARG_CORS_ORIGINS:-localhost}"   # default "*" lets every website use it
   log "llama-server ${args[*]}"
   exec "$BUILD_DIR/bin/llama-server" "${args[@]}" "$@"
 }

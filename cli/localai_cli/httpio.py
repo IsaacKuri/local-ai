@@ -8,21 +8,54 @@ chunked and close-delimited bodies and parses Server-Sent Events.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from typing import AsyncIterator
 
-MAX_HEAD = 1 << 20
+MAX_HEAD = 1 << 20                  # an engine's response head
+MAX_REQUEST_HEAD = 64 << 10         # a client's request head
+MAX_BODY = int(os.environ.get("IK_MAX_BODY_MB") or 128) << 20    # images arrive as base64 in the body
+HEAD_TIMEOUT = 15                   # seconds for a client to send the request head
+BODY_TIMEOUT = 60                   # seconds a client may pause while sending the body
 REASONS = {200: "OK", 201: "Created", 204: "No Content", 400: "Bad Request", 401: "Unauthorized",
            403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed", 409: "Conflict",
-           413: "Payload Too Large", 500: "Internal Server Error", 501: "Not Implemented",
+           413: "Payload Too Large", 431: "Request Header Fields Too Large", 500: "Internal Server Error", 501: "Not Implemented",
            502: "Bad Gateway", 503: "Service Unavailable", 504: "Gateway Timeout"}
 HOP_HEADERS = {"connection", "keep-alive", "proxy-connection", "transfer-encoding", "te", "trailer", "upgrade",
                "content-length", "host", "expect"}
+# The client's credentials and browser context are for the provider; engines never see them.
+PRIVATE_HEADERS = {"authorization", "x-api-key", "api-key", "x-ik-internal", "cookie", "origin", "referer"}
 # Browsers may only call the provider from local pages (like Ollama's default
-# OLLAMA_ORIGINS): any website could otherwise drive the local models.
-_LOCAL_ORIGIN = re.compile(r"^(https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?|app://.*|file://.*|null)$", re.I)
+# OLLAMA_ORIGINS): any website could otherwise drive the local models. "null" is
+# not local: every website can send it from a sandboxed frame.
+_LOCAL_ORIGIN = re.compile(r"(https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?|app://[^\s]*|file://[^\s]*)", re.I)
+
+
+class BadRequest(Exception):
+    def __init__(self, code: int, message: str):
+        super().__init__(message)
+        self.code, self.message = code, message
+
+
+def local_origin(origin: str) -> bool:
+    return bool(_LOCAL_ORIGIN.fullmatch(origin))
+
+
+def local_host(host: str) -> bool:
+    """Is this Host header one that DNS rebinding can't produce? A rebinding page is reached by a domain
+    name its owner controls, so addresses and reserved names are fine and other names are not."""
+    name = host.strip().lower()
+    name = name[1:].split("]", 1)[0] if name.startswith("[") else name.rsplit(":", 1)[0] if ":" in name else name
+    if name in ("", "localhost", "host.docker.internal") or name.endswith(".localhost"):
+        return True
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        return False
 
 
 def status_line(code: int) -> str:
@@ -37,6 +70,7 @@ class Request:
     body: bytes
     _json: object = field(default=None, repr=False)
     _parsed: bool = field(default=False, repr=False)
+    answered: bool = field(default=False, repr=False)   # a response was started
 
     @property
     def path(self) -> str:
@@ -57,50 +91,96 @@ class Request:
             if self.body:
                 try:
                     self._json = json.loads(self.body)
-                except (ValueError, UnicodeDecodeError):
+                except (ValueError, UnicodeDecodeError, RecursionError):
                     self._json = None
         return self._json
 
     def cors(self) -> list[str]:
         origin = self.header("origin")
-        if not origin or not _LOCAL_ORIGIN.match(origin):
+        if not origin or not local_origin(origin):
             return []
         return [f"Access-Control-Allow-Origin: {origin}", "Vary: Origin",
                 "Access-Control-Allow-Credentials: true"]
 
 
-async def read_request(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> Request | None:
-    try:
-        head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 60)
-    except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError, ConnectionError):
-        return None
-    lines = head.decode("latin-1").split("\r\n")
+def parse_head(head: bytes) -> Request | None:
+    """The request line and headers; None when it isn't HTTP. Stray line breaks are refused: copied into
+    another request or response they would become extra headers."""
+    text = head.decode("latin-1").removesuffix("\r\n\r\n")
+    lines = text.split("\r\n")
     parts = lines[0].split()
-    if len(parts) < 3:
+    if len(parts) != 3 or any(c in ln for ln in lines for c in "\r\n\0"):
         return None
-    headers: list[tuple[str, str]] = []
-    for line in lines[1:]:
-        if ":" in line:
-            k, v = line.split(":", 1)
-            headers.append((k.strip(), v.strip()))
-    h = {k.lower(): v for k, v in headers}
-    if h.get("expect", "").lower() == "100-continue":
+    headers = [(k.strip(), v.strip()) for k, sep, v in (ln.partition(":") for ln in lines[1:]) if sep]
+    return Request(parts[0].upper(), parts[1], headers, b"")
+
+
+async def read_head(reader: asyncio.StreamReader) -> Request | None:
+    """Everything before the body, so a request can be refused before its body is read."""
+    try:
+        return parse_head(await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), HEAD_TIMEOUT))
+    except asyncio.LimitOverrunError:
+        raise BadRequest(431, "the request headers are too large") from None
+    except (asyncio.IncompleteReadError, asyncio.TimeoutError, ConnectionError):
+        return None
+
+
+async def read_body(req: Request, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    """Fill req.body, up to MAX_BODY."""
+    too_big = BadRequest(413, f"the request body is larger than {MAX_BODY >> 20} MiB (IK_MAX_BODY_MB)")
+    chunked = "chunked" in req.header("transfer-encoding").lower()
+    length = req.header("content-length") or "0"
+    if not chunked and not re.fullmatch(r"[0-9]{1,18}", length):
+        raise BadRequest(400, "invalid Content-Length")
+    if not chunked and int(length) > MAX_BODY:
+        raise too_big
+    if req.header("expect").lower() == "100-continue":
         writer.write(b"HTTP/1.1 100 Continue\r\n\r\n")
         await writer.drain()
-    body = b""
-    if "chunked" in h.get("transfer-encoding", "").lower():
-        chunks = []
+    body = bytearray()
+
+    async def take(n: int) -> None:
+        while n:
+            data = await asyncio.wait_for(reader.read(min(n, 1 << 20)), BODY_TIMEOUT)
+            if not data:
+                raise asyncio.IncompleteReadError(bytes(), n)
+            body.extend(data)
+            n -= len(data)
+
+    if not chunked:
+        await take(int(length))
+    else:
         while True:
-            size = int((await reader.readuntil(b"\r\n")).split(b";")[0].strip() or b"0", 16)
-            if size == 0:
-                await reader.readuntil(b"\r\n")
+            line = await asyncio.wait_for(reader.readuntil(b"\r\n"), BODY_TIMEOUT)
+            size = line.split(b";")[0].strip()
+            if not re.fullmatch(rb"[0-9a-fA-F]{1,15}", size):
+                raise BadRequest(400, "invalid chunk size")
+            n = int(size, 16)
+            if len(body) + n > MAX_BODY:
+                raise too_big
+            if n:
+                await take(n)
+            if await asyncio.wait_for(reader.readuntil(b"\r\n"), BODY_TIMEOUT) != b"\r\n" and n:
+                raise BadRequest(400, "invalid chunk")
+            if not n:
                 break
-            chunks.append(await reader.readexactly(size))
-            await reader.readexactly(2)
-        body = b"".join(chunks)
-    elif h.get("content-length"):
-        body = await reader.readexactly(int(h["content-length"]))
-    return Request(parts[0].upper(), parts[1], headers, body)
+    req.body = bytes(body)
+
+
+async def linger(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    """After refusing a request early: take in a little of its body. Closing with unread data resets the
+    connection, and the client would see that instead of the answer."""
+    async def rest() -> None:
+        left = 4 << 20
+        while left > 0 and (data := await reader.read(65536)):
+            left -= len(data)
+    try:
+        await writer.drain()
+        if writer.can_write_eof():
+            writer.write_eof()
+        await asyncio.wait_for(rest(), 2)
+    except (asyncio.TimeoutError, ConnectionError, OSError):
+        pass
 
 
 def response(code: int, body: object = b"", ctype: str | None = None, extra: list[str] | None = None,
@@ -235,7 +315,7 @@ async def engine_request(host: str, port: int, method: str, path: str, body: byt
     """Send one request to the engine and return once the response head arrived."""
     reader, writer = await asyncio.open_connection(host, port, limit=MAX_HEAD)
     out = [f"{method} {path} HTTP/1.1", f"Host: {host}:{port}"]
-    out += [f"{k}: {v}" for k, v in (headers or []) if k.lower() not in HOP_HEADERS]
+    out += [f"{k}: {v}" for k, v in (headers or []) if k.lower() not in HOP_HEADERS | PRIVATE_HEADERS]
     if body is not None:
         if not any(k.lower() == "content-type" for k, _ in headers or []):
             out.append("Content-Type: application/json")

@@ -16,6 +16,7 @@ the forward leads nowhere and connections are refused.
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
 import subprocess
 from dataclasses import dataclass, field
@@ -131,8 +132,31 @@ def _elevated(script: str, timeout: float = 180) -> str | None:
     return None
 
 
+def valid_allow(text: str) -> str | None:
+    """Why this isn't a list of firewall addresses, or None."""
+    parts = [p.strip() for p in text.split(",") if p.strip()]
+    if not parts:
+        return "give at least one address"
+    for p in parts:
+        if p == "LocalSubnet":
+            continue
+        try:
+            if "-" in p:
+                a, b = p.split("-", 1)
+                ipaddress.IPv4Address(a.strip())
+                ipaddress.IPv4Address(b.strip())
+            else:
+                ipaddress.IPv4Network(p, strict=False)
+        except ValueError:
+            return f"'{p}' is not an IPv4 address, range or subnet"
+    return None
+
+
 def setup(lan_port: int, allow: str = "LocalSubnet") -> str | None:
     """Once, as administrator: the port proxy and a firewall rule (Private networks, `allow` remote addresses)."""
+    if err := valid_allow(allow):          # it goes into a script that runs as administrator
+        return err
+    lan_port = int(lan_port)
     gw = gateway_port(lan_port)
     allow_list = ",".join(f"'{a.strip()}'" for a in allow.split(",") if a.strip()) or "'LocalSubnet'"
     script = f"""

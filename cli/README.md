@@ -432,9 +432,13 @@ when idle applies as before, and the next request loads the model again.
 
 **Security:**
 
-- The provider binds to 127.0.0.1 only and needs no API key; any key sent is ignored.
-- Browsers can call it only from local pages (`http://localhost`, `127.0.0.1`, `app://`, `file://`).
+- The provider binds to 127.0.0.1 only and needs no API key unless you turn that on.
+- Browsers can call it only from local pages (`http://localhost`, `127.0.0.1`, `app://`), not from an HTML
+  file opened from disk.
   Requests with another `Origin` get `403`, like Ollama's default `OLLAMA_ORIGINS`.
+  Neither do requests with a foreign `Host` name (DNS rebinding) unless they carry an API key. The
+  engine's own port follows the same rules. The engine itself listens one port higher (18743), for the
+  provider only: programs on this computer can reach it without a key.
 
 **In the background without the UI:** `./install.sh service install` adds a systemd user
 service that runs `ik-local-ai-cli --headless`, starting with WSL (`./install.sh service
@@ -464,6 +468,9 @@ Both are off by default: the provider answers on `127.0.0.1` without a key, as b
   (Anthropic clients).
 - **Require a key on this computer** (off by default): local apps need a key too. Clients that
   can't send one (some Ollama apps) stop working; the benchmark page keeps working.
+- **Not encrypted:** LAN traffic is plain HTTP. Anyone who can listen on the network can read prompts and
+  keys, so use it on networks you trust, give every device its own key, and revoke keys you no longer use.
+  For untrusted networks put a VPN or an HTTPS tunnel in front.
 - **LAN access** (WSL on Windows): other devices use `http://<windows-ip>:18748/v1` and always
   need a key. Nothing listens on another address inside WSL: the provider opens a *gateway* on
   WSL `127.0.0.1:18749`, WSL's localhost forwarding brings it to Windows, and a Windows port
@@ -524,7 +531,7 @@ its VRAM (about 18 GiB for the Agents preset) and host RAM.
 ```
 cli/
 ├── ik-local-ai-cli        launcher (uses cli/.venv; linked into ~/.local/bin)
-├── requirements.txt       textual, textual-plotext
+├── requirements.txt       textual, textual-plotext (requirements.lock: exact versions and sha256)
 └── localai_cli/
     ├── __main__.py        flags: UI, --headless, --list
     ├── app.py             Textual UI (views, navigation)

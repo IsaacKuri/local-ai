@@ -46,7 +46,8 @@ from . import updates
 from .health import Deadline, NoiseDetector, Stalled, Watch, quotes_noise, reply_texts, timed
 from .config import UNSUPPORTED, Context, Engine, GpuProfile, ModelManifest, Preset
 from .idle import Settings
-from .httpio import EngineError, Request, engine_request, read_request, response, sse, stream_head
+from .httpio import (MAX_REQUEST_HEAD, BadRequest, EngineError, Request, engine_request, linger, local_host, read_body,
+                     read_head, response, sse, stream_head)
 
 OWNER = "ik-local-ai"
 DRAIN_TIMEOUT = 30 * 60          # max wait for running requests before a model switch
@@ -69,11 +70,19 @@ INFERENCE_PATHS = {
 # Other engine paths reachable through the provider (forwarded to the loaded model,
 # never loading one): stored Responses (GET/DELETE /v1/responses/{id}). Everything
 # else is a 404, so the provider looks the same whichever engine is loaded.
-PASSIVE_PREFIXES = ("/v1/responses/",)
+# The id's characters are checked: "../" would reach the engine's other endpoints.
+PASSIVE_PATH = re.compile(r"/v1/responses/[A-Za-z0-9_-]+(/cancel|/input_items)?")
+LAN_PENDING_MAX = 64             # network connections that haven't shown a valid key yet
+LAN_REFUSE_DELAY_S = 0.3         # before a 401 to the network: slows down guessing
 TRACE_FILE = os.environ.get("IK_PROVIDER_TRACE", "")     # append one JSON line per request (debugging)
 EFFORT_ORDER = ["minimal", "low", "medium", "high", "xhigh", "max"]
 EFFORT_OFF = {"none", "off", "disabled", "false"}
 EFFORT_DEFAULT = {"on", "auto", "default", "true"}
+
+
+def _printable(s: str, limit: int = 80) -> str:
+    """Client text for messages and the UI: no control characters (terminal escapes), limited length."""
+    return "".join(c if c.isprintable() else "?" for c in s[:limit])
 
 
 def iso_time(t: float | None = None) -> str:
@@ -581,6 +590,7 @@ class ProviderRouter:
         self._lan_server = None
         self.lan_port = 0                 # gateway port in WSL while LAN access is open, else 0
         self.lan_requests = 0
+        self._lan_pending = 0
 
     @property
     def url(self) -> str:
@@ -597,7 +607,7 @@ class ProviderRouter:
             self._lock = asyncio.Lock()
             try:
                 self._server = loop.run_until_complete(
-                    asyncio.start_server(self._handle, self.host, self.port, reuse_address=True, limit=1 << 20))
+                    asyncio.start_server(self._handle, self.host, self.port, reuse_address=True, limit=MAX_REQUEST_HEAD))
             except OSError as exc:
                 err.append(f"cannot listen on {self.host}:{self.port}: {exc.strerror or exc}")
                 started.set()
@@ -627,7 +637,7 @@ class ProviderRouter:
 
         async def _open():
             return await asyncio.start_server(lambda r, w: self._handle(r, w, lan=True), "127.0.0.1", port,
-                                              reuse_address=True, limit=1 << 20)
+                                              reuse_address=True, limit=MAX_REQUEST_HEAD)
         try:
             self._lan_server = asyncio.run_coroutine_threadsafe(_open(), self._loop).result(10)
         except OSError as exc:
@@ -896,44 +906,95 @@ class ProviderRouter:
     # -------------------------------------------------------------- serving --
     def reply(self, req: Request, writer, code: int, body: object = b"", ctype: str | None = None,
               extra: list[str] | None = None) -> None:
+        req.answered = True
         writer.write(response(code, body, ctype, (extra or []) + req.cors(), head_only=req.method == "HEAD"))
 
     def start_stream(self, req: Request, writer, ctype: str, code: int = 200) -> None:
+        req.answered = True
         writer.write(stream_head(code, ctype, req.cors()))
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, lan: bool = False) -> None:
+        pending = False
+        req = None
         try:
-            req = await read_request(reader, writer)
-            if req:
+            if lan:
+                if self._lan_pending >= LAN_PENDING_MAX:
+                    return
+                self._lan_pending += 1
+                pending = True
+            try:
+                req = await read_head(reader)
+                if not req:
+                    return
                 if lan:
                     self.lan_requests += 1
-                if req.method != "OPTIONS" and (err := self._auth(req, lan)):
-                    self.reply(req, writer, 401, oai_error(err, "authentication_error", "invalid_api_key"),
-                               extra=['WWW-Authenticate: Bearer realm="ik-local-ai"'])
+                if refused := self._gate(req, lan):          # before the body: strangers can't fill the memory
+                    code, body, extra = refused
+                    if lan:
+                        await asyncio.sleep(LAN_REFUSE_DELAY_S)
+                    self.reply(req, writer, code, body, extra=extra)
+                    await linger(reader, writer)
                     return
+                if pending:
+                    self._lan_pending -= 1
+                    pending = False
+                if req.method != "OPTIONS":
+                    await read_body(req, reader, writer)
+            except BadRequest as exc:
+                req = req or Request("GET", "/", [], b"")
+                self.reply(req, writer, exc.code, oai_error(exc.message))
+                await linger(reader, writer)
+                return
+            try:
                 await self._dispatch(req, writer)
+            except (RecursionError, TypeError, AttributeError, KeyError) as exc:
+                # a field of the wrong type, or nested too deeply
+                if req.answered:
+                    raise
+                self.reply(req, writer, 400, oai_error(f"malformed request ({type(exc).__name__})"))
         except asyncio.CancelledError:
             pass
-        except (ConnectionError, OSError, asyncio.IncompleteReadError, ValueError):
+        except (ConnectionError, OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError,
+                ValueError):
             pass
         finally:
+            if pending:
+                self._lan_pending -= 1
             try:
                 await writer.drain()
             except (ConnectionError, OSError):
                 pass
             writer.close()
 
+    def _gate(self, req: Request, lan: bool) -> tuple[int, dict, list[str]] | None:
+        """None when the request may pass, else the refusal: a browser page from elsewhere, no valid key
+        (always needed from the network), or a foreign host name (DNS rebinding) without one."""
+        origin = req.header("origin")
+        if origin and not req.cors():
+            return 403, oai_error(f"origin {_printable(origin)} is not allowed (local pages only)", "permission_error"), []
+        if req.method == "OPTIONS":
+            return None
+        if err := self._auth(req, lan):
+            return 401, oai_error(err, "authentication_error", "invalid_api_key"), ['WWW-Authenticate: Bearer realm="ik-local-ai"']
+        if not lan and not self.require_key_local and not local_host(req.header("host")):
+            ks = security.store()
+            if not ks.check(ks.presented(req.header)):
+                return 403, oai_error(f"host name {_printable(req.header('host'))} is not allowed without an API key; "
+                                      "use 127.0.0.1 or localhost", "permission_error"), []
+        return None
+
     def _auth(self, req: Request, lan: bool) -> str | None:
         """None when the request may pass. Keys: always from the network, here only when required."""
         if not lan and not self.require_key_local:
             return None
-        if not lan and secrets.compare_digest(req.header(INTERNAL_HEADER.lower()) or "-", SELF_ID):
+        if not lan and secrets.compare_digest(req.header(INTERNAL_HEADER.lower()).encode(), SELF_ID.encode()):
             return None
         ks = security.store()
         if ks.check(ks.presented(req.header)):
             return None
         ks.failures += 1
-        ks.last_failure = f"{time.strftime('%H:%M:%S')} {'network' if lan else 'this computer'} {req.method} {req.path}"
+        ks.last_failure = (f"{time.strftime('%H:%M:%S')} {'network' if lan else 'this computer'} "
+                           f"{_printable(req.method, 10)} {_printable(req.path)}")
         if not ks.keys:
             return "this provider requires an API key, and none exists yet (ik-local-ai-cli provider key new NAME)"
         return ("missing or invalid API key: send it as 'Authorization: Bearer <key>' "
@@ -960,11 +1021,6 @@ class ProviderRouter:
         method, path = req.method, req.path
         if TRACE_FILE:
             self._trace(req)
-        origin = req.header("origin")
-        if origin and not req.cors():
-            self.reply(req, writer, 403, oai_error(f"origin {origin} is not allowed (local pages only)",
-                                                   "permission_error"))
-            return
         if method == "OPTIONS":
             allow = req.header("access-control-request-headers") or "Authorization, Content-Type"
             self.reply(req, writer, 204, extra=["Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS, HEAD",
@@ -1005,7 +1061,7 @@ class ProviderRouter:
             await self.route_openai(req, writer, path, data)
             return
         cur, phase, host, port = self.current()
-        if not path.startswith(PASSIVE_PREFIXES):
+        if not PASSIVE_PATH.fullmatch(path):
             self.reply(req, writer, 404, oai_error(f"unknown endpoint {method} {path}", code="unknown_endpoint"))
             return
         if phase != "ready":
@@ -1144,6 +1200,7 @@ class ProviderRouter:
             self.reply(req, writer, 502, oai_error(f"{OWNER}: engine not reachable: {exc}", "server_error"))
             return
         started = False
+        req.answered = True               # from here on this function answers
 
         async def broken(why: str, code: int) -> None:
             """End the reply with an error the client can see (a cut stream looks like a finished one)."""

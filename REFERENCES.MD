@@ -421,3 +421,11 @@ Muse Glimmer 1.5 on xe-serve 0.17.1, 256K preset, Arc Pro B60 — 2026-12-19
 - After 8 minutes of normal use every reply was noise until the engine was restarted 2 hours later: 4,864 of
   16,354 characters were U+FFFD (30 %). `/health` stayed ok, nothing was logged, and a fresh 152-token
   request returned only U+FFFD. Cause unknown. The reply checks look for this pattern.
+
+### osv
+OSV vulnerability database and API — https://google.github.io/osv.dev/api/ — accessed 2026-12-21
+- `POST /v1/querybatch` with package names and versions; used by `tools/deps.py`.
+
+### python-eol
+Python release and support dates — https://endoflife.date/python — accessed 2026-12-21
+- 3.14 gets security fixes until 2030-10-31; 3.15 until 2031-10-31.

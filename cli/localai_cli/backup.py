@@ -99,7 +99,7 @@ def inspect(src: Path) -> dict:
 
 def _safe(name: str) -> bool:
     p = Path(name)
-    return not p.is_absolute() and ".." not in p.parts and name.split("/")[0] in ("config", "legacy-custom", "data")
+    return p.name != "provider-keys.json" and not p.is_absolute() and ".." not in p.parts and name.split("/")[0] in ("config", "legacy-custom", "data")
 
 
 def _target(name: str) -> Path | None:
@@ -143,13 +143,31 @@ def import_(src: Path, paths: bool = False, source: str = "ui") -> ImportResult:
                 continue
             dest.parent.mkdir(parents=True, exist_ok=True)
             tmp = dest.with_name(dest.name + ".tmp")
-            tmp.write_bytes(z.read(name))
+            raw = z.read(name)
+            if name == "config/settings.json":        # a file from elsewhere can't open this computer to the network
+                raw = _keep_network(raw)
+                res.skipped.append("network access and key settings (kept as they are here)")
+            tmp.write_bytes(raw)
             tmp.replace(dest)
             res.restored.append(name)
     activity.record("import", src.name, path=src, source=source,
                     detail=f"{len(res.restored)} files restored, {len(res.merged_presets)} older presets merged, "
                            f"backup {res.backup.name}")
     return res
+
+
+def _keep_network(raw: bytes) -> bytes:
+    keys = ("lan_enabled", "lan_port", "lan_allow", "require_key_local")
+    try:
+        new = json.loads(raw)
+        new = {k: v for k, v in new.items() if k not in keys}
+    except (ValueError, AttributeError):
+        new = {}
+    try:
+        cur = json.loads((CONFIG_DIR / "settings.json").read_text())
+    except (OSError, ValueError):
+        cur = {}
+    return json.dumps({**new, **{k: cur[k] for k in keys if k in cur}}, indent=1).encode()
 
 
 def _merge_presets(text: str, dest: Path) -> list[str]:

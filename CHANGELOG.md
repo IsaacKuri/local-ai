@@ -42,6 +42,9 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
   changes until you turn it on. Same from the terminal: `ik-local-ai-cli provider key|lan|local-key`.
 
 ### Added
+- `.python-version` (3.14) says which Python the project uses; the installer picks it when it is there and
+  rebuilds its environment after a Python upgrade.
+- `tools/deps.py` and `tools/deps-routine.sh` keep the CLI's dependencies current (docs/DEPENDENCIES.md).
 - Automatic tests (`tests/run.sh`, GitHub Actions): builds, sandbox, rollback, headroom, broken replies, crash
   loops and the UI against a scripted engine; `tests/gpu/run.sh` runs the UI with real engines.
 - `settings headroom|reply-checks|safeguards` and `engine rollback` from the terminal.
@@ -74,6 +77,21 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 - Crash and failure messages name the cause: the engine's most telling error line, plus where
   the full history is (UI, `--headless`, provider errors and failed jobs). A job that raises
   keeps its traceback in the engine log.
+
+### Security
+- **LAN:** a device without a key could make the provider hold a request of any size in memory. The key is
+  now checked before the body is read, bodies are limited to 128 MiB (`IK_MAX_BODY_MB`), and connections
+  that haven't shown a key are limited in number and time.
+- **Websites:** a page open in your browser could use the models through a sandboxed frame (`Origin: null`),
+  through a domain name pointed at 127.0.0.1 (DNS rebinding), or through the engine's own port, which
+  checked nothing. All are refused. Local HTML files opened from disk send `null` too: serve them from
+  `http://localhost`. A foreign host name (a tunnel) works with an API key.
+- With *API key on this computer* on, the engine's own port asks for it too.
+- The network could reach engine endpoints that aren't offered, through `/v1/responses/../`.
+- Your API keys are no longer passed on to the engine.
+- Importing a settings file can't turn on LAN access or add API keys, and its *Allowed devices* text can no
+  longer run commands in the Windows administrator step.
+- Python packages install from lock files, checked by sha256; GitHub Actions are pinned to commits.
 
 ### Fixed
 - Stopping an engine at the moment it ended by itself raised an error and left its port taken.

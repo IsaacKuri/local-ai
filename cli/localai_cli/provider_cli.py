@@ -125,6 +125,8 @@ def _run(a) -> int:
         raise ValueError("LAN access goes through Windows and needs WSL; not available on native Linux yet")
     if a.sub == "setup":
         if a.allow:
+            if err := lanwin.valid_allow(a.allow):
+                raise ValueError(err)
             s.lan_allow = a.allow
             s.save()
         print("Windows asks for administrator rights now (check the taskbar if no prompt appears)…", file=sys.stderr)

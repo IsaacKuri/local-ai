@@ -17,17 +17,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.14"]   # 3.11 is the oldest install.sh accepts
+        python: ["", "3.11", "3.15"]   # "" = .python-version; 3.11 is the oldest install.sh accepts; 3.15 comes next
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
+          python-version-file: .python-version
       - name: Build sandbox (bubblewrap needs user namespaces, which Ubuntu restricts)
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q bubblewrap shellcheck iproute2
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Python packages
-        run: pip install -q -r cli/requirements.txt -r tests/requirements.txt
+        run: pip install -q --require-hashes --only-binary :all: -r tests/requirements.lock
       - name: Tests
         run: PYTHON="$(command -v python)" ./tests/run.sh -rs

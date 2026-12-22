@@ -7,7 +7,9 @@ freed) while the proxy keeps the port open; the next real request starts the
 engine again, waits until it is ready and is then forwarded unchanged. Health
 and metrics polls are answered with 503 while unloaded and never wake it.
 
-The proxy is a plain byte pipe, so streaming (SSE) and keep-alive work as-is.
+The proxy reads the request head, refuses other websites' pages (Origin, Host) and requests
+without a key when this computer needs one, then pipes bytes, so streaming (SSE) works
+as-is. One request per connection: a second one would pass unchecked.
 It only exists while the GUI runs (the server is bound to the GUI anyway).
 """
 from __future__ import annotations
@@ -20,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from .config import CONFIG_DIR
+from .httpio import Request, local_host, local_origin, parse_head
 
 SETTINGS_FILE = CONFIG_DIR / "settings.json"
 
@@ -113,9 +116,11 @@ class WakeProxy:
     """
 
     def __init__(self, host: str, port: int, backend_port: int, is_ready: Callable[[], bool],
-                 wake: Callable[[], str | None], on_activity: Callable[[], None]) -> None:
+                 wake: Callable[[], str | None], on_activity: Callable[[], None],
+                 key_ok: Callable[[Request], bool] = lambda req: True) -> None:
         self.host, self.port, self.backend_port = host, port, backend_port
         self.is_ready, self.wake, self.on_activity = is_ready, wake, on_activity
+        self.key_ok = key_ok        # may this request pass without / with the key it carries?
         self.connections = 0
         self.waiting = 0            # requests held while the model loads
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -176,12 +181,29 @@ class WakeProxy:
         backend_w: asyncio.StreamWriter | None = None
         try:
             try:
-                head = await asyncio.wait_for(reader.readuntil(b"\r\n"), 60)
+                req = parse_head(await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 60))
             except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError, ConnectionError):
                 return
-            parts = head.split()
-            path = parts[1].decode(errors="replace").split("?", 1)[0] if len(parts) >= 2 else ""
+            if not req:
+                return
+            path = req.target.split("?", 1)[0]
             passive = path in PASSIVE_PATHS or path.startswith("/metrics")
+            origin = req.header("origin")
+            if (origin and not local_origin(origin)) or not local_host(req.header("host")):
+                writer.write(_http_response("403 Forbidden", {"error": {
+                    "message": "local-ai: only this computer's own pages and programs may use the engine port",
+                    "type": "permission_error"}}))
+                await writer.drain()
+                return
+            if not passive and req.method != "OPTIONS" and not self.key_ok(req):
+                writer.write(_http_response("401 Unauthorized", {"error": {
+                    "message": "local-ai: this computer requires an API key (Authorization: Bearer <key>)",
+                    "type": "authentication_error"}}))
+                await writer.drain()
+                return
+            head = "\r\n".join([f"{req.method} {req.target} HTTP/1.1",
+                                *(f"{k}: {v}" for k, v in req.headers if k.lower() not in ("connection", "keep-alive")),
+                                "Connection: close", "", ""]).encode("latin-1")
             if not passive:
                 self.on_activity()
             if not self.is_ready():

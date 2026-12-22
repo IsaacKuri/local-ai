@@ -183,8 +183,15 @@ def _pip_install(log) -> bool:
     if not py.exists():
         log(f"{py} missing: run ./install.sh")
         return False
-    r = subprocess.run([str(py), "-m", "pip", "install", "--quiet", "-r", str(CLI_DIR / "requirements.txt")])
-    return r.returncode == 0
+    lock = CLI_DIR / "requirements.lock"
+    what = ["--require-hashes", "--only-binary", ":all:", "-r", str(lock)] if lock.exists() \
+        else ["-r", str(CLI_DIR / "requirements.txt")]          # a rollback to a version without lock file
+    return subprocess.run([str(py), "-m", "pip", "install", "--quiet", *what]).returncode == 0
+
+
+def _requirements(ref: str) -> list[str]:
+    return [_git("rev-parse", "--verify", "--quiet", f"{ref}:cli/{f}").stdout.strip()
+            for f in ("requirements.txt", "requirements.lock")]
 
 
 def _imports_ok() -> bool:
@@ -211,11 +218,11 @@ def _switch(target: Version, force: bool, log) -> str | None:
         return f"no release {target.tag} here (fetch first, or check the version)"
     before_ref = _git("rev-parse", "HEAD").stdout.strip()
     before_ver = code_version()
-    req_before = _git("rev-parse", f"{before_ref}:cli/requirements.txt").stdout.strip()
+    req_before = _requirements(before_ref)
     r = _git("checkout", "--quiet", "--detach", target.tag)
     if r.returncode:
         return f"git checkout {target.tag} failed: {r.stderr.strip()[:300]}"
-    req_after = _git("rev-parse", "HEAD:cli/requirements.txt").stdout.strip()
+    req_after = _requirements("HEAD")
     ok = True
     if req_after != req_before:
         log("Python requirements changed: installing them")

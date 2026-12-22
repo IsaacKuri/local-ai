@@ -295,7 +295,7 @@ class NetworkMixin:
                 self.push_screen(InputScreen("Allowed devices", "IPv4 addresses or ranges, comma-separated "
                                              "(e.g. 192.168.1.20,192.168.1.21 or 192.168.1.0/24)",
                                              value="" if self.settings.lan_allow == "LocalSubnet" else self.settings.lan_allow,
-                                             validate=_valid_allow), lambda v: v and self._net_set_allow(v))
+                                             validate=lanwin.valid_allow), lambda v: v and self._net_set_allow(v))
         self.push_screen(ConfirmScreen("Allowed devices", Text(f"Now: {self._allow_label()}"),
                                        [("subnet", "Your subnet (any device on this network)", ""),
                                         ("list", "Only these addresses…", ""), ("cancel", "Cancel", "")]), chosen)
@@ -367,21 +367,3 @@ class NetworkMixin:
         self.net_apply()
         self.notify("Apps on this computer now need an API key too." if self.settings.require_key_local
                     else "Apps on this computer no longer need a key.")
-
-
-def _valid_allow(text: str) -> str | None:
-    import ipaddress
-    parts = [p.strip() for p in text.split(",") if p.strip()]
-    if not parts:
-        return "give at least one address"
-    for p in parts:
-        try:
-            if "-" in p:
-                a, b = p.split("-", 1)
-                ipaddress.IPv4Address(a.strip())
-                ipaddress.IPv4Address(b.strip())
-            else:
-                ipaddress.IPv4Network(p, strict=False)
-        except ValueError:
-            return f"'{p}' is not an IPv4 address, range or subnet"
-    return None

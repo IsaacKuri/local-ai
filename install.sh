@@ -32,7 +32,6 @@ CMD_NAME="ik-local-ai-cli"
 CMD_LINK="$HOME/.local/bin/$CMD_NAME"
 OLD_LINK="$HOME/.local/bin/local-ai"
 DEV_VENV="$REPO_ROOT/.venv-dev"
-PRE_COMMIT_VER="${PRE_COMMIT_VER:-4.7.0}"
 CORE_PKGS=(python3 python3-venv git curl tmux iproute2 ca-certificates)
 RC_BEGIN="# >>> ik-local-ai-cli >>>"
 RC_END="# <<< ik-local-ai-cli <<<"
@@ -200,18 +199,37 @@ step_packages() {
   else
     log "All present: ${CORE_PKGS[*]}"
   fi
-  python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' \
-    || die "Python >= 3.11 required (tomllib); found $(python3 -V)"
+  local py; py="$(_python)"
+  log "Python: $("$py" -V 2>&1 | cut -d' ' -f2) ($py); the project uses $(cat "$REPO_ROOT/.python-version")"
   echo "GPU runtimes, compilers and build tools are installed per engine from the CLI."
+}
+
+# The Python of .python-version when it is installed, else the system's (>= 3.11, for tomllib).
+# Each one is run first: a pyenv shim exists even when that version isn't installed.
+_python() {
+  local c
+  for c in "python$(cat "$REPO_ROOT/.python-version")" /usr/bin/python3 python3; do
+    if "$c" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then command -v "$c"; return; fi
+  done
+  die "Python >= 3.11 required; found $(python3 -V 2>&1)"
+}
+
+# _venv DIR LOCKFILE: exactly the locked packages, checked by sha256, wheels only (no setup code runs).
+_venv() {
+  local py want have clear=(); py="$(_python)"
+  want="$("$py" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+  have="$("$1/bin/python" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || true)"
+  [[ -d "$1" && "$have" != "$want" ]] && clear=(--clear)       # built by another Python: its packages don't fit
+  log "Creating $1 (Python $want)"
+  "$py" -m venv "${clear[@]}" "$1"
+  "$1/bin/pip" install --quiet --upgrade pip
+  log "Installing $(grep -c '==' "$2") packages from ${2#"$REPO_ROOT/"}"
+  "$1/bin/pip" install --quiet --require-hashes --only-binary :all: -r "$2"
 }
 
 step_venv() {
   step "5/8  Python environment"
-  log "Creating $CLI_VENV"
-  python3 -m venv "$CLI_VENV"
-  "$CLI_VENV/bin/pip" install --quiet --upgrade pip
-  log "Installing $(grep -v '^#' "$CLI_DIR/requirements.txt" | tr '\n' ' ')"
-  "$CLI_VENV/bin/pip" install --quiet -r "$CLI_DIR/requirements.txt"
+  _venv "$CLI_VENV" "$CLI_DIR/requirements.lock"
   "$CLI_VENV/bin/python" -c 'import textual, textual_plotext' || die "Python packages failed to import"
 }
 
@@ -245,10 +263,7 @@ cmd_dev() {
   not_root
   command -v git >/dev/null || die "git missing"
   git -C "$REPO_ROOT" rev-parse --git-dir >/dev/null 2>&1 || die "$REPO_ROOT is not a git clone"
-  log "Creating $DEV_VENV with pre-commit $PRE_COMMIT_VER"
-  python3 -m venv "$DEV_VENV"
-  "$DEV_VENV/bin/pip" install --quiet --upgrade pip
-  "$DEV_VENV/bin/pip" install --quiet "pre-commit==$PRE_COMMIT_VER" -r "$CLI_DIR/requirements.txt" -r "$REPO_ROOT/tests/requirements.txt"
+  _venv "$DEV_VENV" "$REPO_ROOT/tests/requirements.lock"
   (cd "$REPO_ROOT" && "$DEV_VENV/bin/pre-commit" install)
   log "Preparing hook environments (first run downloads and builds gitleaks)"
   (cd "$REPO_ROOT" && "$DEV_VENV/bin/pre-commit" install-hooks)

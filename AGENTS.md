@@ -43,6 +43,8 @@ This repository is public. Follow these rules for every change:
   `./install.sh status`.
 - **Commits:** commit only when the owner asks; push only when explicitly asked.
 - **Servers bind to 127.0.0.1 only.**
+- **Dependencies:** follow `docs/DEPENDENCIES.md`. Change versions with `tools/deps.py`,
+  never by editing a lock file.
 
 ## Where code goes
 

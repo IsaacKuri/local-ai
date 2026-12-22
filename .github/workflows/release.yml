@@ -13,7 +13,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check the tag, version files and changelog agree
         run: python3 tools/release.py check "${GITHUB_REF_NAME#v}"
       - name: Release notes

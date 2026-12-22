@@ -109,6 +109,14 @@ class ServerState:
         return f"http://{self.host}:{port}/v1" if port else ""
 
 
+def _key_ok(req) -> bool:
+    """The engine's own port follows the "key on this computer" setting too."""
+    from . import lanwin, security
+    from .idle import Settings
+    ks = security.store()
+    return not lanwin.effective(Settings.load())[1] or bool(ks.check(ks.presented(req.header)))
+
+
 class ServerManager:
     def __init__(self, ctx: Context):
         self.ctx = ctx
@@ -248,7 +256,7 @@ class ServerManager:
             if port_pid(public):
                 return f"port {public} is busy"
             proxy = WakeProxy(host, public, backend, is_ready=lambda: self.state.phase == "ready",
-                              wake=lambda: self.wake_cb(), on_activity=self.touch)
+                              wake=lambda: self.wake_cb(), on_activity=self.touch, key_ok=_key_ok)
             err = proxy.start()
             if err:
                 return err
