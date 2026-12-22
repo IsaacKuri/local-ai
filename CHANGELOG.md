@@ -104,6 +104,7 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 - Free disk space under WSL counts what the Windows drive has left. Linux reported up to 1 TB free, so a large
   download could fill the drive.
 - xe-serve: `DSPARK=0` turns drafting off for models that draft by default.
+- xe-serve works on native Linux again: its helper stopped without a message outside WSL.
 - Stopping an engine at the moment it ended by itself raised an error and left its port taken.
 - A failed or repeated install no longer replaces the version you can roll back to.
 - A first llama.cpp install from source failed because git doesn't clone into a folder with files.

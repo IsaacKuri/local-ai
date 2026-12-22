@@ -66,3 +66,12 @@ def test_no_user_paths_in_the_repo():
 def test_python_files_parse():
     for f in subprocess.run(["git", "-C", REPO, "ls-files", "*.py"], capture_output=True, text=True).stdout.split():
         ast.parse((REPO / f).read_text(), f)
+
+
+def test_workflow_commands_are_valid_yaml():
+    """An unquoted one-line value can't contain ': ' or ' #': GitHub then rejects the whole workflow."""
+    import re
+    for f in sorted((REPO / ".github/workflows").glob("*.yml")):
+        for n, line in enumerate(f.read_text().splitlines(), 1):
+            m = re.match(r"\s*(?:- )?(?:run|name|if): (?![|>\"'])(.*)", line)
+            assert not m or not re.search(r": | #|:$", m[1]), f"{f.name}:{n}: quote it or use a block (run: |)"

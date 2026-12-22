@@ -94,7 +94,7 @@ EXTRA_ARGS="${EXTRA_ARGS:-}"       # anything else, passed through verbatim
 # keep it below 4096 (the stateful-addressing limit). Default under WSL: 3584, since every model's
 # KV/weight buffers outgrow 1 GiB at long contexts (Qwen3.8-27B at 100K: one 2.37 GiB buffer).
 # Empty = driver default; native Linux reports the real limit.
-MAX_ALLOC_MB="${MAX_ALLOC_MB-$(is_wsl && echo 3584)}"
+MAX_ALLOC_MB="${MAX_ALLOC_MB-$(if is_wsl; then echo 3584; fi)}"
 if [[ -n "$MAX_ALLOC_MB" ]]; then
   export NEOReadDebugKeys=1 OverrideMaxMemAllocSizeMb="$MAX_ALLOC_MB"
 fi
