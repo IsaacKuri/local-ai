@@ -30,8 +30,9 @@ def pytest_unconfigure(config):
 def home(monkeypatch):
     """A clean machine: one 24 GiB test card, one downloaded model, no engine installed."""
     for d in BASE.iterdir():
-        shutil.rmtree(d) if d.is_dir() else d.unlink()
-    shutil.copytree(REPO / "tests/fake-engines", BASE / "engines")
+        # an engine of the previous test can still write its last log line: don't trip over it
+        shutil.rmtree(d, ignore_errors=True) if d.is_dir() else d.unlink()
+    shutil.copytree(REPO / "tests/fake-engines", BASE / "engines", dirs_exist_ok=True)
     cfg = BASE / "config"
     (cfg / "cards").mkdir(parents=True)
     (BASE / "data").mkdir()
