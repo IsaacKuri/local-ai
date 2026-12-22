@@ -265,6 +265,7 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
         self._start_provider()
         self.set_interval(1.0, self.tick)
         self.refresh_engines(releases=True)
+        self.check_wsl_disk()
         for w in self.ctx.warnings:
             self.notify(w, severity="warning", timeout=10)
         if not self.ctx.cfg.exists:
@@ -415,6 +416,7 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
         self._provider_scan_at = 0.0
         self.manager.clear_cache()
         self.refresh_engines(releases=False)
+        self.check_wsl_disk()
         self.storage = None
         scr = self.screen if isinstance(self.screen, MainScreen) else None
         view = scr.query_one("#content", ContentSwitcher).current if scr else ""

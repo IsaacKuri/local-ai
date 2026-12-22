@@ -145,6 +145,12 @@ def run(args) -> int:
         + (f" · engine {ctx.engines[preset.engine].name} · preset {preset.id} ({preset.name})" if preset else ""))
     say(f"auto-unload: {'off' if not idle else 'after ' + fmt_minutes(idle) + ' without requests'}")
 
+    def tell_wsl_disk() -> None:
+        from .diskspace import wsl_disk
+        if (d := wsl_disk()) and d.excessive:
+            say(f"note: {d.summary}; `ik-local-ai-cli settings disk` shows how")
+    threading.Thread(target=tell_wsl_disk, daemon=True).start()      # asks Windows, which can take seconds
+
     router = None
     port = ctx.cfg.provider_port
     if port:

@@ -13,7 +13,7 @@ from textual import work
 from textual.binding import Binding
 from textual.widgets import DataTable, Static
 
-from . import activity
+from . import activity, diskspace
 from . import models as mdl
 from . import modelsetup as ms
 from .screens import ConfirmScreen
@@ -30,7 +30,11 @@ class StorageTable(DataTable):
         Binding("space", "mark", "Mark"),
         Binding("a", "toggle_all", "All / downloaded"),
         Binding("v", "verify", "Verify", show=False),
+        Binding("w", "wsl_disk", "WSL disk", show=False),
     ]
+
+    def action_wsl_disk(self) -> None:
+        self.app.show_wsl_disk()
 
     def action_delete(self) -> None:
         self.app.storage_delete()
@@ -54,6 +58,7 @@ class StorageMixin:
         self.storage_marked: set[str] = set()
         self.storage_rows: list[StorageItem] = []
         self._storage_at = 0.0
+        self._wsl_told = 0                 # bytes of unused space in WSL's disk the user was last told about
 
     # ------------------------------------------------------------- scan --
     def refresh_storage(self, force: bool = False) -> None:
@@ -105,6 +110,10 @@ class StorageMixin:
         s.append(f"   ·   engines {human(engines)}\n")
         for m, (tot, used, free) in rep.disks.items():
             s.append(f"Disk {m}: {human(free)} free of {human(tot)} ({used / tot * 100:.0f}% used)\n", style="dim")
+        if rep.wsl and rep.wsl.excessive:
+            s.append(f"⚠ {rep.wsl.summary}. ", style="yellow")
+            s.append("w", style="bold")
+            s.append(" how to\n", style="dim")
         s.append("Enter", style="bold")
         s.append(" actions · ", style="dim")
         s.append("d", style="bold")
@@ -264,7 +273,34 @@ class StorageMixin:
             out.append(("delete_marked", f"Delete the {len(marked)} marked ({human(sum(i.size or 0 for i in marked))})  (d)",
                         "red"))
         out.append(("toggle_all", ("Hide" if self.storage_show_all else "Show") + " models that aren't downloaded  (a)", ""))
+        if self.storage and self.storage.wsl and self.storage.wsl.excessive:
+            out.append(("wsl_disk", f"Give {human(self.storage.wsl.slack)} back to Windows: how to…  (w)", "yellow"))
         return out
+
+    # ------------------------------------------------- WSL's disk file --
+    @work(thread=True, exclusive=True, group="wsl-disk")
+    def check_wsl_disk(self) -> None:
+        """Tell the user when WSL's disk file holds much more than it needs; again only when it grew further."""
+        d = diskspace.wsl_disk()
+        if not d or not d.excessive:
+            self._wsl_told = 0
+        elif d.slack > self._wsl_told + 25 * diskspace.GIB:
+            self._wsl_told = d.slack
+            self._on_ui(self.notify, f"{d.summary}. How to: Models & storage → w", title="WSL disk", severity="warning",
+                        timeout=20)
+
+    def show_wsl_disk(self) -> None:
+        d = diskspace.wsl_disk()
+        if not d:
+            self.notify("This isn't WSL, or its disk file can't be read from here: nothing to shrink")
+            return
+
+        def done(r: str | None) -> None:
+            if r == "copy":
+                self.copy_to_clipboard(d.commands)
+                self.notify("Commands copied. Quit this program, then paste them in PowerShell", timeout=12)
+        self.push_screen(ConfirmScreen("Give disk space back to Windows", diskspace.shrink_help(d),
+                                       [("close", "Close", "bold"), ("copy", "Copy the commands", "")], wide=True), done)
 
     def _storage_action(self, it: StorageItem, action: str | None) -> None:
         if action == "mark":
@@ -273,6 +309,8 @@ class StorageMixin:
             self.storage_delete()
         elif action == "toggle_all":
             self.storage_toggle_all()
+        elif action == "wsl_disk":
+            self.show_wsl_disk()
         elif action == "delete":
             self._confirm_delete([it])
         elif action in ("download", "verify") and it.eng and it.model:

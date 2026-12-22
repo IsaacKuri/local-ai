@@ -49,6 +49,10 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
   changes until you turn it on. Same from the terminal: `ik-local-ai-cli provider key|lan|local-key`.
 
 ### Added
+- WSL: the CLI says when WSL's disk file could give a lot of space back to Windows, which doesn't happen by itself after
+  deleting models, and shows the commands with what to know first (*Models & storage → w*, `settings disk`).
+- WSL: free disk space also counts the space Linux can reuse inside its disk file.
+- `scratch/`: a git-ignored folder for temporary work on this project.
 - `.python-version` (3.14) says which Python the project uses; the installer picks it when it is there and
   rebuilds its environment after a Python upgrade.
 - `tools/deps.py` and `tools/deps-routine.sh` keep the CLI's dependencies current (docs/DEPENDENCIES.md).

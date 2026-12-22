@@ -14,3 +14,6 @@ engines/*/gpu-profiles/*/_custom.toml
 *.pem
 *.key
 hosts.yml
+# temporary work: test scripts, trial builds, checkouts
+/scratch/*
+!/scratch/README.md

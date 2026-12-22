@@ -158,6 +158,18 @@ WSL issue #12634, Level Zero over `/dev/dxg`, no Intel Vulkan driver — https:/
 - Used for: using Level Zero/SYCL instead of Vulkan on WSL.
 - Cited in: `wsl-settings.MD`.
 
+### wsl-compact
+WSL 2.9.8 release notes, manual VHDX compaction (`wsl --manage <distro> --compact`) — https://github.com/microsoft/WSL/releases/tag/2.9.8
+- Referenced: 2026-12-22 · Checked: 2026-12-22
+- Used for: giving unused space in WSL's disk file back to Windows.
+- Cited in: `wsl-settings.MD`, `cli/localai_cli/diskspace.py`.
+
+### wsl-sparse
+WSL issue #13075, "Sparse VHD support is currently disabled due to potential data corruption" — https://github.com/microsoft/WSL/issues/13075
+- Referenced: 2026-12-22 · Checked: 2026-12-22
+- Used for: advising against sparse mode.
+- Cited in: `wsl-settings.MD`.
+
 ### compute-runtime-1078
 intel/compute-runtime issue #1078 — https://github.com/intel/compute-runtime/issues/1078
 - Referenced: 2026-12-12 · Checked: 2026-12-16
@@ -363,6 +375,11 @@ oneAPI apt upgrades and the llama.cpp SYCL build, Arc Pro B60, WSL2 — 2026-12-
 - A binary built with 2026.2.1 also runs on the 2026.3 runtime and MKL alone (Gemma-4 E4B, 6/6 tests):
   both ship `libsycl.so.9`.
 - Used in: `lib/deps.sh`, `lib/common.sh`, `engines/llama-cpp/helpers/engine.sh`.
+
+### m-wsl-compact
+WSL disk file before and after compacting, WSL 3.0.5, Ubuntu, NVMe — 2026-12-22
+- After deleting about 400 GiB of models: file 567 GiB, 157 GiB used in Linux. `wsl --manage Ubuntu --compact`
+  took 2 min 56 s without administrator rights and left a 160 GiB file; the drive's free space went from 69 to 481 GiB.
 
 ### m-xe-b60-deepseek
 DeepSeek-V4.1-Flash 1214 EXL3 2.5 bpw + FP8 Engram table, xe-serve 0.18.0 with patches/wsl-large-memory.patch, Arc Pro B60 24 GB, 64 GB RAM (52 GB for WSL2), PCIe NVMe — 2026-12-22

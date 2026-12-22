@@ -75,8 +75,42 @@ Notes:
   `\\wsl.localhost\<distro>\...` works, but such writes can reset file modes; run
   `git status` and restore executable bits if scripts stop running.
 - Engine sources and builds live outside the repo, by default in
-  `~/.local/share/ik-local-ai/engines/<id>/src`. Config is in
+  `~/.local/share/ik-local-ai/engines/<id>/`. Config is in
   `~/.config/ik-local-ai/`. Model files and logs are git-ignored.
+
+### Disk space: WSL's disk doesn't shrink by itself
+
+WSL keeps a distribution's files in one file on a Windows drive (`ext4.vhdx`, usually under
+`%LocalAppData%\wsl\`). It grows when you add files. **When you delete models, Linux can reuse the
+space, but Windows doesn't get it back** until you compact the file. Models are large, so this
+adds up: after deleting about 400 GiB here, the file still took 567 GiB with 157 GiB in it.
+Compacting took 3 minutes and left 160 GiB [ref: m-wsl-compact].
+
+`ik-local-ai-cli` compares the two sizes and tells you when Windows could get back 50 GiB or more
+(10 GiB when the Windows drive is over 90 % full). To check yourself: **Models & storage → w**, or
+`ik-local-ai-cli settings disk`.
+
+> **Before you compact**
+> - It stops **everything** in WSL: engines, downloads, other distributions and Docker Desktop.
+>   Save your work and close them first.
+> - Back up what you can't replace (push your commits). Compacting keeps your files, but it
+>   rewrites the disk file.
+> - Don't turn off the PC, start WSL or stop the command while it runs.
+
+In PowerShell on Windows (no administrator needed; your distribution's name is in `wsl -l -v`):
+
+```powershell
+wsl --shutdown
+wsl --manage Ubuntu --compact
+```
+
+- `--compact` needs WSL 2.9.8 or newer [ref: wsl-compact]. If it isn't recognized, run `wsl --update`.
+- "In use" or "not stopped": something started WSL again (often Docker Desktop, an editor or a
+  terminal tab). Close it and start over with `wsl --shutdown`.
+- **Don't switch to sparse mode** (`--set-sparse true`, `sparseVhd=true`) to avoid this. It gives space
+  back automatically, but WSL itself warned of data corruption with it [ref: wsl-sparse].
+- Linux reports up to 1 TB free, whatever the Windows drive has left. The CLI counts what can
+  really be written: the unused space in the file plus what the Windows drive has left.
 
 ## 4. Intel SYCL runtime environment (llama.cpp)
 
@@ -124,7 +158,8 @@ engines/llama-cpp/helpers/engine.sh start     # tmux "ik-llama-cpp", 127.0.0.1:8
   with GPU presets, and shows live graphs, storage and logs. A server started from
   the UI stops when the UI exits. For services, use
   `ik-local-ai-cli --headless --preset <id>`.
-- **Models:** download, verify and delete in Engines → Models.
+- **Models:** download, verify and delete in Engines → Models. After deleting large ones, see
+  [Disk space](#disk-space-wsls-disk-doesnt-shrink-by-itself).
 - **Engines:** uninstall in Engines → Uninstall engine (models are kept).
 - **Dependencies:** remove in Engines → Dependencies → Remove.
 - **The CLI itself:** `./install.sh uninstall` (add `--purge` to also delete
@@ -134,7 +169,8 @@ engines/llama-cpp/helpers/engine.sh start     # tmux "ik-llama-cpp", 127.0.0.1:8
 
 ## Sources
 In [REFERENCES.MD](REFERENCES.MD), with the date each was referenced:
-[wsl-config](REFERENCES.MD#wsl-config), [wsl-12634](REFERENCES.MD#wsl-12634),
+[wsl-config](REFERENCES.MD#wsl-config), [wsl-compact](REFERENCES.MD#wsl-compact),
+[wsl-sparse](REFERENCES.MD#wsl-sparse), [wsl-12634](REFERENCES.MD#wsl-12634),
 [llama-cpp-sycl](REFERENCES.MD#llama-cpp-sycl), [b70-qwen4](REFERENCES.MD#b70-qwen4),
 [compute-runtime-1078](REFERENCES.MD#compute-runtime-1078),
 [intel-llvm-21972](REFERENCES.MD#intel-llvm-21972), [unsloth-qwen4](REFERENCES.MD#unsloth-qwen4).

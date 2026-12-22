@@ -17,6 +17,7 @@
   ik-local-ai-cli settings headroom [--vram GIB] [--ram GIB] [--engine ID]     memory to keep free (auto, off or GiB)
   ik-local-ai-cli settings reply-checks [--noise on|off] [--first MIN] [--stall MIN]    what counts as a broken engine
   ik-local-ai-cli settings safeguards [--on|--off] [--vram-max PCT] [--ram-max PCT]     refuse or stop loads over a limit
+  ik-local-ai-cli settings disk                       WSL: space Windows could get back, and how
 
 Every command takes --json for machine-readable output. Exit code 0 = done, 1 = error, 2 = usage.
 """
@@ -29,7 +30,7 @@ import time
 from dataclasses import asdict
 
 from . import backup, hf, modelsetup as ms
-from . import headroom, health
+from . import diskspace, headroom, health
 from .guard import Safeguards
 from .idle import Settings
 from . import catalog as cat
@@ -197,6 +198,7 @@ def run(argv: list[str]) -> int:
     p.add_argument("--off", action="store_const", const=False, dest="enabled")
     p.add_argument("--vram-max", type=int, metavar="PCT")
     p.add_argument("--ram-max", type=int, metavar="PCT")
+    cmd(sp, "disk", "WSL's disk file: its size, and how to give unused space back to Windows")
     cmd(mp, "guide", "the steps")
     cmd(mp, "engines", "engines and their setup mode")
     p = cmd(mp, "list", "models an engine can set up")
@@ -335,6 +337,16 @@ def _memory_settings(a) -> int:
 def _run(a) -> int:
     if a.group == "settings" and a.cmd in ("headroom", "reply-checks", "safeguards"):
         return _memory_settings(a)
+    if a.group == "settings" and a.cmd == "disk":
+        d = diskspace.wsl_disk()
+        if not d:
+            _out(a, {"wsl": False}, "Not WSL (or its disk file can't be read from here): nothing to shrink.")
+            return 0
+        _out(a, {"wsl": True, "distro": d.distro, "file": str(d.file), "file_bytes": d.file_bytes, "used_bytes": d.used_bytes,
+                 "reclaimable_bytes": d.slack, "excessive": d.excessive, "drive_free_bytes": d.drive_free,
+                 "warnings": diskspace.WARNINGS, "commands": d.commands.splitlines()},
+             diskspace.shrink_help(d) if d.slack >= diskspace.SLACK_LOW_GIB * diskspace.GIB else d.summary + ". Nothing to do.")
+        return 0
     if a.group == "settings":
         if a.cmd == "export":
             path, n = backup.export(a.path, source="cli")

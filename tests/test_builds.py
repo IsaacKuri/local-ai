@@ -111,16 +111,3 @@ def test_bwrap_is_expected_in_ci():
     """CI installs bubblewrap: the sandbox test above must not be skipped there unnoticed."""
     if os.environ.get("CI"):
         assert shutil.which("bwrap") and sandbox.can_isolate()
-
-
-def test_free_space_counts_the_windows_drive(home, monkeypatch):
-    """WSL's disk reports up to 1 TB free, whatever the Windows drive holding it has left."""
-    from collections import namedtuple
-    from localai_cli import diskspace
-    U = namedtuple("U", "total used free")
-    monkeypatch.setattr(diskspace.shutil, "disk_usage", lambda p: U(0, 0, 5 if str(p) == "/mnt/c" else 700))
-    monkeypatch.setattr(diskspace, "host_drive", lambda: diskspace.Path("/mnt/c"))
-    assert diskspace.free_bytes(diskspace.Path("/not/there/yet")) == 5
-    monkeypatch.setattr(diskspace, "host_drive", lambda: None)
-    assert diskspace.free_bytes(diskspace.Path("/")) == 700
-

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import activity, builds
+from . import diskspace
 from .diskspace import free_bytes
 from . import models as mdl
 from .config import Context, Engine, ModelManifest
@@ -42,6 +43,7 @@ class StorageReport:
     unique_model_bytes: int
     disks: dict[str, tuple[int, int, int]]   # mountpoint -> (total, used, free)
     other_bytes: int = 0
+    wsl: diskspace.WslDisk | None = None     # WSL's disk file, when this is WSL
 
 
 def dir_size(p: Path) -> int | None:
@@ -158,7 +160,8 @@ def collect(ctx: Context) -> StorageReport:
         if m not in disks:
             u = shutil.disk_usage(m)
             disks[m] = (u.total, u.used, free_bytes(Path(m)))
-    return StorageReport(items=items, root=md, unique_model_bytes=unique, disks=disks, other_bytes=other)
+    return StorageReport(items=items, root=md, unique_model_bytes=unique, disks=disks, other_bytes=other,
+                         wsl=diskspace.wsl_disk())
 
 
 def delete_other(ctx: Context, path: Path, source: str = "ui") -> None:

@@ -45,6 +45,10 @@ This repository is public. Follow these rules for every change:
 - **Servers bind to 127.0.0.1 only.**
 - **Dependencies:** follow `docs/DEPENDENCIES.md`. Change versions with `tools/deps.py`,
   never by editing a lock file.
+- **Scratch files:** test scripts, trial builds, engine checkouts and copied configs go in
+  `scratch/<task>/` in this repository (git-ignored), never in the home folder, `~/src` or
+  `~/.cache`. Delete the task's folder when it is done. Don't keep the only copy of anything
+  there.
 
 ## Where code goes
 

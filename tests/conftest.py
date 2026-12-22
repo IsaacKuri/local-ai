@@ -27,7 +27,7 @@ def pytest_unconfigure(config):
 
 
 @pytest.fixture(autouse=True)
-def home():
+def home(monkeypatch):
     """A clean machine: one 24 GiB test card, one downloaded model, no engine installed."""
     for d in BASE.iterdir():
         shutil.rmtree(d) if d.is_dir() else d.unlink()
@@ -42,6 +42,8 @@ def home():
     (cfg / "provider-keys.json").write_text('{"secret": true}')
     (BASE / "models/fake-model").mkdir(parents=True)
     (BASE / "models/fake-model/model.bin").write_bytes(b"x" * (1 << 20))
+    from localai_cli import diskspace
+    monkeypatch.setattr(diskspace, "host_disk", lambda: None)      # the tests' disk isn't the machine's
     return BASE
 
 
