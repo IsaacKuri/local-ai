@@ -27,12 +27,12 @@ notes     = "Optional but recommended: without it llama.cpp builds JIT kernels (
 
 [[dep]]
 id        = "oneapi"
-name      = "Intel oneAPI 2026.2 compiler + MKL + oneDNN (SYCL backend)"
+name      = "Intel oneAPI compiler + MKL + oneDNN (SYCL backend)"
 vendors   = ["intel"]
 archs     = ["*"]
 platforms = ["wsl", "linux"]
 sudo      = true
-notes     = "~5 GB. Pinned release so the SYCL compiler, MKL and oneDNN never mix."
+notes     = "~5 GB. Follows apt: the SYCL compiler, MKL and oneDNN upgrade together. ONEAPI_VER=2026.2 pins a release."
 
 [[dep]]
 id        = "nvidia-driver"

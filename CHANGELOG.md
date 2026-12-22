@@ -59,8 +59,13 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
 ### Fixed
 - llama.cpp (SYCL) failed to build with "icx ... not found in the PATH" after an `apt upgrade` that
-  installed a newer oneAPI runtime without its compiler. The newest complete compiler is used now,
-  and a missing compiler is named with the command that installs it.
+  installed a newer oneAPI runtime without its compiler. Builds now use the newest compiler, MKL and
+  oneDNN that are completely installed, and a missing compiler is named with the command for it.
+- The oneAPI dependency follows apt: compiler, MKL and oneDNN are installed unversioned and upgrade
+  together (before, the compiler was pinned to 2026.2 while other parts moved). Existing installs
+  keep working; Dependencies → Intel oneAPI → Reinstall switches them. `ONEAPI_VER` still pins.
+- llama.cpp: a build after a compiler upgrade no longer reuses object files of the old compiler, and
+  a build whose libraries a system upgrade removed says so and asks for a rebuild.
 - llama.cpp and xe-serve: after a failed build the Engines view showed the version that failed as installed; it
   now shows the version of the binaries that are really there.
 - `tune trial`: the recall (needle) test asks without reasoning, so models that think at length by

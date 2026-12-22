@@ -125,28 +125,18 @@ mmproj_file() {   # Qwen4: own folder, deleted with the model
 }
 vision_on() { [[ "$VISION" != 0 && -n "$(mmproj_file)" && -f "$(mmproj_file)" ]]; }
 
-# newest installed oneAPI compiler that really has icx/icpx, as "2026.2"
-oneapi_compiler() {
-  local d
-  for d in /opt/intel/oneapi/compiler/[0-9]*/; do
-    if [[ -x "$d/bin/icpx" && -x "$d/bin/icx" ]]; then basename "$d"; fi
-  done | sort -V | tail -n 1
-}
-
 load_oneapi() {
-  [[ -f /opt/intel/oneapi/setvars.sh ]] || die "oneAPI not installed (dependency 'oneapi': ik-local-ai-cli -> Engines -> llama-cpp)"
-  # `apt upgrade` can install a newer runtime without its compiler and still move compiler/latest to
-  # it: no icx/icpx on the PATH. Pin the newest complete compiler then (builds and runs alike).
-  local cfg="" ver="" sv=(--force)
-  if [[ ! -x /opt/intel/oneapi/compiler/latest/bin/icpx ]]; then
-    ver="$(oneapi_compiler)"
-    if [[ -n "$ver" ]]; then
-      cfg="$(mktemp --suffix=.txt)"; echo "compiler=$ver" > "$cfg"; sv+=("--config=$cfg")
-    fi
-  fi
+  [[ -f "$IK_ONEAPI_DIR/setvars.sh" ]] || die "oneAPI not installed (dependency 'oneapi': ik-local-ai-cli -> Engines -> llama-cpp)"
+  # Use the newest versions that can build, for builds and runs alike; MKL of the compiler's release
+  # when there is one. `latest` may point at a runtime-only version. ONEAPI_VER=2026.2 forces one.
+  local cfg cc mkl dnn sv=(--force)
+  cc="$(ik_oneapi_pick compiler "${ONEAPI_VER:-}")"; mkl="$(ik_oneapi_pick mkl "$cc")"; dnn="$(ik_oneapi_pick dnnl)"
+  cfg="$(mktemp --suffix=.txt)"
+  { [[ -z "$cc" ]] || echo "compiler=$cc"; [[ -z "$mkl" ]] || echo "mkl=$mkl"; [[ -z "$dnn" ]] || echo "dnnl=$dnn"; } > "$cfg"
+  [[ ! -s "$cfg" ]] || sv+=("--config=$cfg")
   # setvars.sh is not -u safe
-  set +u; source /opt/intel/oneapi/setvars.sh "${sv[@]}" >/dev/null; set -u
-  [[ -z "$cfg" ]] || rm -f "$cfg"
+  set +u; source "$IK_ONEAPI_DIR/setvars.sh" "${sv[@]}" >/dev/null; set -u
+  rm -f "$cfg"
   # Ubuntu's intel-opencl-icd pulls in libze-intel-gpu-legacy1 (Alchemist /
   # Gen12 driver). Under WSL the Level Zero loader loads it too and sycl-ls /
   # llama.cpp segfault. Load only the current driver.
@@ -307,7 +297,8 @@ cmd_install() {
   fi
   if [[ "$BACKEND" == sycl ]]; then
     load_oneapi
-    command -v icpx >/dev/null || die "no oneAPI compiler (icpx) found, only its runtime. Install it: sudo apt install intel-oneapi-compiler-dpcpp-cpp"
+    command -v icpx >/dev/null || die "no oneAPI compiler (icpx) found, only its runtime. Install it: Engines -> llama-cpp -> Dependencies, or: sudo apt install intel-oneapi-compiler-dpcpp-cpp"
+    log "Compiler: $(icpx --version 2>/dev/null | head -n 1)"
   fi
   if [[ ! -d "$LLAMA_DIR/.git" ]]; then
     log "Cloning llama.cpp into $LLAMA_DIR"
@@ -356,6 +347,16 @@ cmd_install() {
   log "Building $BACKEND backend for ${GPU_VENDOR:-?}/${GPU_ARCH:-?} into $BUILD_DIR"
   # Reconfigure from scratch so switching AOT <-> JIT never reuses stale cache
   rm -f "$BUILD_DIR/CMakeCache.txt"
+  # A new compiler (apt upgrade) doesn't make old object files stale for make: drop them, so one
+  # binary never mixes two compilers. The installed programs stay until they are linked again.
+  local cc_id=""
+  case "$BACKEND" in sycl) cc_id="$(icpx --version 2>/dev/null)" ;; hip) cc_id="$(hipcc --version 2>/dev/null)" ;; *) cc_id="$(c++ --version 2>/dev/null)" ;; esac
+  cc_id="$(head -n 1 <<<"$cc_id")"
+  if [[ "$(cat "$BUILD_DIR/.ik-compiler" 2>/dev/null)" != "$cc_id" ]]; then
+    find "$BUILD_DIR" -name '*.o' -type f -delete
+    rm -rf "${BUILD_DIR:?}/CMakeFiles"
+    echo "$cc_id" > "$BUILD_DIR/.ik-compiler"
+  fi
   cmake -S "$LLAMA_DIR" -B "$BUILD_DIR" "${args[@]}"
   cmake --build "$BUILD_DIR" --config Release -j"$(nproc)" --target "${targets[@]}"
   if [[ "$BACKEND" == sycl ]]; then          # a SYCL build without GPU kernels "succeeds" and then segfaults
@@ -451,6 +452,12 @@ cmd_serve() {
   [[ -f "$(model_file)" ]] || die "model missing: $(model_file) (download it from the CLI: Engines -> llama-cpp -> Models)"
   [[ -x "$BUILD_DIR/bin/llama-server" ]] || die "llama-server not installed in $BUILD_DIR; install the engine first"
   runtime_env
+  # a system upgrade can remove libraries this build was linked with (a new oneAPI major release)
+  if [[ "$BACKEND" == sycl ]]; then
+    local gone
+    gone="$(ldd "$BUILD_DIR/bin/llama-server" 2>/dev/null | awk '/not found/ {print $1}' | sort -u | tr '\n' ' ' || true)"
+    [[ -z "$gone" ]] || die "llama.cpp was built with libraries that are gone after a system upgrade: ${gone}- rebuild it: Engines -> llama-cpp -> Versions -> $(cmd_version)"
+  fi
   mapfile -t args < <(server_args)
   log "backend=$BACKEND ${ONEAPI_DEVICE_SELECTOR:+ONEAPI_DEVICE_SELECTOR=$ONEAPI_DEVICE_SELECTOR}${CUDA_VISIBLE_DEVICES:+CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES}${HIP_VISIBLE_DEVICES:+HIP_VISIBLE_DEVICES=$HIP_VISIBLE_DEVICES}${GGML_VK_VISIBLE_DEVICES:+GGML_VK_VISIBLE_DEVICES=$GGML_VK_VISIBLE_DEVICES}  CTX=$CTX  PARALLEL=$PARALLEL  MTP=$MTP  vision=$(vision_on && echo on || echo off)"
   # Vulkan with no device falls back to the CPU without a word: say so (WSL needs Mesa's dozen driver)

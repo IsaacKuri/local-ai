@@ -31,6 +31,30 @@ ik_models_dir() { echo "${MODELS_DIR:-$(ik_conf models_dir "$HOME/models")}"; }
 # ik_engine_src <engine-id> <default>  where the engine's source/build lives
 ik_engine_src() { echo "${ENGINE_SRC:-$(ik_conf src "$2" "engines.$1")}"; }
 
+# Intel oneAPI: what is really installed, not what the package names or the `latest` links say. An apt
+# upgrade can bring a newer runtime of a component without its compiler or headers.
+IK_ONEAPI_DIR="${IK_ONEAPI_DIR:-/opt/intel/oneapi}"
+# ik_oneapi_has <component> <version>  -> 0 if that version can build (not runtime only)
+ik_oneapi_has() {
+  local d="$IK_ONEAPI_DIR/$1/$2"
+  case "$1" in
+    compiler) [[ -x "$d/bin/icx" && -x "$d/bin/icpx" ]] ;;
+    mkl)      [[ -f "$d/include/oneapi/mkl.hpp" && -e "$d/lib/libmkl_sycl_blas.so" && -e "$d/lib/libmkl_core.so" ]] ;;
+    dnnl)     [[ -f "$d/include/oneapi/dnnl/dnnl.hpp" && -e "$d/lib/libdnnl.so" ]] ;;
+    *) return 1 ;;
+  esac
+}
+# ik_oneapi_pick <component> [preferred-version]  newest complete version ("" if none); the preferred
+# one when it is complete
+ik_oneapi_pick() {
+  local d v
+  if [[ -n "${2:-}" ]] && ik_oneapi_has "$1" "$2"; then echo "$2"; return 0; fi
+  for d in "$IK_ONEAPI_DIR/$1"/[0-9]*/; do
+    v="$(basename "$d")"
+    if ik_oneapi_has "$1" "$v"; then echo "$v"; fi
+  done | sort -V | tail -n 1
+}
+
 is_wsl() { grep -qi microsoft /proc/version 2>/dev/null; }
 
 # ik_gpu <field>  field (vendor, arch, pci, name, ...) of the selected GPU in

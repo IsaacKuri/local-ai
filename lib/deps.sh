@@ -5,18 +5,20 @@
 # (id with '-' replaced by '_'). check prints one status line and returns 0
 # when installed. install/remove call sudo themselves: run as your normal user.
 #
-# Versions are pinned so builds are reproducible across machines.
+# Packages are not pinned to a release: `apt upgrade` has to move everything a build needs together.
+# Pinning only some of them (compiler-2026.2 next to an unversioned TBB) let apt bring a newer oneAPI
+# runtime without its compiler, and builds stopped finding icx/icpx.
 
-ONEAPI_VER="${ONEAPI_VER:-2026.2}"   # one release so SYCL/MKL/oneDNN never mix
-ONEDNN_VER="${ONEDNN_VER:-2026.1}"   # the oneDNN that Intel's 2026.2 toolkit ships
+ONEAPI_VER="${ONEAPI_VER:-}"   # e.g. 2026.2: pin compiler + MKL to one release (default: follow apt)
+ONEDNN_VER="${ONEDNN_VER:-}"   # same for oneDNN, which has its own numbering
 ONEAPI_LIST=/etc/apt/sources.list.d/oneAPI.list
 ONEAPI_KEY=/usr/share/keyrings/oneapi-archive-keyring.gpg
 
 BUILD_PKGS=(build-essential cmake git curl libssl-dev)
 INTEL_GPU_PKGS=(ocl-icd-libopencl1 intel-opencl-icd libze1 libze-intel-gpu1 libze-dev clinfo)
 OCLOC_PKGS=(intel-ocloc)   # offline kernel compiler: ahead-of-time GPU kernels for SYCL builds
-ONEAPI_PKGS=("intel-oneapi-compiler-dpcpp-cpp-$ONEAPI_VER" "intel-oneapi-mkl-devel-$ONEAPI_VER"
-             "intel-oneapi-dnnl-devel-$ONEDNN_VER" intel-oneapi-libdpstd-devel intel-oneapi-tbb-devel)
+ONEAPI_PKGS=("intel-oneapi-compiler-dpcpp-cpp${ONEAPI_VER:+-$ONEAPI_VER}" "intel-oneapi-mkl-devel${ONEAPI_VER:+-$ONEAPI_VER}"
+             "intel-oneapi-dnnl-devel${ONEDNN_VER:+-$ONEDNN_VER}" intel-oneapi-libdpstd-devel intel-oneapi-tbb-devel)
 CUDA_PKGS=(nvidia-cuda-toolkit)
 
 not_root() { [[ $EUID -ne 0 ]] || die "run as your normal user (no sudo); the script calls sudo itself"; }
@@ -63,8 +65,16 @@ dep_intel_ocloc_remove()  { apt_purge_installed "${OCLOC_PKGS[@]}"; }
 
 # -------------------------------------------------------------- Intel oneAPI --
 dep_oneapi_check() {
-  _pkgs_check "oneAPI $ONEAPI_VER" "${ONEAPI_PKGS[@]}" || return 1
-  [[ -f /opt/intel/oneapi/setvars.sh ]] || { echo "packages ok but /opt/intel/oneapi/setvars.sh missing"; return 1; }
+  local cc mkl dnn miss="" note=""
+  cc="$(ik_oneapi_pick compiler "$ONEAPI_VER")"; mkl="$(ik_oneapi_pick mkl "$cc")"; dnn="$(ik_oneapi_pick dnnl "$ONEDNN_VER")"
+  [[ -f "$IK_ONEAPI_DIR/setvars.sh" ]] || miss+=" setvars.sh"
+  [[ -n "$cc" ]] || miss+=" compiler(icx/icpx)"
+  [[ -n "$mkl" ]] || miss+=" MKL"
+  [[ -n "$dnn" ]] || miss+=" oneDNN"
+  [[ -z "$miss" ]] || { echo "missing:$miss"; return 1; }
+  # usable, but installed by version: apt upgrades won't move the compiler
+  if [[ -n "$(pkgs_missing "${ONEAPI_PKGS[@]}")" ]]; then note="; doesn't follow apt upgrades: Reinstall to fix"; fi
+  echo "installed (oneAPI $cc, MKL $mkl, oneDNN $dnn$note)"
 }
 dep_oneapi_install() {
   not_root
@@ -76,6 +86,11 @@ dep_oneapi_install() {
   echo "deb [signed-by=$ONEAPI_KEY] https://apt.repos.intel.com/oneapi all main" | sudo tee "$ONEAPI_LIST" >/dev/null
   # Only what llama.cpp's SYCL backend needs, not the ~20 GB full toolkit
   apt_install "${ONEAPI_PKGS[@]}"
+  local old
+  old="$(apt-mark showmanual 2>/dev/null | grep -E '^intel-oneapi-(compiler-dpcpp-cpp|mkl-devel|dnnl-devel)-[0-9]' | tr '\n' ' ' || true)"
+  if [[ -z "$ONEAPI_VER$ONEDNN_VER" && -n "$old" ]]; then
+    log "Packages from the earlier, version-pinned install stay. To free their space: sudo apt-mark auto $old&& sudo apt autoremove"
+  fi
 }
 dep_oneapi_remove() {
   apt_purge_installed 'intel-oneapi-*'

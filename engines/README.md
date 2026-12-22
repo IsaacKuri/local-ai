@@ -52,7 +52,7 @@ Architectures come from `gpu-db/archs.tsv` (e.g. `bmg-g21`, `acm-g10`, `sm_89`,
 ```toml
 [[dep]]
 id        = "oneapi"                 # deps.sh check|install|remove oneapi
-name      = "Intel oneAPI 2026.2 …"
+name      = "Intel oneAPI compiler …"
 vendors   = ["intel"]                # "*" = any
 archs     = ["*"]                    # e.g. ["bmg-g21", "bmg-g31"]
 platforms = ["wsl", "linux"]
@@ -65,7 +65,9 @@ The CLI shows only the entries that apply to the selected GPU and platform.
 `dep_<id>_check|install|remove`; `-` in the id becomes `_` in the function name.
 Shared dependencies (Intel GPU runtime, oneAPI, CUDA toolkit, ROCm, build tools)
 live in `lib/deps.sh`, so two engines that need the same runtime check the same
-thing. Pin versions there.
+thing. Install unversioned packages there, so an `apt upgrade` moves everything a
+build needs together, and let `check` look for the files a build uses (compiler,
+headers), not only package names.
 
 `check` prints one status line and exits 0 when installed.
 

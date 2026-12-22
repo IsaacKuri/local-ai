@@ -352,6 +352,18 @@ xe-serve 0.17.1 capabilities per model, Arc Pro B60 24 GB, WSL2 — 2026-12-19
 - Inkling-2 VRAM: DSpark 64K needs 22.34 GiB, long 96K 22.38 GiB (+1 GiB reserve > 23.33): no start.
   DSpark 48K starts at 21.21 GiB, long 80K at 22.21 GiB.
 
+### m-oneapi-apt-upgrade
+oneAPI apt upgrades and the llama.cpp SYCL build, Arc Pro B60, WSL2 — 2026-12-21
+- `apt upgrade` with the compiler installed as `intel-oneapi-compiler-dpcpp-cpp-2026.2`: oneDNN pulled in the
+  2026.3 compiler *runtime*, `compiler/latest` moved to it, and icx/icpx were no longer on the PATH.
+- The unversioned `intel-oneapi-compiler-dpcpp-cpp`, `-mkl-devel` and `-dnnl-devel` depend on the current
+  release, so apt moves them together (simulated on that system: 30 new packages, none removed).
+- llama.cpp b13594 built with 2026.3.0 (packages unpacked into a sandbox, starting from a 2026.2 build
+  tree): 4 min. Gemma-4 E4B 97 tok/s, Qwen4 42, Qwen3.8-27B 26; all six `tune trial` tests pass.
+- A binary built with 2026.2.1 also runs on the 2026.3 runtime and MKL alone (Gemma-4 E4B, 6/6 tests):
+  both ship `libsycl.so.9`.
+- Used in: `lib/deps.sh`, `lib/common.sh`, `engines/llama-cpp/helpers/engine.sh`.
+
 ### m-xe-b60-presets
 Qwen4-35B-A3B XeBit4.3 and Muse Glimmer 1.5 30B INT4 presets, xe-serve 0.17.1, Arc Pro B60 24 GB, WSL2 — 2026-12-19
 - Method: `ik-local-ai-cli tune trial` on test ports (speed = 4K-token prompt, 256-512 generated tokens,
