@@ -178,7 +178,8 @@ def _fit(eng: Engine, info: modelinfo.ArchInfo | None, file_gib: float, host_gib
     overhead = 0.75 + (info.window_gib(eng.kv_bytes) if info else 0)
     fd = ModelFit(file_gib=round(file_gib, 2), host_gib=round(host_gib, 2), kv_kib_per_token=round(kv, 2),
                   max_context=max_context or (info.context if info else 0), layers=info.layers if info and info.experts else 0,
-                  offload_share=0.9, uses=uses, overhead_est=round(overhead, 2))
+                  offload_share=0.9, uses=uses, overhead_est=round(overhead, 2),
+                  read_gib=round(file_gib, 2) if info and not info.experts else 0)       # dense: all of it
     if known_vram and at_context and kv:          # the engine's own number at its default context
         fd.overhead_est = round(max(0.3, known_vram - file_gib - kv * at_context / 2**20), 2)
     elif known_vram and not kv:                   # no KV data: the engine's plan at its context is all we know
@@ -369,6 +370,8 @@ def manifest_text(c: Candidate, picks: dict[str, str] | None = None) -> str:
                  [f"{_tk(k)} = {_tv(v)}" for k, v in c.defaults.items()]
     lines += ["", "[fit]", f"file_gib         = {_tv(round(gpu, 2))}", f"overhead_gib     = {_tv(fd.overhead_est)}",
               f"host_gib         = {_tv(round(host, 2))}", f"kv_kib_per_token = {_tv(fd.kv_kib_per_token)}"]
+    if fd.read_gib:
+        lines.append(f"read_gib         = {_tv(fd.read_gib)}")
     if fd.max_context:
         lines.append(f"max_context      = {fd.max_context}")
     if fd.layers:

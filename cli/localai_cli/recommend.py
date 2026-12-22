@@ -18,6 +18,7 @@ from __future__ import annotations
 import math
 import os
 import platform
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -77,6 +78,8 @@ class QuantResult:
     estimated: bool                # True = from file sizes; False = this quant was measured
     note: str = ""
     offload_layers: int = 0        # for PARTIAL via CPU offload
+    offload_gib: float = 0         # weights those layers keep in host RAM
+    read_share: float = 0          # share of the weights read for one token (0 = not known)
 
     @property
     def manifest(self) -> str:
@@ -183,7 +186,7 @@ def evaluate(q: QuantFit, fd: ModelFit, eng: Engine, gpu: Gpu, ram_gib: float, m
         if q.host_gib + spill_gib <= ram_budget and n < fd.layers:
             return QuantResult(q, gpu, PARTIAL, base - spill_gib + want * kv, q.host_gib + spill_gib, want, est,
                                f"{spill_gib:.0f} GiB of experts in host RAM ({eng.cpu_offload}={n}): "
-                               "slower decode, mostly limited by RAM bandwidth", offload_layers=n)
+                               "slower decode, mostly limited by RAM bandwidth", offload_layers=n, offload_gib=spill_gib)
     # Partial 2: the weights fit but only a short context does.
     if ctx > 0:
         return QuantResult(q, gpu, PARTIAL, base + ctx * kv, q.host_gib, ctx, est,
@@ -249,10 +252,102 @@ def entries(ctx: Context, sysinfo: System, installed: dict[str, bool] | None = N
                     if q.name not in seen:
                         seen.add(q.name)
                         e.results.append(evaluate(q, fd, eng, gpu, sysinfo.ram_gib, measured=False))
+            if fd and not eng.fit_adaptive:       # an adaptive engine decides itself what stays in VRAM
+                family = max((read_share(m) for m in ms), default=0)
+                for r in e.results:
+                    own = eng.models.get(r.manifest)
+                    r.read_share = (read_share(own) if own else 0) or family
             e.results.sort(key=lambda r: (r.gpu.id, r.quant.file_gib))
             e.uses = _uses(fd, ms, [p for _, p in e.presets])
             out.append(e)
     return out
+
+
+# ------------------------------------------------------------- speed limits --
+def read_share(m: ModelManifest) -> float:
+    """How much of the GPU weights one token reads: all of a dense model, active / total parameters of a MoE."""
+    if m.fit and m.fit.read_gib and m.fit.file_gib:
+        return min(1.0, m.fit.read_gib / m.fit.file_gib)
+    label = re.fullmatch(r"([\d.]+)B-A([\d.]+)B", m.params)
+    return float(label[2]) / float(label[1]) if label else 0.0
+
+
+def speed_limit(r: QuantResult, s) -> float:
+    """Tokens per second that memory speed allows for one chat without drafting (0 = can't tell)."""
+    if r.fit == NONE or not r.read_share or not s or not s.vram_gbs or (r.offload_gib and not s.ram_gbs):
+        return 0.0
+    gb = 2**30 / 1e9
+    t = (r.quant.file_gib - r.offload_gib) * r.read_share * gb / s.vram_gbs
+    if r.offload_gib:
+        t += r.offload_gib * r.read_share * gb / s.ram_gbs
+    return 1 / t if t > 0 else 0.0
+
+
+@dataclass
+class SpeedRow:
+    engine: str
+    model: str
+    quant: str
+    limit_tps: float               # 0 = can't tell
+    measured_tps: float            # the fastest preset measured on this card (0 = none)
+    load_s: float                  # at least this long to read its files from disk
+
+
+def speed_rows(ctx: Context, ents: list[ModelEntry], s) -> list[SpeedRow]:
+    """What the measured speeds mean for each model that fits the selected GPU, fastest first."""
+    out = []
+    for e in ents:
+        rs = [r for r in e.results if r.gpu is ctx.gpu or (ctx.gpu and r.gpu.id == ctx.gpu.id)]
+        rs = [r for r in rs if r.fit != NONE and r.manifest]
+        for r in rs:
+            m = e.engine.models[r.manifest]
+            tps = max((p.decode_tps for g, p in e.presets if g.id == r.gpu.id and p.model == m.id), default=0)
+            size = r.quant.file_gib + (0 if e.engine.fit_adaptive else r.quant.host_gib)
+            size = max(size, m.size_gib) if e.engine.fit_adaptive else size
+            out.append(SpeedRow(e.engine.name, e.family, r.quant.name, round(speed_limit(r, s), 1), tps,
+                                round(size * 2**30 / 1e9 / s.disk_gbs, 1) if s.disk_gbs else 0))
+    top = {}
+    for x in out:                  # a model's quantizations stay together, at the place of its fastest one
+        top[x.engine, x.model] = max(top.get((x.engine, x.model), 0), x.measured_tps or x.limit_tps)
+    return sorted(out, key=lambda x: (-top[x.engine, x.model], x.model, -(x.measured_tps or x.limit_tps)))
+
+
+def speed_lines(s) -> list[str]:
+    """The three speeds, and what they mean for a model of a given size."""
+    def row(name: str, v: float, key: str, extra: str = "") -> str:
+        note = s.notes.get(key, "")
+        return f"{name:<6}{f'{v:,.1f} GB/s' if v else 'not measured':>13}" + (f"  {extra}" if extra else "") \
+            + (f"  ({note})" if note else "")
+    out = [*([s.gpu] if s.gpu else []), f"Measured {s.when}",
+           row("VRAM", s.vram_gbs, "vram", "listed for the card" if s.vram_listed else ""),
+           row("RAM", s.ram_gbs, "ram"), row("Disk", s.disk_gbs, "disk", s.models_dir), "",
+           "Most tokens/s when each token reads", f"{'':<10}{'2 GiB':>7}{'8 GiB':>7}{'16 GiB':>7}{'32 GiB':>7}"]
+    for name, v in (("from VRAM", s.vram_gbs), ("from RAM", s.ram_gbs), ("from disk", s.disk_gbs)):
+        if v:
+            out.append(f"{name:<10}" + "".join(f"{v * 1e9 / (g * 2**30):>7,.{0 if v / g > 10 else 1 if v / g > 1 else 2}f}"
+                                              for g in (2, 8, 16, 32)))
+    return out + ["A dense model reads all its weights for every token, a MoE model only a part."]
+
+
+def speed_table(rows: list[SpeedRow]) -> list[str]:
+    if not rows:
+        return ["No model with memory data fits this GPU."]
+    out = ["Models that fit this GPU", f"{'':<18}{'limit':>6}{'measured':>9}{'load':>6}"]
+    engine = model = ""
+    for r in sorted(rows, key=lambda r: r.engine):       # stable: the fastest model of each engine first
+        if r.engine != engine:
+            engine, model = r.engine, ""
+            out.append(engine)
+        if r.model != model:
+            model = r.model
+            out.append(f" {model}")
+        quant = r.quant if len(r.quant) <= 14 else r.quant[:13] + "…"
+        out.append(f"{'   ' + quant:<18}{f'{r.limit_tps:,.0f}' if r.limit_tps else '—':>6}"
+                   f"{f'{r.measured_tps:,.0f}' if r.measured_tps else '—':>9}{f'{r.load_s:,.0f} s' if r.load_s else '—':>6}")
+    return out + ["limit: tokens/s that memory speed allows for one chat without drafting. MoE models usually stay "
+                  "well below it, because computing takes time too; drafting (MTP, DSpark, DFlash) can go above it.",
+                  "measured: the fastest preset measured on this card, with its drafting.",
+                  "load: at least this long to read the files from disk. —: not known."]
 
 
 def use_reason(use: str, e: ModelEntry) -> str:

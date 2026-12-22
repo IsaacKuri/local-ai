@@ -381,6 +381,12 @@ WSL disk file before and after compacting, WSL 3.0.5, Ubuntu, NVMe — 2026-12-2
 - After deleting about 400 GiB of models: file 567 GiB, 157 GiB used in Linux. `wsl --manage Ubuntu --compact`
   took 2 min 56 s without administrator rights and left a 160 GiB file; the drive's free space went from 69 to 481 GiB.
 
+### m-memory-speed
+`bench memory` on an Arc Pro B60, Core Ultra 7 270K Plus with 4 x DDR5-6400, PCIe 4 NVMe SSD, WSL2 — 2026-12-22
+- Three runs: VRAM 437-441 GB/s (456 listed), RAM 90-92 GB/s (102 in theory), disk 4.3-4.4 GB/s. A run takes 6 s.
+- Check of the limit: Muse Glimmer 1.5 30B UD-Q4_K_XL (dense, 15.69 GB) on llama.cpp b13594, 16K context, no drafting:
+  22.8 tok/s against a limit of 28. MoE presets on this card reach 18-43 % of theirs, with drafting.
+
 ### m-xe-b60-deepseek
 DeepSeek-V4.1-Flash 1214 EXL3 2.5 bpw + FP8 Engram table, xe-serve 0.18.0 with patches/wsl-large-memory.patch, Arc Pro B60 24 GB, 64 GB RAM (52 GB for WSL2), PCIe NVMe — 2026-12-22
 - Method: streamed chats at temperature 0 on a test port, 200-500 generated tokens; engine cache statistics.

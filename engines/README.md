@@ -249,6 +249,7 @@ file_gib         = 19.04       # this quant's files that go on the GPU (overhead
 host_gib         = 19.37       # what stays in host RAM (n-gram/engram tables, CPU-side embeddings)
 kv_kib_per_token = 20          # KV cache per token, one sequence, the engine's default KV type
 max_context      = 262144      # model / engine limit
+# read_gib       = 14.8        # dense models: GPU weights read for one token (MoE: taken from params "35B-A3B")
 layers           = 40          # for offload advice on engines with cpu_offload
 uses             = ["agents", "coding", "chat", "reasoning", "long-context", "vision", "parallel"]
 # label = "XeBit4.3 + INT8 table"   # when two manifests of a family share `quant`

@@ -48,6 +48,7 @@ MAX_SEQ  = "131072"
 gpu_gib          = 18.8      # weights 14.82 + vision 1.57 + DFlash-2 drafter + scratch
 file_gib         = 17.8
 host_gib         = 0
+read_gib         = 14.82     # the dense weights; vision and the drafter aren't read for every token
 kv_kib_per_token = 15.1      # bf16; KV_QUANT int4 = 1/4
 max_context      = 1048576
 layers           = 52

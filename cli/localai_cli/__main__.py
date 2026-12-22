@@ -24,6 +24,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
                "  ik-local-ai-cli provider key new laptop           an API key for the provider (provider --help)\n"
                "  ik-local-ai-cli tune guide                        let an AI agent measure and tune presets\n"
                "  ik-local-ai-cli logs xe-serve --errors            an engine's error history (logs --help)\n"
+               "  ik-local-ai-cli bench memory                      VRAM, RAM and disk speed, and what it allows\n"
                "  ik-local-ai-cli --versions                       releases of this CLI in your channel\n"
                "  ik-local-ai-cli --update                         newest release in your channel (changelog first)\n"
                "  ik-local-ai-cli --rollback [0.1.0-beta.1]        previous version, or a specific one\n"
@@ -83,6 +84,9 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] == "engine":                    # engines without the UI (engine_cli.py)
         from .engine_cli import run as engine_run
         return engine_run(argv)
+    if argv and argv[0] == "bench":                     # memory speed (bench_cli.py)
+        from .bench_cli import run as bench_run
+        return bench_run(argv[1:])
     if argv and argv[0] == "logs":                      # persistent engine logs (logs_cli.py)
         from .logs_cli import run as logs_run
         return logs_run(argv)

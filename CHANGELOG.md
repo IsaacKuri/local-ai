@@ -49,6 +49,8 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
   changes until you turn it on. Same from the terminal: `ik-local-ai-cli provider key|lan|local-key`.
 
 ### Added
+- **Memory speed test** (*Benchmarks → Measure memory speed*, `bench memory`): reads VRAM, RAM and the models disk for
+  about 10 seconds and shows how fast each model can write on this machine. *Recommended* uses the result too.
 - WSL: the CLI says when WSL's disk file could give a lot of space back to Windows, which doesn't happen by itself after
   deleting models, and shows the commands with what to know first (*Models & storage → w*, `settings disk`).
 - WSL: free disk space also counts the space Linux can reuse inside its disk file.

@@ -233,6 +233,7 @@ class ModelFit:
     offload_share: float = 0.8            # share of a layer's weights that CPU offload moves (MoE experts)
     uses: list[str] = field(default_factory=list)       # good applications (recommend.USES ids)
     quants: list[QuantFit] = field(default_factory=list)  # other quantizations for this engine
+    read_gib: float = 0                   # GPU weights read for one token; 0 = from the "35B-A3B" label, else unknown
     overhead_est: float = 0.75            # [fit] overhead_gib: compute buffers etc. until gpu_gib is measured
 
     @property
@@ -607,6 +608,7 @@ def _parse_fit(f) -> ModelFit | None:
         kv_kib_per_token=float(f.get("kv_kib_per_token", 0)), max_context=int(f.get("max_context", 0)),
         layers=int(f.get("layers", 0)), uses=[str(u) for u in f.get("uses", [])], label=str(f.get("label", "")),
         offload_share=float(f.get("offload_share", 0.8)), overhead_est=float(f.get("overhead_gib", 0.75)),
+        read_gib=float(f.get("read_gib", 0)),
         quants=[QuantFit(str(q["name"]), float(q["file_gib"]), float(q.get("host_gib", f.get("host_gib", 0))),
                          str(q.get("repo", ""))) for q in f.get("quant", [])])
 

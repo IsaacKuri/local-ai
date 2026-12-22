@@ -33,6 +33,7 @@ from .guard import Safeguards, Watchdog, check_load, vram_need
 from .idle import Settings, fmt_minutes
 from .jobs import JobRunner
 from . import headroom as hr
+from . import membench
 from . import health
 from .screens import MODAL_CSS, ConfirmScreen, CycleScreen, IdleScreen, LogScreen, PickScreen, SafeguardScreen
 from .provider import Controller, make_router
@@ -249,6 +250,8 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
         self._rec_built_for: tuple | None = None
         self.bench = None
         self._bench_built_for: tuple | None = None
+        self._mem_stage = ""                         # what the memory speed test measures right now ("" = not running)
+        self._mem_table: tuple | None = None         # (recommendations it was built from, speeds, text)
         self.cli_restart_needed = ""              # version switched to while this UI runs (selfupdate.py)
         self.ctl = Controller(self.ctx, self.manager,
                               start_on_main=lambda p: self._on_ui(self._provider_start, p),
@@ -297,6 +300,8 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
 
     def _provider_start(self, p: Preset) -> str | None:
         """Main thread: load a preset because a provider request asked for it."""
+        if self._mem_stage:
+            return "the memory speed test is running; try again in a few seconds"
         advice = self.manager.advise(p)
         err = self.manager.start(p)
         if advice and not err:
@@ -482,6 +487,9 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
         p = self.selected
         if not p:
             self.notify("Select a preset first", severity="warning")
+            return
+        if self._mem_stage:
+            self.notify("The memory speed test is running; start the model in a few seconds", severity="warning")
             return
         eng = self.ctx.engines[p.engine]
         if err := self.preflight(eng, p):
@@ -1543,6 +1551,16 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
                      "memory at that context). est. = estimated from file sizes; the rest is measured on this "
                      "engine. Not packaged = published, but no manifest here yet.\n", style="dim")
         b = e.best()
+        if b and b.fit != rec.NONE:
+            s = membench.load(b.gpu)
+            lim = rec.speed_limit(b, s)
+            t.append("\nSpeed  ", style="bold")
+            if lim:
+                t.append(f"{b.quant.name}: memory speed allows about {lim:,.0f} tok/s for one chat without drafting"
+                         f"{' (MoE: expect well below it)' if b.read_share < 0.5 else ''}\n")
+            else:
+                t.append("no estimate for this model\n" if s else
+                         "not known yet: Benchmarks → Measure memory speed (10 s)\n", style="dim")
         if b:
             t.append("\nNext  ", style="bold")
             step = rec.next_step(e, b, installed, self.ctx.cfg.models_dir)
@@ -1649,10 +1667,64 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
                     continue
         self.notify(f"No browser opener found: open {url} yourself", severity="warning", timeout=12)
 
+    # memory speed (membench.py): measured in its own process; the UI only starts it and shows the result
+    def memory_bench(self) -> None:
+        if self._mem_stage:
+            return
+        if self.manager.state.phase in ("starting", "ready", "stopping", "external"):
+            self.notify("Stop the running model first: it uses the memory this measures", severity="warning")
+            return
+        if self.jobs.active():
+            self.notify("A build or download is running: it would slow the result down. Try again when it is done",
+                        severity="warning")
+            return
+        self._mem_stage = "starting"
+        self._bench_built_for = None
+        self._run_memory_bench()
+        self.tick()
+
+    @work(thread=True, exclusive=True, group="membench")
+    def _run_memory_bench(self) -> None:
+        def stage(name: str) -> None:
+            self._mem_stage = name
+            self._on_ui(self.tick)
+        try:
+            if why := membench.busy(self.ctx):
+                raise RuntimeError(why)
+            s = membench.run(self.ctx, stage)
+            msg, sev = f"VRAM {s.vram_gbs:,.0f} · RAM {s.ram_gbs:,.0f} · disk {s.disk_gbs:,.1f} GB/s", "information"
+        except (RuntimeError, OSError) as exc:
+            msg, sev = str(exc), "error"
+        self._mem_stage = ""
+        self._bench_built_for = None
+        self._on_ui(self.notify, msg, title="Memory speed", severity=sev, timeout=12)
+        self._on_ui(self.tick)
+
+    def _memory_text(self) -> Text:
+        t = Text("Memory speed  ", style="bold")
+        if self._mem_stage:
+            t.append(f"measuring {self._mem_stage}…\n", style="yellow")
+            return t
+        s = membench.load(self.ctx.gpu)
+        if not s:
+            t.append("not measured yet\n", style="grey62")
+            t.append("\nReads VRAM, host RAM and the models disk at full speed for about 10 seconds. The result says how "
+                     "fast each model can write on this machine, here and in Recommended. Nothing is kept on the disk.\n",
+                     style="dim")
+            return t
+        if self.recs is None and not self._recs_busy and not self._recs_failed:
+            self.refresh_recommendations()
+        if not self._mem_table or self._mem_table[:2] != (id(self.recs), s.when):
+            rows = rec.speed_rows(self.ctx, self.recs[1], s) if self.recs else []
+            self._mem_table = (id(self.recs), s.when, rec.speed_table(rows) if self.recs else ["Looking at the models…"])
+        t.append("\n" + "\n".join(rec.speed_lines(s)) + "\n\n")
+        t.append("\n".join(self._mem_table[2]) + "\n")
+        return t
+
     def _update_bench_menu(self, scr) -> None:
         menu = scr.query_one("#bench-menu", OptionList)
         up = bool(self.bench and self.bench.running)
-        key = (up, self.bench.status_text() if self.bench else "")
+        key = (up, self.bench.status_text() if self.bench else "", bool(self._mem_stage))
         if key != self._bench_built_for:
             self._bench_built_for = key
             hl = menu.highlighted
@@ -1663,8 +1735,15 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
                        disabled=not up),
                 Option(Text("■  Close benchmark server", style="bold red" if up else "dim"), id="bench:close",
                        disabled=not up),
+                None,
+                Option(Text("⚡  Measure memory speed (10 s)", style="dim" if self._mem_stage else "bold green"),
+                       id="bench:memory", disabled=bool(self._mem_stage)),
             ])
             menu.highlighted = hl if hl is not None and hl < menu.option_count else 0
+        opt = menu.highlighted_option if menu.highlighted is not None else None
+        if self._mem_stage or (opt and opt.id == "bench:memory"):
+            scr.query_one("#bench-detail", Static).update(self._memory_text())
+            return
         t = Text()
         t.append("Benchmark server  ", style="bold")
         t.append(self.bench.status_text() if self.bench else "closed", style="green" if up else "grey62")
@@ -1690,10 +1769,15 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
                 t.append(f" · auto-graded {sum(1 for i in auto if i['correct'])}/{len(auto)} correct")
         scr.query_one("#bench-detail", Static).update(t)
 
+    @on(OptionList.OptionHighlighted, "#bench-menu")
+    def _bench_highlight(self, ev) -> None:
+        if isinstance(self.screen, MainScreen):
+            self._update_bench_menu(self.screen)
+
     @on(OptionList.OptionSelected, "#bench-menu")
     def _bench_select(self, ev: OptionList.OptionSelected) -> None:
         {"bench:open": self.bench_open, "bench:browser": self.bench_browser,
-         "bench:close": self.bench_close}.get(ev.option.id or "", lambda: None)()
+         "bench:close": self.bench_close, "bench:memory": self.memory_bench}.get(ev.option.id or "", lambda: None)()
 
 
 

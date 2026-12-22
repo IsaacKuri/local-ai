@@ -119,7 +119,7 @@ PgUp/PgDn to scroll long text such as release notes.
   delete, show models that aren't downloaded (shortcuts: d, Space, a). Engines are removed only
   through Enter → Uninstall. The last change is shown under the totals.
 - **Recommended:** what to run on this machine, per application (see below).
-- **Benchmarks:** opens and closes the local benchmark page (see below).
+- **Benchmarks:** opens and closes the local benchmark page, and measures memory speed (see below).
 - **Logs:** per engine its **engine log** (the whole history, below), then live tails of
   `server.log`, `install.log` and `models.log` (the latest run of each), and
   **Activity**: every install, update, uninstall, download, verify and delete.
@@ -301,6 +301,26 @@ Engines that size their KV cache to fill the card (xe-serve's multi-slot Qwen4
 presets) sit near 97 % VRAM by design; use the 98 % limit for them.
 
 ## Benchmarks
+
+### Memory speed
+
+Benchmarks → *Measure memory speed* (or `ik-local-ai-cli bench memory`, `--show` for the last result, `--json`) reads
+VRAM, host RAM and the models disk at full speed for about 10 seconds. Writing a token means reading the model's
+active weights once, so the slowest place they are in sets the limit:
+
+    tokens/s ≤ 1 ÷ (GB read from VRAM ÷ VRAM speed + GB read from RAM ÷ RAM speed)
+
+- **What is read:** all weights of a dense model (`[fit] read_gib`), the active share of a mixture-of-experts model
+  (3/35 of a `35B-A3B`). Models whose files don't say it show no limit.
+- **It is a limit, not a forecast:** for one chat without drafting. MoE models usually stay well below it; drafting
+  (MTP, DSpark, DFlash) can go above it. Presets measured on the card are shown next to it.
+- **How:** VRAM with an OpenCL kernel on the selected GPU (the card's listed bandwidth where OpenCL is missing, for
+  example NVIDIA under WSL2), RAM with read-only scans on several threads, disk with direct reads of your largest model
+  files (a 1 GiB temporary file, deleted afterwards, when there are none).
+- **When:** no model may be running. Downloads, builds and games also lower the result.
+- The result is saved per GPU in `~/.local/share/ik-local-ai/bench/memory.json` and used in *Recommended*.
+
+### Model benchmarks
 
 Benchmarks → *Open benchmark server* starts a local web page
 (`http://127.0.0.1:18745/`, or a free port if that one is taken) and *Open the page
