@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import activity, builds
+from .diskspace import free_bytes
 from . import models as mdl
 from .config import Context, Engine, ModelManifest
 human = mdl.fmt_size   # re-exported for the UI
@@ -156,7 +157,7 @@ def collect(ctx: Context) -> StorageReport:
         m = mount_of(p if p.exists() else p.parent)
         if m not in disks:
             u = shutil.disk_usage(m)
-            disks[m] = (u.total, u.used, u.free)
+            disks[m] = (u.total, u.used, free_bytes(Path(m)))
     return StorageReport(items=items, root=md, unique_model_bytes=unique, disks=disks, other_bytes=other)
 
 

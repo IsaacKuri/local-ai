@@ -18,6 +18,13 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 ## [Unreleased]
 
 ### Highlights
+- **DeepSeek-V4.1-Flash 1214 (763B) on one 24 GB card**, with xe-serve: preset `xe-deepseek-v41`. Most of the model
+  stays on the SSD, so it writes 3-9 tok/s; use it for single hard questions. Needs 360 GiB on an NVMe SSD, 64 GB of
+  RAM, and under WSL2 xe-serve built again with the WSL2 optimization (*Engines → xe-serve*).
+- **Platform optimizations for engine builds.** The CLI detects WSL2 or native Linux and builds engines with the
+  source patches meant for it. Turn them on or off in the install dialog (`engine install --without`). A patch
+  that doesn't fit a version stops the build instead of being left out, and the Engines view says when the
+  installed build lacks one. Engines declare them in `engine.toml` (`[[patch]]`).
 - **Engine updates can't break a working engine.** llama.cpp and xe-serve versions are now built side by
   side in a sandbox (your home folder is hidden, memory is limited), have to load a model and answer
   before they become active, and the previous build is kept: *Versions → Switch back* or `engine rollback`
@@ -94,6 +101,9 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 - Python packages install from lock files, checked by sha256; GitHub Actions are pinned to commits.
 
 ### Fixed
+- Free disk space under WSL counts what the Windows drive has left. Linux reported up to 1 TB free, so a large
+  download could fill the drive.
+- xe-serve: `DSPARK=0` turns drafting off for models that draft by default.
 - Stopping an engine at the moment it ended by itself raised an error and left its port taken.
 - A failed or repeated install no longer replaces the version you can roll back to.
 - A first llama.cpp install from source failed because git doesn't clone into a folder with files.

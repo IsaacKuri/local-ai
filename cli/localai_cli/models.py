@@ -10,13 +10,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import activity
+from .diskspace import free_bytes
 from .config import Context, Engine, ModelManifest
 from .jobs import Job
 
@@ -147,7 +147,7 @@ def download(ctx: Context, eng: Engine, m: ModelManifest, job: Job) -> str | Non
         return (f"{where} holds {fmt_size(need)} of the ~{m.size_gib:.1f} GiB this model needs: not the model's "
                 f"weights (wrong branch?). Nothing downloaded. Repair: Model setup → set it up again, or "
                 f"ik-local-ai-cli model check {eng.id} {m.id} --fix")
-    free = shutil.disk_usage(md if md.exists() else md.parent).free
+    free = free_bytes(md)
     have = sum((md / d / p).stat().st_size for _, d, p, _, _, _ in files if (md / d / p).exists())
     if need - have > free:
         return f"not enough disk space: need {(need - have) / 2**30:.1f} GiB more, {free / 2**30:.1f} GiB free on {md}"

@@ -20,9 +20,10 @@ from textual import work
 from . import models as mdl
 from . import selfupdate as su
 from . import updates
-from . import builds
+from . import builds, patches
 from .updates import EngineState
-from .config import EXPERIMENTAL, SUPPORTED, DepSpec, Engine
+from .config import EXPERIMENTAL, SUPPORTED, DepSpec, Engine, PatchSpec, platform_label
+from .idle import Settings
 from .screens import ConfirmScreen, PickScreen
 
 SUPPORT_STYLE = {SUPPORTED: ("✓ supported", "green"), EXPERIMENTAL: ("⚠ experimental", "yellow"),
@@ -40,6 +41,7 @@ class EngineInfo:
     state: EngineState = field(default_factory=EngineState)
     other_gpu: str | None = None
     checked: float = 0.0
+    unpatched: list[PatchSpec] = field(default_factory=list)   # optimizations the active build lacks
 
     @property
     def deps_ok(self) -> int:
@@ -59,6 +61,7 @@ class EnginesMixin:
             if not eng.scaffold:
                 info.version = updates.installed_version(self.ctx, eng)
                 info.other_gpu = updates.built_for_other_gpu(self.ctx, eng)
+                info.unpatched = patches.missing(self.ctx, eng) if info.version else []
                 for d in eng.deps_for(self.ctx.gpu):
                     try:
                         r = eng.run(["check", d.id], self.ctx.env_for(eng), timeout=30, helper=eng.deps_helper)
@@ -141,6 +144,9 @@ class EnginesMixin:
                 opts.append(Option(Text("    ✓  Up to date", style="dim"), id=f"eng:{eng.id}:install"))
             else:
                 opts.append(Option(Text("    ✓  Installed", style="dim"), id=f"eng:{eng.id}:install"))
+            if info.unpatched:
+                opts.append(Option(Text(f"    ⚠  Rebuild with {platform_label()} optimizations…", style="yellow"),
+                                   id=f"eng:{eng.id}:optimize"))
             opts.append(Option(Text("    ↺  Versions & rollback…"), id=f"eng:{eng.id}:versions"))
             n_present = sum(1 for s in info.models.values() if s.present)
             opts.append(Option(Text(f"    ▤  Models  {n_present}/{len(eng.models)} downloaded"), id=f"eng:{eng.id}:models"))
@@ -208,7 +214,7 @@ class EnginesMixin:
                 t.append("  none for this GPU\n", style="dim")
             t.append("\nEnter: install what is missing. Installs that need sudo run in this terminal "
                      "(the UI steps aside so sudo can ask for your password).", style="dim")
-        elif act in ("install", "versions"):
+        elif act in ("install", "versions", "optimize"):
             t.append("Installed  ", style="bold")
             t.append(f"{info.version or 'no'}\n")
             st = info.state
@@ -222,6 +228,15 @@ class EnginesMixin:
                 t.append(f"  ✖ {st.failed_ref} failed {time.strftime('%F %H:%M', time.localtime(st.failed_at))}: "
                          f"{st.failed_why}\n", style="red")
             t.append(f"  source + build: {eng.src_dir(self.ctx.cfg)}\n", style="dim")
+            if options := patches.available(self.ctx, eng):
+                off = patches.turned_off(eng)
+                t.append(f"\nOptimizations for {platform_label()}\n", style="bold")
+                for p in options:
+                    lacks = p in info.unpatched
+                    t.append(f"  {'○ ' + p.name + ' (off)' if p.id in off else ('⚠ ' if lacks else '✓ ') + p.name}"
+                             f"{': not in the installed build, rebuild to add it' if lacks else ''}\n",
+                             style="yellow" if lacks else "dim" if p.id in off else "green")
+                    t.append(f"      {p.notes}\n", style="dim")
             t.append("\nReleases  ", style="bold")
             t.append(f"github.com/{eng.github}" + (" (incl. prereleases)" if eng.prereleases else "") + "\n", style="dim")
             if info.rel_error:
@@ -300,7 +315,7 @@ class EnginesMixin:
         if self.jobs.active(eid) and act not in ("models", "custom"):
             self.notify(f"{eng.name} is busy: {self.jobs.active(eid)[0].title}", severity="warning")
             return
-        {"deps": self.act_deps, "install": self.act_install_latest, "versions": self.act_versions,
+        {"deps": self.act_deps, "install": self.act_install_latest, "versions": self.act_versions, "optimize": self.act_optimize,
          "models": self.act_models, "custom": self.act_custom, "uninstall": self.act_uninstall}[act](eng)
 
     # --------------------------------------------------- the CLI itself --
@@ -456,6 +471,13 @@ class EnginesMixin:
             return
         self.confirm_install(eng, target)
 
+    def act_optimize(self, eng: Engine) -> None:
+        """Rebuild the installed release with the optimizations it lacks."""
+        info = self.engine_info.get(eng.id, EngineInfo())
+        tag = updates.base_tag(info.version)[0]
+        rel = next((r for r in info.releases or [] if r.tag == tag), None)
+        self.confirm_install(eng, rel) if rel else self.act_versions(eng)
+
     def act_versions(self, eng: Engine) -> None:
         info = self.engine_info.get(eng.id, EngineInfo())
         if not info.releases:
@@ -509,6 +531,16 @@ class EnginesMixin:
         verb = {"upgrade": "Upgrade", "rollback": "Roll back", "reinstall": "Rebuild", "switch": "Install"}[kind]
         title = f"{verb} {eng.name}: {info.version or 'not installed'} → {rel.tag}"
         body = Text()
+        options, off = patches.available(self.ctx, eng), patches.turned_off(eng)
+        if eng.patches:
+            body.append(f"Running on {platform_label()}. ", style="bold")
+            body.append("Optimizations for it are listed below; Enter turns one on or off for this and later builds.\n"
+                        if options else "No extra optimizations are needed here.\n")
+            for p in options:
+                body.append(f"  {p.name}: {p.notes}\n", style="dim")
+                if users := [m.name for m in eng.models.values() if p.id in m.needs_patches]:
+                    body.append(f"  Without it these models can't run: {', '.join(users)}\n", style="yellow")
+            body.append("\n")
         if kind == "upgrade":
             body.append(f"Changes you get ({len(rels)} release{'s' if len(rels) > 1 else ''}):\n\n", style="bold green")
         elif kind == "rollback":
@@ -529,11 +561,19 @@ class EnginesMixin:
         if st.engine is eng and st.phase in ("starting", "ready", "unloaded", "external"):
             body.append("The running server of this engine will be stopped first.\n", style="yellow")
 
-        def go() -> None:
-            self.push_screen(ConfirmScreen(title, body, [("cancel", "Cancel", "bold"),
-                                                         ("accept", f"Accept and {verb.lower()} ({rel.tag})", "bold green")],
-                                           wide=True),
-                             lambda r: r == "accept" and self._start_install(eng, rel.tag))
+        def go(at: int = 0) -> None:
+            rows = [("cancel", "Cancel", "bold"), ("accept", f"Accept and {verb.lower()} ({rel.tag})", "bold green")]
+            rows += [(f"patch:{p.id}", f"{'☐' if p.id in off else '☑'} {p.name}", "dim" if p.id in off else "") for p in options]
+            self.push_screen(ConfirmScreen(title, body, rows, default=at, wide=True), lambda r: chosen(r, rows))
+
+        def chosen(r: str | None, rows: list) -> None:
+            if r and r.startswith("patch:"):
+                off.symmetric_difference_update({r[6:]})
+                go(next(i for i, row in enumerate(rows) if row[0] == r))
+            elif r == "accept":
+                patches.set_off(eng, off)
+                self.settings.patches_off = Settings.load().patches_off      # the app saves its own copy
+                self._start_install(eng, rel.tag)
         self.with_support_check(eng, "install", go)
 
     def _start_install(self, eng: Engine, ref: str) -> None:

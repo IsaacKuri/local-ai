@@ -7,7 +7,6 @@ updates the UI through `_on_ui`.
 """
 from __future__ import annotations
 
-import shutil
 import time
 from pathlib import Path
 
@@ -19,6 +18,7 @@ from . import catalog as cat
 from . import models as mdl
 from . import modelsetup as ms
 from . import recommend as rec
+from .diskspace import free_bytes
 from .config import Engine
 from .screens import ConfirmScreen, InputScreen, ParamScreen, PickScreen
 
@@ -328,8 +328,7 @@ class SetupMixin:
         srcs, _, gpu, host, _ = ms.resolve(c, picks)
         r = ms.evaluate(self.ctx, e, c, picks)
         present = bool(c.manifest and mdl.status(c.manifest, self.ctx.cfg.models_dir).present)
-        free = shutil.disk_usage(self.ctx.cfg.models_dir if self.ctx.cfg.models_dir.exists()
-                                     else self.ctx.cfg.models_dir.parent).free / 2**30
+        free = free_bytes(self.ctx.cfg.models_dir) / 2**30
         t = Text.assemble((f"{c.name}\n", "bold"), (f"{c.description}\n\n" if c.description else "\n", "dim"))
         t.append_text(_fit_line(r, ms.base_gib(c, picks)))
         size = chk.remote_gib if chk and chk.remote_gib else gpu + host

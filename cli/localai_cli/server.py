@@ -27,7 +27,7 @@ from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import enginelog, headroom, sandbox
+from . import enginelog, headroom, patches, sandbox
 from .config import Context, Engine, Preset, helper_argv
 from .health import CrashLimiter
 from .idle import WakeProxy
@@ -242,6 +242,8 @@ class ServerManager:
         engine = self.engines[preset.engine]
         if engine.scaffold:
             return f"{engine.name} is a scaffold module and cannot run yet"
+        if err := patches.blocker(self.ctx, engine, preset.model):
+            return err
         p = self.engine_paths(engine, preset)
         public = int(p.get("PORT", 0) or 0)
         if not public:

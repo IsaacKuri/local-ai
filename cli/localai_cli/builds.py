@@ -29,8 +29,9 @@ from dataclasses import asdict
 from pathlib import Path
 
 from . import models as mdl
-from . import sandbox
-from .config import CONFIG_FILE, DATA_DIR, GPUS_FILE, REPO_ROOT, Context, Engine, Preset, helper_argv
+from . import patches, sandbox
+from .diskspace import free_bytes
+from .config import CONFIG_FILE, DATA_DIR, GPUS_FILE, REPO_ROOT, Context, Engine, Preset, helper_argv, platform_label
 from .health import NoiseDetector, reply_texts
 from .jobs import Job
 
@@ -217,12 +218,16 @@ def _install(ctx: Context, eng: Engine, ref: str, job: Job, test: bool) -> str |
 
     slug = re.sub(r"[^A-Za-z0-9._-]+", "-", ref).strip("-.") or "build"
     new = root(eng) / "versions" / f"{slug}-{time.strftime('%Y%m%d-%H%M%S')}"
-    free = shutil.disk_usage(root(eng)).free / 2**30
+    free = free_bytes(root(eng)) / 2**30
     if free < eng.build_disk_gib:
         return fail(f"not enough disk space to build {ref}: {free:.1f} GiB free in {root(eng)}, "
                     f"needs about {eng.build_disk_gib:g} GiB")
     new.mkdir(parents=True)
-    env = {**ctx.env_for(eng), "ENGINE_SRC": str(new)}
+    env = {**ctx.env_for(eng), "ENGINE_SRC": str(new), **patches.env(ctx, eng)}
+    use = patches.wanted(ctx, eng)
+    if options := patches.available(ctx, eng):
+        job.log(f"Running on {platform_label()}. Optimizations: "
+                + ", ".join(f"{p.name} ({'on' if p in use else 'off'})" for p in options))
     if (old / ".git").is_dir():
         env["ENGINE_SEED"] = str(old)      # copy the git history instead of downloading it again
     job.log(f"Engine {eng.name}: {before or 'not installed'} -> {ref}  "
@@ -248,6 +253,8 @@ def _install(ctx: Context, eng: Engine, ref: str, job: Job, test: bool) -> str |
         return fail("cancelled")
     if rc:
         return fail(f"build of {ref} failed (exit {rc})")
+    if skipped := [p.name for p in use if p.id not in patches.applied(new)]:
+        return fail(f"build of {ref} left out: {', '.join(skipped)}")
     version = _version(ctx, eng, new)
     if not version:
         return fail(f"build of {ref} finished, but the engine doesn't report a version")

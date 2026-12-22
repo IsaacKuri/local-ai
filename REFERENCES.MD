@@ -364,6 +364,21 @@ oneAPI apt upgrades and the llama.cpp SYCL build, Arc Pro B60, WSL2 — 2026-12-
   both ship `libsycl.so.9`.
 - Used in: `lib/deps.sh`, `lib/common.sh`, `engines/llama-cpp/helpers/engine.sh`.
 
+### m-xe-b60-deepseek
+DeepSeek-V4.1-Flash 1214 EXL3 2.5 bpw + FP8 Engram table, xe-serve 0.18.0 with patches/wsl-large-memory.patch, Arc Pro B60 24 GB, 64 GB RAM (52 GB for WSL2), PCIe NVMe — 2026-12-22
+- Method: streamed chats at temperature 0 on a test port, 200-500 generated tokens; engine cache statistics.
+- Speed with 36 GiB of experts in RAM: 3.4-8.7 tok/s (32K window, DSpark 5; one run reached 9.4); DSpark off 2.5-5.0. Time to
+  first token with `--yoco-prefill-keep auto`: 4,150 tokens 27.7 s, 12,619 32.2 s, 29,880 40.5 s (off: 31.1, 39.6, 55.9 s).
+- Limit: the SSD. 56-66% of the decode time was spent reading experts, at 3.5-4 GB/s (the disk gives 4.1-4.6 in WSL).
+  `XE_DSV41_CPU_COLD=4` changed nothing. `--moe-cache-bias 0.25` gave 5.5-11.5 tok/s but changes the output
+  (quality not measured), so no preset uses it.
+- Tool calls: 6 of 6 (single, streamed, parallel, tool result, none needed, shell quoting).
+- WSL2: a single device allocation of 4 GiB or more fails with 0x70000003 (1 GiB physical blocks mapped into one
+  range work); importing more than about 16 MiB of host memory fails with 0x70000002, and without the patch the
+  engine hung on the first request in 2 of 2 runs.
+- xe-serve 0.19.0 has the same limits; the patch merges and the preset answers (4.7-5.7 tok/s on two short prompts, 33 GiB
+  of experts) — 2026-12-22.
+
 ### m-xe-b60-presets
 Qwen4-35B-A3B XeBit4.3 and Muse Glimmer 1.5 30B INT4 presets, xe-serve 0.17.1, Arc Pro B60 24 GB, WSL2 — 2026-12-19
 - Method: `ik-local-ai-cli tune trial` on test ports (speed = 4K-token prompt, 256-512 generated tokens,

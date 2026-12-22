@@ -55,6 +55,10 @@ def platform_id() -> str:
     return "wsl" if is_wsl() else "linux"
 
 
+def platform_label() -> str:
+    return {"wsl": "WSL2", "linux": "native Linux"}[platform_id()]
+
+
 def _read_toml(p: Path) -> dict:
     return tomllib.loads(p.read_text()) if p.is_file() else {}
 
@@ -158,6 +162,21 @@ class DepSpec:
 
 
 @dataclass
+class PatchSpec:
+    """A source patch for engine builds (engine.toml [[patch]], patches.py)."""
+    id: str
+    name: str
+    files: list[str]                      # relative to the module; variants for other versions follow, newest first
+    vendors: list[str] = field(default_factory=lambda: ["*"])
+    archs: list[str] = field(default_factory=lambda: ["*"])
+    platforms: list[str] = field(default_factory=lambda: ["*"])
+    notes: str = ""
+
+    def applies(self, gpu: Gpu | None, platform: str) -> bool:
+        return DepSpec(self.id, self.name, self.vendors, self.archs, self.platforms).applies(gpu, platform)
+
+
+@dataclass
 class ModelSource:
     repo: str
     dest: str
@@ -258,6 +277,7 @@ class ModelManifest:
     fit: ModelFit | None = None           # [fit]: memory model for recommendations
     vendors: list[str] = field(default_factory=list)   # GPU makes this model runs on with its engine ([] = all)
     features: list[str] = field(default_factory=list)  # what the setup can turn on: mtp, vision, offload
+    needs_patches: list[str] = field(default_factory=list)  # engine [[patch]] ids it can't run without, where they apply
     origin: str = "repo"                  # repo (engines/<id>/models) | user (~/.config/ik-local-ai/models)
     defaults: dict[str, str] = field(default_factory=dict)  # [defaults]: env the engine recommends for this model
     license: str = ""
@@ -464,6 +484,7 @@ class Engine:
     # builds (engine.toml [build], builds.py) and memory headroom ([headroom], headroom.py)
     isolated: bool = False                # every version is built in its own folder, tested, then switched to
     build_disk_gib: float = 2.0           # free disk space a build needs
+    patches: list[PatchSpec] = field(default_factory=list)   # [[patch]]: source patches per platform and GPU (patches.py)
     build_activate: bool = False          # the helper has `activate` (things outside the build that follow it)
     headroom_vram: str = "check"          # engine: keeps IK_VRAM_RESERVE_MB free itself; check: only checked before a load
 
@@ -623,6 +644,7 @@ def _load_models(engine_id: str, d: Path, warnings: list[str]) -> dict[str, Mode
                 tool_mode=str(m.get("tool_mode", "")), fit=_parse_fit(data.get("fit")),
                 vendors=[str(v) for v in m.get("vendors", [])],
                 features=[str(x) for x in m.get("features", [])], origin=origin,
+                needs_patches=[str(x) for x in m.get("needs_patches", [])],
                 defaults={k: str(v) for k, v in data.get("defaults", {}).items()}, license=str(m.get("license", "")))
         except (tomllib.TOMLDecodeError, KeyError, ValueError, TypeError) as exc:
             warnings.append(f"{engine_id}/models/{f.name}: {exc}" if origin == "repo" else f"{f}: {exc}")
@@ -712,11 +734,15 @@ def load_engines(warnings: list[str] | None = None) -> dict[str, Engine]:
                 isolated=bool(data.get("build", {}).get("isolated", False)),
                 build_disk_gib=float(data.get("build", {}).get("disk_gib", 2.0)),
                 build_activate=bool(data.get("build", {}).get("activate", False)),
+                patches=[PatchSpec(x["id"], x.get("name", x["id"]), [str(f) for f in x["files"]], list(x.get("vendors", ["*"])),
+                                   list(x.get("archs", ["*"])), list(x.get("platforms", ["*"])), str(x.get("notes", "")).strip())
+                         for x in data.get("patch", [])],
                 headroom_vram=str(data.get("headroom", {}).get("vram", "check")),
                 setup_models=str(data.get("setup", {}).get("models", "manifests")),
                 catalog_file=str(data.get("setup", {}).get("catalog", "")),
                 setup_params=[_parse_param(x) for x in data.get("setup", {}).get("param", [])],
                 model_env={str(k): str(v) for k, v in data.get("setup", {}).get("model_env", {}).items()})
+            warnings += [f"{eid}: patch '{p.id}' has no file {f}" for p in eng.patches for f in p.files if not (d / f).is_file()]
             for prof in eng.profiles:
                 gone = [p for p in prof.presets if p.origin == "custom" and p.model not in eng.models]
                 for p in gone:          # your preset for a model you removed: it can't run, so it isn't offered

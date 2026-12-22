@@ -81,6 +81,10 @@ SUFFIX_DRAFT="${SUFFIX_DRAFT:-}"   # exact n-gram suffix drafting depth (Gemma-4
 DSPARK="${DSPARK:-}"               # Inkling-2 built-in DSpark drafter depth (upstream recipe: 5)
 DFLASH="${DFLASH:-}"               # DFlash drafter directory (dense Gemma-4 12B)
 DFLASH_K="${DFLASH_K:-}"
+# Models larger than VRAM (DeepSeek-V4.1): experts in RAM, the rest and the Engram table on NVMe
+MOE_HOST_GB="${MOE_HOST_GB:-}"     # GiB of host RAM for experts; lowered to fit the RAM limit (Headroom)
+ENGRAM_DIR="${ENGRAM_DIR:-}"       # folder with the official checkpoint's Engram shards
+HOT_PROFILE="${HOT_PROFILE:-}"     # file that remembers the most used experts, for a warm restart
 VISION="${VISION:-1}"              # 0 = --no-vision (frees the vision tower's VRAM); 1 = engine default (on when the checkpoint has one)
 REASONING="${REASONING:-on}"       # off = --no-think (no reasoning unless a request asks); on = engine default
 EXTRA_ARGS="${EXTRA_ARGS:-}"       # anything else, passed through verbatim
@@ -133,6 +137,7 @@ cmd_install() {
     *) warn "selected GPU is $GPU_VENDOR/$GPU_ARCH: xe-serve kernels are for Battlemage (bmg-g21/g31) only" ;;
   esac
   ik_git_checkout https://github.com/SergiioB/xe-serve.git "$XS_DIR" "$ref"
+  ik_apply_patches "$XS_DIR" xe-serve
   log "xe-serve at $(git -C "$XS_DIR" describe --tags --always) ($(git -C "$XS_DIR" log -1 --format='%h %cs %s'))"
   # Upstream installer: downloads the SHA-256-verified Xe2 kernel pack, builds,
   # and symlinks ~/.local/bin/xe-serve. Installs into $HOME only, no sudo.
@@ -220,9 +225,23 @@ server_args() {
   [[ -n "$KV_QUANT" ]] && a+=(--kv-quant "$KV_QUANT")
   [[ -n "$KV_DTYPE" ]] && a+=(--kv-dtype "$KV_DTYPE")
   [[ -n "$SUFFIX_DRAFT" && "$SUFFIX_DRAFT" != 0 ]] && a+=(--suffix-draft "$SUFFIX_DRAFT")
-  [[ -n "$DSPARK" && "$DSPARK" != 0 ]] && a+=(--dspark "$DSPARK")
+  [[ -n "$DSPARK" ]] && a+=(--dspark "$DSPARK")     # 0 too: DeepSeek-V4.1 drafts by default
   [[ -n "$DFLASH" ]] && a+=(--dflash "$DFLASH")
   [[ -n "$DFLASH_K" ]] && a+=(--dflash-k "$DFLASH_K")
+  if [[ -n "$MOE_HOST_GB" ]]; then
+    local gb="$MOE_HOST_GB" room
+    if [[ -n "${IK_RAM_LIMIT_MB:-}" ]]; then
+      room=$(( IK_RAM_LIMIT_MB / 1024 - 8 ))         # the engine's own memory: 6.6 GiB measured with DeepSeek-V4.1
+      (( room < 4 )) && room=4
+      (( gb > room )) && gb=$room
+    fi
+    a+=(--moe-host-gb "$gb")
+  fi
+  [[ -n "$ENGRAM_DIR" ]] && a+=(--engram-dir "$ENGRAM_DIR")
+  if [[ -n "$HOT_PROFILE" ]]; then     # its size depends on drafting; xe-serve refuses to start on the wrong one
+    [[ "$DSPARK" == 0 ]] && HOT_PROFILE="${HOT_PROFILE%.xeh1}-nodraft.xeh1"
+    a+=(--moe-hot-profile "$HOT_PROFILE")
+  fi
   [[ "$VISION" == 0 && " $EXTRA_ARGS " != *" --no-vision "* ]] && a+=(--no-vision)
   [[ "$REASONING" == off ]] && a+=(--no-think)
   # Headroom you set (Server settings -> Headroom); without one xe-serve keeps its own 1024 MiB
@@ -242,6 +261,11 @@ cmd_serve() {
   if is_qwen4; then
     [[ -f "$PLE_DIR/$PLE_FILE" ]] || die "PLE table missing: $PLE_DIR/$PLE_FILE (download the model from the CLI)"
   fi
+  if [[ -n "$ENGRAM_DIR" && ! -f "$MODEL_DIR/engram_meta.safetensors" ]]; then
+    log "Preparing the Engram hash data (once)"
+    "$SCRIPT_DIR/engram-meta.sh" "$MODEL_DIR" "$ENGRAM_DIR" || die "could not prepare the Engram hash data"
+  fi
+  [[ -n "$HOT_PROFILE" ]] && mkdir -p "$(dirname "$HOT_PROFILE")"
   local bin; bin="$(find_bin)"
   mapfile -t args < <(server_args)
   log "$bin ${args[*]}"
@@ -253,7 +277,7 @@ cmd_args() { echo "$(find_bin) $(server_args | tr '\n' ' ')"; }
 cmd_start() {
   [[ -n "$(gui_pids)" ]] && { gui_owned_note "$(gui_pids)"; exit 1; }
   server_running && die "already running on port $PORT (./engine.sh status / stop)"
-  local vars; vars="$(env | grep -E '^(TIER|MODEL_DIR|PLE_DIR|PLE_FILE|HOST|PORT|MAX_SEQ|MAX_CONCURRENT|MTP_K|PREFILL_SLICE|KV_QUANT|KV_DTYPE|SUFFIX_DRAFT|DSPARK|DFLASH|DFLASH_K|VISION|REASONING|MAX_ALLOC_MB|EXTRA_ARGS|XS_DIR|XS_BIN|MODELS_DIR|GPU_VENDOR|GPU_ARCH|GPU_PCI|DEVICE)=' \
+  local vars; vars="$(env | grep -E '^(TIER|MODEL_DIR|PLE_DIR|PLE_FILE|HOST|PORT|MAX_SEQ|MAX_CONCURRENT|MTP_K|PREFILL_SLICE|KV_QUANT|KV_DTYPE|SUFFIX_DRAFT|DSPARK|DFLASH|DFLASH_K|MOE_HOST_GB|ENGRAM_DIR|HOT_PROFILE|VISION|REASONING|MAX_ALLOC_MB|EXTRA_ARGS|XS_DIR|XS_BIN|MODELS_DIR|GPU_VENDOR|GPU_ARCH|GPU_PCI|DEVICE)=' \
                       | sed "s/'/'\\\\''/g; s/^\([^=]*\)=\(.*\)$/export \1='\2';/" | tr '\n' ' ' || true)"
   mkdir -p "$LOG_DIR"
   tmux new-session -d -s "$SESSION" \

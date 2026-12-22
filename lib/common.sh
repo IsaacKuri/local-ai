@@ -64,6 +64,34 @@ ik_git_checkout() {
   [[ -z "$(git -C "$dir" ls-files --deleted | head -n 1)" ]] || git -C "$dir" checkout --quiet --force -- .
 }
 
+# ik_apply_patches <checkout> <engine-id>  apply the engine's [[patch]] entries for this platform and GPU
+# (cli/localai_cli/patches.py picks them) and record their ids in .ik-patches. Fails when one doesn't fit.
+ik_apply_patches() {
+  local dir="$1" line id f ok
+  local -a files
+  if [[ -z "${IK_PATCHES+x}" ]]; then       # run by hand, without the CLI
+    IK_PATCHES="$(PYTHONPATH="$(dirname "${BASH_SOURCE[0]}")/../cli" python3 -m localai_cli.patches "$2")" \
+      || die "could not read the patches of $2"
+  fi
+  : > "$dir/.ik-patches"
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    IFS=$'\t' read -r -a files <<<"$line"
+    id="${files[0]}"; files=("${files[@]:1}"); ok=""
+    for f in "${files[@]}"; do
+      if git -C "$dir" apply --index "$f" 2>/dev/null; then ok="Applied"; break; fi
+    done
+    # the lines around the change moved: merge it like a commit
+    if [[ -z "$ok" ]]; then
+      if git -C "$dir" apply --3way "${files[0]}" >/dev/null 2>&1; then ok="Merged"
+      else git -C "$dir" reset --quiet --hard; : > "$dir/.ik-patches"; fi
+    fi
+    [[ -n "$ok" ]] || die "the optimization '$id' doesn't fit this version yet: choose another version, or build with it off (--without $id)"
+    echo "$id" >> "$dir/.ik-patches"
+    log "$ok optimization $id"
+  done <<<"$IK_PATCHES"
+}
+
 # Intel oneAPI: what is really installed, not what the package names or the `latest` links say. An apt
 # upgrade can bring a newer runtime of a component without its compiler or headers.
 IK_ONEAPI_DIR="${IK_ONEAPI_DIR:-/opt/intel/oneapi}"

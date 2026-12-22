@@ -148,3 +148,15 @@ vram_gib    = 22.2
 decode_tps  = 43
 prefill_tps = 136
 uses        = ["reasoning"]
+
+# DeepSeek-V4.1 1214 is 171 GiB of weights plus a 189 GiB Engram table: the SSD sets the speed [ref: m-xe-b60-deepseek].
+[[preset]]
+id          = "xe-deepseek-v41"
+name        = "763B from SSD"
+model       = "deepseek-v4.1-flash-1214-exl3-2.5"
+description = "For single hard questions, not for agents: 3-9 tok/s, because missing experts are read from the NVMe SSD (about 4 GB/s) while it writes. Prompts are cheaper than they look: 4K tokens take ~28 s, 30K take ~41 s. Uses up to 36 GiB of RAM for experts, less when Headroom asks for it; needs an NVMe SSD."
+env = { MAX_SEQ = "65536", MAX_CONCURRENT = "1", DSPARK = "5", MOE_HOST_GB = "36", EXTRA_ARGS = "--yoco-prefill-keep auto" }
+vram_gib    = 22.2
+decode_tps  = 6
+prefill_tps = 730
+uses        = ["reasoning", "chat", "long-context"]

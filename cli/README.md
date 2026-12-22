@@ -31,7 +31,7 @@ ik-local-ai-cli --help         # headless and listing flags
 | `--set KEY=VALUE` · `--exit-on-crash` | Headless with `--preset`: change a setting for this run only; exit when the engine crashes |
 | `logs [engine] [--errors] [--source S] [--since T] [-n N] [--json]` | Read the persistent engine logs (see *Engine logs*) |
 | `model guide\|engines\|list\|search\|files\|add\|download\|check\|params\|preset\|remove\|catalog` | Guided model setup without the UI, for scripts and agents (`--json` on each; [docs/MODEL-SETUP.md](../docs/MODEL-SETUP.md)) |
-| `engine install ENGINE [REF] [--no-test]` · `engine rollback ENGINE` | Build and load-test a release, then switch to it · switch back to the kept build |
+| `engine install ENGINE [REF] [--no-test] [--without PATCH\|all]` · `engine rollback ENGINE` | Build and load-test a release, then switch to it · switch back to the kept build |
 | `settings headroom [--vram GIB] [--ram GIB] [--engine ID]` · `settings reply-checks` · `settings safeguards` | [Memory to keep free](#memory-headroom), [broken-engine checks](#when-an-engine-breaks), load limits |
 | `settings export [PATH]` · `settings import ZIP [--paths]` | Save / restore your settings, presets and added models as one zip |
 

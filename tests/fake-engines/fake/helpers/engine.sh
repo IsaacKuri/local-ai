@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Test engine. The ref decides what an install does: v1, v2 (fine) · broken-build · hang-build ·
 # broken-load (builds, stops while loading) · noise (builds, answers with unreadable text) ·
-# snoop (tries to leave the sandbox and reports what it saw).
+# forgets-patches (ignores IK_PATCHES) · snoop (tries to leave the sandbox and reports what it saw).
 set -euo pipefail
 DIR="${ENGINE_SRC:?}"
 PORT="${PORT:-28742}"
@@ -20,6 +20,7 @@ case "${1:-}" in
         echo "SNOOP token=${MY_API_TOKEN:-none}"
         [[ -S "/run/user/$(id -u)/bus" ]] && echo "SNOOP bus visible" || echo "SNOOP bus hidden" ;;
     esac
+    [[ "$ref" == forgets-patches ]] || cut -f1 <<<"${IK_PATCHES:-}" > "$DIR/.ik-patches"
     echo "$ref" > "$DIR/version" ;;
   version) [[ -f "$DIR/version" ]] || exit 1; cat "$DIR/version" ;;
   activate) echo "$DIR" > "$IK_DATA_DIR/activated" ;;

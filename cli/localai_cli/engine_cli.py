@@ -4,7 +4,8 @@
   ik-local-ai-cli engine status ENGINE              version, support, dependencies, presets for this GPU
   ik-local-ai-cli engine deps ENGINE                dependency check; prints the commands for missing ones
   ik-local-ai-cli engine versions ENGINE            releases (newest first) and which one is installed
-  ik-local-ai-cli engine install ENGINE [REF]       build/install a release (default: newest); --yes to run
+  ik-local-ai-cli engine install ENGINE [REF]       build/install a release (default: newest); --yes to run,
+                                                    --without PATCH|all leaves platform optimizations out
   ik-local-ai-cli engine rollback ENGINE            switch back to the kept previous build (nothing is rebuilt)
 
 Every command takes --json. Exit code 0 = done, 1 = error, 2 = usage, 3 = needs the user
@@ -17,8 +18,8 @@ import json
 import sys
 import time
 
-from . import builds, updates
-from .config import SUPPORTED, Context, Engine
+from . import builds, patches, updates
+from .config import SUPPORTED, Context, Engine, platform_label
 from .jobs import JobRunner
 from .server import ServerManager, port_pid
 
@@ -45,6 +46,22 @@ def deps(ctx: Context, eng: Engine) -> list[dict]:
         rows.append({"id": d.id, "name": d.name, "ok": ok, "detail": line, "sudo": d.sudo, "notes": d.notes,
                      "install_command": f"{eng.deps_helper} install {d.id}"})
     return rows
+
+
+def optimizations(ctx: Context, eng: Engine) -> list[dict]:
+    off, have = patches.turned_off(eng), patches.applied(eng.src_dir(ctx.cfg))
+    return [{"id": p.id, "name": p.name, "on": p.id not in off, "in_active_build": p.id in have, "notes": p.notes}
+            for p in patches.available(ctx, eng)]
+
+
+def _choose(ctx: Context, eng: Engine, on: list[str], off: list[str]) -> set[str]:
+    """The ids that are off after --with/--without."""
+    known = {p.id for p in patches.available(ctx, eng)}
+    if bad := (set(on) | set(off)) - known - {"all"}:
+        raise SystemExit(f"{eng.name} has no optimization '{sorted(bad)[0]}' on {platform_label()} "
+                         f"(available: {', '.join(sorted(known)) or 'none'})")
+    left = patches.turned_off(eng) - (known if "all" in on else set(on))
+    return left | (known if "all" in off else set(off))
 
 
 def running_engines(ctx: Context) -> list[dict]:
@@ -85,6 +102,10 @@ def run(argv: list[str]) -> int:
     p.add_argument("--yes", action="store_true", help="accept the changelog and run the build")
     p.add_argument("--force", action="store_true", help="also when the engine is not supported on this GPU")
     p.add_argument("--no-test", action="store_true", help="switch to the new build without loading a model with it first")
+    p.add_argument("--without", action="append", default=[], metavar="PATCH",
+                   help="leave out an optimization for this platform (id from `engine status`, or all); remembered")
+    p.add_argument("--with", action="append", default=[], metavar="PATCH", dest="with_",
+                   help="turn an optimization on again (id or all)")
     cmd("rollback", "switch back to the kept previous build")
     a = ap.parse_args(argv[1:] if argv[:1] == ["engine"] else argv)
     try:
@@ -125,11 +146,15 @@ def _run(a) -> int:
                 "previous": st.previous or None, "previous_kept": bool(eng.isolated and builds.previous(eng)),
                 "last_failure": {"ref": st.failed_ref, "why": st.failed_why} if st.failed_ref else None,
                 "source": str(eng.src_dir(ctx.cfg)), "deps": rows,
+                "platform": platform_label(), "optimizations": optimizations(ctx, eng),
                 "presets": [{"id": p.id, "title": p.name, "model": p.model, "ai_tuned": p.ai_tuned}
                             for p in (prof.presets if prof else [])],
                 "models": sorted(eng.models), "log": str(eng.log_dir / "engine.log")}
         _out(a, data, f"{eng.name}: {data['installed'] or 'not installed'}  ({sup.status} on {gpu or 'no GPU'})\n"
              f"  deps: {sum(r['ok'] for r in rows)}/{len(rows)} ready\n"
+             f"  optimizations for {data['platform']}: "
+             + (", ".join(f"{o['id']} ({'on' if o['on'] else 'off'}, {'in' if o['in_active_build'] else 'NOT in'} the active build)"
+                          for o in data["optimizations"]) or "none") + "\n"
              f"  presets for this GPU: {', '.join(p['id'] for p in data['presets']) or 'none'}\n"
              f"  engine log: {data['log']}")
         return 0
@@ -168,14 +193,21 @@ def _run(a) -> int:
     ref = a.ref or target.tag
     notes = updates.changelog(rels, cur, target)[0] if target else ""
     busy = [r for r in running_engines(ctx) if r["engine"] == eng.id]
+    off = _choose(ctx, eng, a.with_, a.without)
+    opts = [{"id": p.id, "name": p.name, "on": p.id not in off} for p in patches.available(ctx, eng)]
+    flags = "".join(f" --with {x}" for x in a.with_) + "".join(f" --without {x}" for x in a.without)
     if not a.yes:
         _out(a, {"engine": eng.id, "from": cur, "to": ref, "changelog": notes, "running": busy,
-                 "next": f"ik-local-ai-cli engine install {eng.id} {ref} --yes"},
+                 "platform": platform_label(), "optimizations": opts,
+                 "next": f"ik-local-ai-cli engine install {eng.id} {ref}{flags} --yes"},
              f"{eng.name}: {cur or 'not installed'} -> {ref}\n\n{notes or '(no release notes)'}\n\n"
-             f"Run it with: ik-local-ai-cli engine install {eng.id} {ref} --yes")
+             f"Optimizations for {platform_label()}: "
+             + (", ".join(f"{o['id']} ({'on' if o['on'] else 'off'})" for o in opts) or "none") + "\n"
+             f"Run it with: ik-local-ai-cli engine install {eng.id} {ref}{flags} --yes")
         return 3
     if busy:
         raise SystemExit(f"{eng.name} is running (port {busy[0]['port']}, pid {busy[0]['pid']}); stop it first")
+    patches.set_off(eng, off)
     runner = JobRunner()
     runner.source = "cli"
     log = eng.log_dir / "install.log"

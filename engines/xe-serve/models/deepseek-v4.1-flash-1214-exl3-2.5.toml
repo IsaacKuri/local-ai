@@ -1,0 +1,39 @@
+# Model manifest (format: engines/README.md). Files download into the models
+# folder chosen in install.sh ({models}, default ~/models).
+
+[model]
+id           = "deepseek-v4.1-flash-1214-exl3-2.5"
+name         = "DeepSeek-V4.1-Flash 1214 · EXL3 2.5 bpw + DSpark"
+family       = "DeepSeek-V4.1-Flash-1214"
+arch         = "deepseek_v41"
+params       = "763B"
+quant        = "EXL3 2.5"
+bits         = 2.5
+format       = "exl3"
+publisher    = "Mia-AiLab"
+capabilities = ["tools", "reasoning"]
+description  = """DeepSeek's 763B MoE. Far larger than VRAM and RAM together: the most used experts stay in VRAM
+and RAM, the others and the Engram memory table are read from an NVMe SSD while it runs."""
+size_gib     = 360
+min_vram_gib = 24
+min_ram_gib  = 40
+needs_patches = ["wsl-large-memory"]   # under WSL2 it does not load, or hangs, without it
+
+[[source]]
+repo     = "Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-2xRTX-PRO-6000"   # 2.5 bpw, mul1, with the DSpark drafter
+dest     = "DeepSeek-V4.1-Flash-1214-EXL3-2.5bpw"
+include  = ["*"]
+exclude  = ["assets/*", "eval/*"]
+size_gib = 171.3
+
+[[source]]
+repo     = "deepseek-ai/DeepSeek-V4.1-Flash-1214"   # only the Engram table; 1017's doesn't fit this model
+dest     = "DeepSeek-V4.1-Flash-1214-engram"
+include  = ["model-00047-of-00048.safetensors", "model-00048-of-00048.safetensors", "config.json", "inference/*"]
+size_gib = 189
+
+[env]     # passed to helpers/engine.sh serve
+MODEL_DIR   = "{models}/DeepSeek-V4.1-Flash-1214-EXL3-2.5bpw"
+ENGRAM_DIR  = "{models}/DeepSeek-V4.1-Flash-1214-engram"
+HOT_PROFILE = "{models}/DeepSeek-V4.1-Flash-1214-EXL3-2.5bpw/hot-experts.xeh1"
+DSPARK      = "5"

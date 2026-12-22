@@ -214,7 +214,8 @@ def install(ctx: Context, eng: Engine, ref: str, job: Job, test: bool = True) ->
 def _install_in_place(ctx: Context, eng: Engine, ref: str, job: Job) -> str | None:
     before = installed_version(ctx, eng) or ""
     st = load_state(eng)
-    env = ctx.env_for(eng)
+    from . import patches
+    env = {**ctx.env_for(eng), **patches.env(ctx, eng)}
     job.log(f"Engine {eng.name}: {before or 'not installed'} -> {ref}  "
             f"(GPU {ctx.gpu.label if ctx.gpu else 'none'}; source {eng.src_dir(ctx.cfg)})")
     rc = job.run_cmd([str(eng.helper), "install", ref], env, cwd=eng.dir)

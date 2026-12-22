@@ -16,6 +16,7 @@ engines/<id>/
 │   ├── _default.toml           curated presets (shipped; replaced on updates)
 │   └── _custom.toml            the user's presets (git-ignored, never overwritten)
 ├── models/<model-id>.toml      model manifests (weights live in the user's models folder)
+├── patches/*.patch              source patches listed in engine.toml (optional)
 └── logs/                       engine.log (history, rotated), server.log, install.log, models.log (git-ignored)
 ```
 
@@ -41,6 +42,7 @@ engines/<id>/
 | `[provider] reasoning_efforts`, `live_caps`, `live_efforts` | The `reasoning_effort` values the engine accepts (low → high, plus its "off" word). `live_caps` is a GET path whose JSON has the live list at the dotted key `live_efforts`, read once a model is loaded. Requests are mapped onto these levels. |
 | `[build] isolated` | `true`: every version is built in its own folder (a new, empty `ENGINE_SRC`) in a sandbox and load-tested before it becomes active. `install` may then only write to `ENGINE_SRC`. |
 | `[build] disk_gib`, `activate` | Free disk space a build needs; `activate = true` calls the helper's `activate` after a switch, for things outside `ENGINE_SRC`. |
+| `[[patch]] id, name, files, platforms, vendors, archs, notes` | Source patches for builds, see [Patches](#patches). |
 | `[headroom] vram` | `"engine"`: the helper passes `IK_VRAM_RESERVE_MB` on to an engine that keeps it free. `"check"` (default): only checked before a load. |
 | `[source] github` | `owner/repo`. Its releases are the versions users can install or roll back to; release notes are the changelog. |
 | `prereleases` | Also offer prereleases (llama.cpp publishes every build as one). |
@@ -88,6 +90,7 @@ The CLI calls the helper with this environment:
 | model env | The `[env]` table of the preset's model manifest, with `{models}` expanded. |
 | preset env | The preset's `env` table. Overrides the model env. |
 | `PORT` | For `serve`: the port to listen on (public port + 1 behind the CLI's proxy). |
+| `IK_PATCHES` | For `install`: the patches to apply, picked by the CLI. Pass them to `ik_apply_patches`. |
 | `ENGINE_SEED` | For `install`: an older checkout whose git history can be copied (`ik_git_checkout` in `lib/common.sh` does). |
 | `IK_VRAM_RESERVE_MB`, `IK_RAM_LIMIT_MB` | For `serve`: VRAM to keep free (only when the user set it), and the RAM limit the engine runs under. |
 | `IK_ACTIVITY_BY_CLI` | `1` when the CLI runs the helper: the CLI writes the activity-log line itself. |
@@ -110,6 +113,30 @@ also goes to the engine log `logs/engine.log` (`ik_engine_log_self`; `start` pip
 server through `ik_engine_log_cmd server`). Print failures as `error: <what went wrong>` on
 stderr: the CLI shows the last such line as the cause of a failed job or a crash. The log format
 and how to interpret it: [docs/ENGINE-LOGS.md](../docs/ENGINE-LOGS.md).
+
+## Patches
+
+An engine can need a fix that only matters on one platform or GPU. Put the diff in `patches/` and declare it:
+
+```toml
+[[patch]]
+id        = "wsl-large-memory"
+name      = "Large GPU memory blocks on WSL2"        # shown in the install dialog
+files     = ["patches/wsl-large-memory.patch"]       # variants for other versions may follow, newest first
+platforms = ["wsl"]                                  # wsl | linux | *  (detected by the CLI)
+vendors   = ["intel"]                                # and archs, like dependencies
+notes     = "What it is for, in one or two sentences."
+```
+
+- The CLI picks the patches for the platform and the selected GPU. Each one is on by default and has an on/off
+  row in the install dialog (`engine install --without ID` / `--with ID`); the choice is remembered.
+- `install` calls `ik_apply_patches <checkout> <engine-id>` right after the checkout. If the lines around a change
+  moved, it is merged. **A patch that doesn't fit fails the build**, and the active version stays.
+- Applied ids are recorded in the build (`.ik-patches`). When the active build lacks one, the Engines view offers
+  to rebuild.
+- A model that can't run without a patch lists it in its manifest: `needs_patches = ["wsl-large-memory"]`. It is
+  then refused with an explanation, only where the patch applies.
+- Remove a patch once upstream has the fix, and say so in the changelog.
 
 ## GPU profiles
 

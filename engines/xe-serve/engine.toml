@@ -47,6 +47,15 @@ isolated = true                   # each version in its own folder, sandboxed, l
 disk_gib = 2.5
 activate = true                   # ~/.local/bin/xe-serve follows the active build
 
+# Source patches per platform and GPU (engines/README.md, "Patches"); on unless the user turns them off
+[[patch]]
+id        = "wsl-large-memory"
+name      = "Large GPU memory blocks on WSL2"
+files     = ["patches/wsl-large-memory.patch"]
+platforms = ["wsl"]
+vendors   = ["intel"]
+notes     = "WSL2 refuses GPU memory blocks of 4 GiB or more and sharing more than about 16 MiB of ordinary memory at once. This builds large blocks from small ones. [ref: m-xe-b60-deepseek]"
+
 [headroom]                        # cli/localai_cli/headroom.py
 vram = "engine"                    # --vram-reserve-mb keeps the headroom free
 
