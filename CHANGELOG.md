@@ -17,6 +17,8 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
 ## [Unreleased]
 
+## [0.1.0-beta.3] - 2026-12-22
+
 ### Highlights
 - **DeepSeek-V4.1-Flash 1214 (763B) on one 24 GB card**, with xe-serve: preset `xe-deepseek-v41`. Most of the model
   stays on the SSD, so it writes 3-9 tok/s; use it for single hard questions. Needs 360 GiB on an NVMe SSD, 64 GB of
@@ -322,6 +324,7 @@ First public beta.
 - `REFERENCES.MD` (dated sources and measurements), `CITATION.cff`, `AGENTS.md`
   standards.
 
-[Unreleased]: https://github.com/IsaacKuri/local-ai/compare/v0.1.0-beta.2...HEAD
+[Unreleased]: https://github.com/IsaacKuri/local-ai/compare/v0.1.0-beta.3...HEAD
+[0.1.0-beta.3]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.3
 [0.1.0-beta.2]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.2
 [0.1.0-beta.1]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.1
