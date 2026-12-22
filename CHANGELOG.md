@@ -82,6 +82,7 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
   `logs --json` output, triage steps, exit codes, common causes), for agents and people.
 
 ### Changed
+- xe-serve's model list for the guided setup is the one of 0.19.0 and includes Muse Glimmer 1.5.
 - Safeguards also work with `--headless`, and refuse loads that wouldn't leave the headroom free, counting
   the VRAM other programs use.
 - A preset that fails 3 times in 10 minutes is no longer reloaded by every request; starting it by hand

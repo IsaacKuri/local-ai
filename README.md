@@ -88,7 +88,7 @@ Your configuration lives outside the repo:
 | `~/.config/ik-local-ai/settings.json` | UI settings (auto-unload, last preset) |
 | `~/.local/share/ik-local-ai/engines/<id>/state.json` | installed release, previous release, GPU it was built for |
 
-**Versions:** the CLI is in **beta** (`0.1.0-beta.1`). Releases follow SemVer
+**Versions:** the CLI is in **beta** (`0.1.0-beta.N`). Releases follow SemVer
 with beta → rc → stable channels; see [`CHANGELOG.md`](CHANGELOG.md) and
 [Versions of the CLI](cli/README.md#versions-of-the-cli). Update or roll back from
 Engines → *ik-local-ai-cli … versions*, or with `ik-local-ai-cli --update` /
