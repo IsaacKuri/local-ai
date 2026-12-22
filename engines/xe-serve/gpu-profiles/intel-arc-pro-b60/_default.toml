@@ -15,30 +15,57 @@
 [profile]   # card facts: gpu-db/cards/intel-arc-pro-b60.toml
 default_preset = "xe-agents"
 
+# Tuned on xe-serve 0.17.1 [ref: m-xe-b60-presets]. Common to all Qwen4 presets:
+# - MTP depth 2 beats the upstream 3 on this card: 109-118 vs 99-108 tok/s for one chat, 171 vs 155 total
+#   with 4 chats, 219 vs 208 with 8 (depth 4 is no better than 3).
+# - xe-serve sizes ONE paged KV pool to fill the free VRAM; MAX_SEQ is only the longest request. INT8 KV
+#   doubles what that pool holds (~450K tokens instead of ~240K) at the same speed, so parallel slots
+#   rarely wait for KV.
+# - Agent-loop guards (an agent that sends no max_tokens once got a 44K-token runaway): reasoning is
+#   capped at 8K tokens, replies at 16K unless the client asks, light presence penalty.
+
 [[preset]]
 id          = "xe-agents"
 name        = "Agents"
 model       = "qwen4-35b-a3b-xebit4.3"
-description = "Default: the upstream 1x B60 recipe. MTP depth 3; prefill is sliced so subagents keep decoding. ~149 tok/s total with 4 chats."
-env = { MAX_SEQ = "131072", MAX_CONCURRENT = "4", MTP_K = "3", PREFILL_SLICE = "2" }
-decode_tps  = 104
-prefill_tps = 4800
+description = "Default: an agent plus subagents. Prefill is sliced so the others keep decoding while one reads a long prompt (gaps stay under ~130 ms during a 63K-token prefill). 4 chats: ~171 tok/s total; a 5th waits."
+env = { MAX_SEQ = "131072", MAX_CONCURRENT = "4", MTP_K = "2", PREFILL_SLICE = "2", KV_QUANT = "int8", EXTRA_ARGS = "--thinking-token-budget 8192 --default-max-tokens 16384 --presence-penalty 1.0" }
+vram_gib    = 19.2
+decode_tps  = 105
+prefill_tps = 5940
 uses        = ["agents", "coding", "parallel", "vision"]
+
+[[preset]]
+id          = "xe-agents-64k"
+name        = "Agents · 8 slots"
+model       = "qwen4-35b-a3b-xebit4.3"
+description = "Twice the parallel requests at half the window: for agent swarms and many short subagent calls. 8 chats: ~220 tok/s total (~38 each); a 9th waits."
+env = { MAX_SEQ = "65536", MAX_CONCURRENT = "8", MTP_K = "2", PREFILL_SLICE = "2", KV_QUANT = "int8", EXTRA_ARGS = "--thinking-token-budget 8192 --default-max-tokens 16384 --presence-penalty 1.0" }
+vram_gib    = 19.9
+decode_tps  = 103
+prefill_tps = 6250
+uses        = ["agents", "coding", "parallel"]
 
 [[preset]]
 id          = "xe-single"
 name        = "Single agent · lowest latency"
 model       = "qwen4-35b-a3b-xebit4.3"
-description = "No prefill slicing: every request gets the whole card. Best time to first token for one interactive agent; a second chat waits."
-env = { MAX_SEQ = "131072", MAX_CONCURRENT = "1", MTP_K = "3", PREFILL_SLICE = "0" }
+description = "No prefill slicing: every request gets the whole card. Fastest single stream and time to first token for one interactive agent; a second chat waits."
+env = { MAX_SEQ = "131072", MAX_CONCURRENT = "1", MTP_K = "2", PREFILL_SLICE = "0", EXTRA_ARGS = "--thinking-token-budget 8192 --default-max-tokens 16384 --presence-penalty 1.0" }
+vram_gib    = 18.7
+decode_tps  = 107
+prefill_tps = 6830
 uses        = ["agents", "coding", "chat"]
 
 [[preset]]
 id          = "xe-long"
-name        = "Long context · INT8 KV"
+name        = "Long context"
 model       = "qwen4-35b-a3b-xebit4.3"
-description = "INT8 KV cache (half the VRAM of BF16) so the 256K window fits next to the weights."
-env = { MAX_SEQ = "262144", MAX_CONCURRENT = "1", MTP_K = "3", PREFILL_SLICE = "0", KV_QUANT = "int8" }
+description = "INT4 KV: the pool holds ~696K tokens next to the weights and vision. Recalled a code from a 589K-token prompt (prefill 204 s, ~2,900 tok/s). 1M requests don't fit the pool."
+env = { MAX_SEQ = "655360", MAX_CONCURRENT = "1", MTP_K = "2", PREFILL_SLICE = "0", KV_QUANT = "int4", EXTRA_ARGS = "--thinking-token-budget 8192 --default-max-tokens 16384 --presence-penalty 1.0" }
+vram_gib    = 22.0
+decode_tps  = 106
+prefill_tps = 6450
 uses        = ["long-context"]
 
 [[preset]]
@@ -46,7 +73,46 @@ id          = "xe-lowram"
 name        = "Low host RAM"
 model       = "qwen4-35b-a3b-xebit4.3-lm4"
 description = "Like Agents, with the 9.5 GiB 4-bit n-gram table instead of the 19.4 GiB INT8 one: for hosts with < 32 GB RAM."
-env = { MAX_SEQ = "131072", MAX_CONCURRENT = "4", MTP_K = "3", PREFILL_SLICE = "2" }
+env = { MAX_SEQ = "131072", MAX_CONCURRENT = "4", MTP_K = "2", PREFILL_SLICE = "2", KV_QUANT = "int8", EXTRA_ARGS = "--thinking-token-budget 8192 --default-max-tokens 16384 --presence-penalty 1.0" }
+
+# ---- Muse Glimmer 1.5 30B: batch 1 only in xe-serve 0.17.1 (--max-concurrent > 1 is refused), so no
+# agent-swarm preset. DFlash-2 depth 7 is fastest on average (7: 61-74, 5: 60-70, 11: 58-63, 15: 54-58 tok/s);
+# INT4 KV costs ~11% decode, so it is used only where bf16 KV doesn't fit. No --thinking-token-budget here:
+# with it xe-serve decodes Muse serially (24 instead of ~70 tok/s). 1M (INT4 KV, 22.6 GiB) loads, but a
+# ~1M-token prompt lost the device after 37 min [ref: m-xe-b60-presets].
+
+[[preset]]
+id          = "muse-single"
+name        = "Single agent"
+model       = "muse-glimmer-15-30b-int4"
+description = "bf16 KV, DFlash-2 depth 7. Reasons at xhigh effort by default (ask for less with reasoning_effort); replies are capped at 16K tokens unless the client asks."
+env = { MAX_SEQ = "131072", DFLASH_K = "7", EXTRA_ARGS = "--default-max-tokens 16384" }
+vram_gib    = 21.6
+decode_tps  = 61
+prefill_tps = 1700
+uses        = ["agents", "coding", "chat", "reasoning", "vision"]
+
+[[preset]]
+id          = "muse-long"
+name        = "Long context"
+model       = "muse-glimmer-15-30b-int4"
+description = "bf16 KV. Recalled a code from a 209K-token prompt (prefill 4.6 min, ~750 tok/s). One start in ten aborted in Intel's GPU runtime (linear_stream.h); starting again worked."
+env = { MAX_SEQ = "262144", DFLASH_K = "7", EXTRA_ARGS = "--default-max-tokens 16384" }
+vram_gib    = 21.9
+decode_tps  = 62
+prefill_tps = 1690
+uses        = ["long-context", "reasoning"]
+
+[[preset]]
+id          = "muse-max"
+name        = "Maximum context"
+model       = "muse-glimmer-15-30b-int4"
+description = "INT4 KV for the largest window that held up: recalled a code from a 416K-token prompt, but that prefill took 24.5 min (~280 tok/s). For whole-repository or book-length reads."
+env = { MAX_SEQ = "524288", DFLASH_K = "7", KV_QUANT = "int4", EXTRA_ARGS = "--default-max-tokens 16384" }
+vram_gib    = 22.9
+decode_tps  = 62
+prefill_tps = 1650
+uses        = ["long-context"]
 
 # ---- other models xe-serve runs (one request at a time: xe-serve batches slots on Qwen4 only)
 
@@ -55,7 +121,7 @@ id          = "xe-gemma4"
 name        = "Suffix drafting"
 model       = "gemma-4-26b-a4b-int4"
 description = "Exact suffix drafting speeds up repetitive output (code edits). Prefill measured at 10K tokens."
-env = { MAX_SEQ = "262144", MAX_CONCURRENT = "1", SUFFIX_DRAFT = "4" }
+env = { MAX_SEQ = "262144", MAX_CONCURRENT = "1", SUFFIX_DRAFT = "4", REASONING = "on" }   # reasoning unless a request turns it off
 vram_gib    = 18.9
 decode_tps  = 75
 prefill_tps = 960
@@ -66,8 +132,8 @@ id          = "xe-inkling2"
 name        = "DSpark"
 model       = "inkling-2-mini-nvfp4"
 description = "Built-in DSpark drafter, depth 5 (the upstream recipe). ~39 tok/s on long answers; no prompt cache, so an 8K prompt waits ~40 s."
-env = { MAX_SEQ = "65536", MAX_CONCURRENT = "1", DSPARK = "5" }
-vram_gib    = 20.8
+env = { MAX_SEQ = "49152", MAX_CONCURRENT = "1", DSPARK = "5" }   # 64K needs 22.34 GiB + 1 GiB reserve on xe-serve 0.17.1: no start
+vram_gib    = 21.2
 decode_tps  = 53
 prefill_tps = 200
 uses        = ["reasoning", "chat"]
@@ -76,9 +142,9 @@ uses        = ["reasoning", "chat"]
 id          = "xe-inkling2-long"
 name        = "Long context"
 model       = "inkling-2-mini-nvfp4"
-description = "The largest window xe-serve 0.15 fits on 24 GB; DSpark is off (it costs 0.9 GiB). Prefill slows as the window fills: a 118K prompt took 14.5 min."
-env = { MAX_SEQ = "126976", MAX_CONCURRENT = "1" }
-vram_gib    = 21.7
+description = "The largest window xe-serve 0.17.1 starts with on 24 GB (96K needs 22.4 GiB + its 1 GiB reserve); DSpark is off. Prefill slows as the window fills."
+env = { MAX_SEQ = "81920", MAX_CONCURRENT = "1" }
+vram_gib    = 22.2
 decode_tps  = 43
 prefill_tps = 136
 uses        = ["reasoning"]

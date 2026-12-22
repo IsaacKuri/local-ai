@@ -76,6 +76,7 @@ class Candidate:
     defaults: dict[str, str] = field(default_factory=dict)
     capabilities: list[str] = field(default_factory=list)
     features: list[str] = field(default_factory=list)
+    thinking: str = ""                    # "always" | "off-by-default" | "" (manifest `thinking`)
     file_gib: float = 0
     host_gib: float = 0
     fit: ModelFit | None = None
@@ -145,7 +146,7 @@ def from_manifest(eng: Engine, m: ModelManifest) -> Candidate:
                      origin="added" if m.origin == "user" else "curated", description=m.description,
                      params=m.params, format=m.format, publisher=m.publisher, license=m.license,
                      sources=m.sources, env=m.env_raw, defaults=m.defaults, capabilities=m.capabilities,
-                     features=m.features + (["vision"] if m.vision_raw else []),
+                     features=m.features + (["vision"] if m.can_see else []), thinking=m.thinking,
                      file_gib=fd.file_gib if fd else m.size_gib, host_gib=fd.host_gib if fd else 0, fit=fd, manifest=m)
 
 
@@ -210,7 +211,8 @@ def from_catalog(eng: Engine, e: dict) -> Candidate:
                   license=str(e.get("license", "")), badge=str(e.get("badge", "")), sources=srcs,
                   env={k: str(v) for k, v in e.get("env", {}).items()},
                   defaults={k: str(v) for k, v in e.get("defaults", {}).items()}, capabilities=caps,
-                  features=[str(x) for x in e.get("features", [])], file_gib=gpu, host_gib=0, options=opts,
+                  features=[str(x) for x in e.get("features", [])], thinking=str(e.get("thinking", "")),
+                  file_gib=gpu, host_gib=0, options=opts,
                   notes=[str(n) for n in e.get("notes", [])],
                   engine_fit=bool(e["fits_here"]) if "fits_here" in e else None)
     if w := buffer_warning(eng, info):
@@ -225,7 +227,7 @@ def from_catalog(eng: Engine, e: dict) -> Candidate:
 
 def _uses(caps: list[str], feats: list[str]) -> list[str]:
     return (["chat"] + (["agents", "coding"] if "tools" in caps else []) + (["reasoning"] if "reasoning" in caps else [])
-            + (["vision"] if "vision" in feats else []))
+            + (["vision"] if "vision" in feats or "vision" in caps else []))
 
 
 def candidates(ctx: Context, eng: Engine) -> list[Candidate]:
@@ -344,7 +346,7 @@ def manifest_text(c: Candidate, picks: dict[str, str] | None = None) -> str:
              "[model]"]
     model = {"id": c.id, "name": c.name, "family": c.family, "params": c.params, "quant": c.quant,
              "format": c.format, "publisher": c.publisher, "license": c.license, "capabilities": c.capabilities,
-             "features": [f for f in feats if f != "vision"], "description": c.description,
+             "features": [f for f in feats if f != "vision"], "thinking": c.thinking, "description": c.description,
              "size_gib": round(gpu + host, 2), "min_vram_gib": round(fd.base_gib + 1, 1) if fd.base_gib else 0,
              "min_ram_gib": round(host + 8, 0) if host else 0}
     if vision:
@@ -563,7 +565,7 @@ def params(eng: Engine, m: ModelManifest, models_dir: Path | None = None) -> lis
         if eng.slots_env:
             ps.append(SetupParam("slots", "Parallel requests", eng.slots_env, "int", min=1, max=8, default="1",
                                  affects="slots"))
-    have = set(m.features) | set(m.capabilities) | ({"vision"} if m.vision_raw else set()) \
+    have = set(m.features) | set(m.capabilities) | ({"vision"} if m.can_see else set()) \
         | ({"offload"} if eng.cpu_offload and m.fit and m.fit.layers else set())
     return [p for p in ps if not p.needs or p.needs in have]
 
@@ -606,7 +608,9 @@ def safe_values(ctx: Context, eng: Engine, m: ModelManifest) -> tuple[dict[str, 
             if n:
                 why.append(f"{p.label}: {n} (the weights don't fit the GPU otherwise)")
         elif p.needs == "vision":
-            vals[p.env] = "1" if m.has_vision(ctx.cfg.models_dir) or m.vision_raw else "0"
+            vals[p.env] = "1" if m.can_see else "0"          # on whenever the model can see
+        elif p.needs == "reasoning":
+            vals[p.env] = p.choices[0] if p.choices else "1"   # on ("on" / "1") whenever the model reasons
         elif p.needs == "mtp" and p.kind == "bool":
             vals[p.env] = "1"
             why.append(f"{p.label}: on (the model has a drafter/MTP head; turn it off if the engine rejects it)")

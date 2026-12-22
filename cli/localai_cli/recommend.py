@@ -203,7 +203,7 @@ def _uses(fd: ModelFit | None, manifests: list[ModelManifest], presets: list[Pre
     if not got:
         caps = {c for m in manifests for c in m.capabilities}
         got = ["chat"] + (["agents", "coding"] if "tools" in caps else []) + (["reasoning"] if "reasoning" in caps else [])
-    if any(m.vision_raw for m in manifests) and "vision" not in got:
+    if any(m.can_see for m in manifests) and "vision" not in got:
         got.append("vision")
     return [u for u in USES if u in got]
 

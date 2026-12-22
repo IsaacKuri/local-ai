@@ -80,6 +80,8 @@ SUFFIX_DRAFT="${SUFFIX_DRAFT:-}"   # exact n-gram suffix drafting depth (Gemma-4
 DSPARK="${DSPARK:-}"               # Inkling-2 built-in DSpark drafter depth (upstream recipe: 5)
 DFLASH="${DFLASH:-}"               # DFlash drafter directory (dense Gemma-4 12B)
 DFLASH_K="${DFLASH_K:-}"
+VISION="${VISION:-1}"              # 0 = --no-vision (frees the vision tower's VRAM); 1 = engine default (on when the checkpoint has one)
+REASONING="${REASONING:-on}"       # off = --no-think (no reasoning unless a request asks); on = engine default
 EXTRA_ARGS="${EXTRA_ARGS:-}"       # anything else, passed through verbatim
 # Largest single GPU buffer, in MiB. Under WSL the driver reports 1024 MiB, and
 # xe-serve refuses a bigger tensor before trying (Gemma-4 26B's embedding table is
@@ -149,7 +151,12 @@ cmd_install() {
 
 cmd_version() {
   [[ -d "$XS_DIR/.git" && -x "$XS_BIN" ]] || { echo "not installed" >&2; return 1; }
-  git -C "$XS_DIR" describe --tags --always
+  # Ask the binary which commit it was built from: the checkout moves before the build, so after a
+  # failed build HEAD is a version that was never built.
+  local commit
+  commit="$("$XS_BIN" --version 2>/dev/null | sed -n 's/.*(commit \([0-9a-f]\{7,\}\).*/\1/p' || true)"
+  git -C "$XS_DIR" describe --tags --always "${commit:-HEAD}" 2>/dev/null \
+    || git -C "$XS_DIR" describe --tags --always
 }
 
 fetch() {  # fetch <hf-repo> <file> <dest-dir>   (resumable)
@@ -217,6 +224,8 @@ server_args() {
   [[ -n "$DSPARK" && "$DSPARK" != 0 ]] && a+=(--dspark "$DSPARK")
   [[ -n "$DFLASH" ]] && a+=(--dflash "$DFLASH")
   [[ -n "$DFLASH_K" ]] && a+=(--dflash-k "$DFLASH_K")
+  [[ "$VISION" == 0 && " $EXTRA_ARGS " != *" --no-vision "* ]] && a+=(--no-vision)
+  [[ "$REASONING" == off ]] && a+=(--no-think)
   # shellcheck disable=SC2206
   [[ -n "$EXTRA_ARGS" ]] && a+=($EXTRA_ARGS)
   local dev; dev="$(device_index)"
@@ -240,7 +249,7 @@ cmd_args() { echo "$(find_bin) $(server_args | tr '\n' ' ')"; }
 cmd_start() {
   [[ -n "$(gui_pids)" ]] && { gui_owned_note "$(gui_pids)"; exit 1; }
   server_running && die "already running on port $PORT (./engine.sh status / stop)"
-  local vars; vars="$(env | grep -E '^(TIER|MODEL_DIR|PLE_DIR|PLE_FILE|HOST|PORT|MAX_SEQ|MAX_CONCURRENT|MTP_K|PREFILL_SLICE|KV_QUANT|KV_DTYPE|SUFFIX_DRAFT|DSPARK|DFLASH|DFLASH_K|MAX_ALLOC_MB|EXTRA_ARGS|XS_DIR|XS_BIN|MODELS_DIR|GPU_VENDOR|GPU_ARCH|GPU_PCI|DEVICE)=' \
+  local vars; vars="$(env | grep -E '^(TIER|MODEL_DIR|PLE_DIR|PLE_FILE|HOST|PORT|MAX_SEQ|MAX_CONCURRENT|MTP_K|PREFILL_SLICE|KV_QUANT|KV_DTYPE|SUFFIX_DRAFT|DSPARK|DFLASH|DFLASH_K|VISION|REASONING|MAX_ALLOC_MB|EXTRA_ARGS|XS_DIR|XS_BIN|MODELS_DIR|GPU_VENDOR|GPU_ARCH|GPU_PCI|DEVICE)=' \
                       | sed "s/'/'\\\\''/g; s/^\([^=]*\)=\(.*\)$/export \1='\2';/" | tr '\n' ' ' || true)"
   mkdir -p "$LOG_DIR"
   tmux new-session -d -s "$SESSION" \

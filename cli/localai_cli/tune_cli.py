@@ -89,6 +89,8 @@ def run(argv: list[str]) -> int:
     p.add_argument("--note", default="", help="why this trial (recorded)")
     p.add_argument("--ports", default="28741,28742", help="PROVIDER,ENGINE test ports (default 28741,28742)")
     p.add_argument("--load-timeout", type=float, default=900)
+    p.add_argument("--request-timeout", type=float, default=900,
+                   help="seconds per test request (raise it for deep needles: a 1M-token prefill takes many minutes)")
     p.add_argument("--allow-busy-gpu", action="store_true", help="run although another engine holds the GPU")
     p = cmd("trials", "past trials")
     p.add_argument("--engine", default="")
@@ -164,7 +166,8 @@ def _run(a) -> int:
             raise TrialError(f"unknown tests {bad} (have {', '.join(TESTS)})")
         say = (lambda s: print(s, file=sys.stderr, flush=True)) if a.json else (lambda s: print(s, flush=True))
         r = run_trial(ctx, a.preset, _kv(a.set), tests, a.prompt_tokens, a.gen_tokens, a.repeat, a.needle_tokens,
-                      a.agent, (pp, ep), a.load_timeout, allow_busy_gpu=a.allow_busy_gpu, note=a.note, say=say)
+                      a.agent, (pp, ep), a.load_timeout, request_timeout=a.request_timeout,
+                      allow_busy_gpu=a.allow_busy_gpu, note=a.note, say=say)
         _out(a, r, _row(r) + (f"\n  cause: {r['cause']}" if r.get("cause") else "")
              + (f"\n  load {r['load_s']} s" if r.get("load_s") else "") + f"\n  saved: {r['log'][:-4]}.json")
         return 0 if r["status"] == "ok" else 1

@@ -10,9 +10,12 @@ params      = "26B"
 quant       = "NVFP4/MXFP8"
 bits        = 4.5
 format      = "safetensors"
-capabilities = ["reasoning"]   # no native tools in xe-serve: the provider does tool calling through the prompt
-thinking    = "always"         # reasons on every request: effort / thinking switches have no effect (xe-serve 0.14)
-features_off = ["json_schema", "json_object"]   # response_format came back as whitespace + "{}"
+# Checked on xe-serve 0.17.1 [ref: m-xe-capabilities]: text only (the checkpoint has a vision tower,
+# xe-serve has no Inkling-2 vision encoder), no native tools (HTTP 400: "Tool calling is unavailable
+# for model family 'inkling2_loop'"), json_schema still loops on whitespace.
+capabilities = ["reasoning"]   # the provider does tool calling through the prompt
+thinking    = "always"         # reasons on every request, even with reasoning_effort "off"
+features_off = ["json_schema", "json_object"]
 description = """Thinking Machines Inkling-2-Mini, the official checkpoint as published
 (NVFP4 experts in layers 0-19, MXFP8 in 20-23, BF16 dense) plus its built-in
 DSpark drafter (mtp.safetensors). xe-serve runs it natively, no conversion.

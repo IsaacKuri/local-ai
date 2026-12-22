@@ -18,6 +18,12 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 ## [Unreleased]
 
 ### Highlights
+- **Retuned Qwen4 and new Muse Glimmer 1.5 presets for the Arc Pro B60**, each measured on the card
+  (xe-serve 0.17.1). Qwen4: *Agents* (128K, 4 slots), new *Agents · 8 slots* (64K), *Single agent*
+  (128K) and *Long context* now 640K (was 256K) — MTP depth 2 instead of 3 (~10% faster) and INT8 KV
+  for the shared pool, plus agent-loop guards (reasoning capped at 8K tokens, replies at 16K unless asked).
+  Muse Glimmer: *Single agent* (128K), *Long context* (256K) and *Maximum context* (512K); it runs one
+  request at a time, so no multi-slot preset. Muse Glimmer is now a curated model.
 - **Optional API keys and LAN access.** A new **Network & keys** view generates API keys (shown
   once, stored as fingerprints) and turns LAN access on and off. From the network every request
   needs a key; on this computer a key is optional. Under WSL the provider still listens on
@@ -52,6 +58,29 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
   keeps its traceback in the engine log.
 
 ### Fixed
+- llama.cpp (SYCL) failed to build with "icx ... not found in the PATH" after an `apt upgrade` that
+  installed a newer oneAPI runtime without its compiler. The newest complete compiler is used now,
+  and a missing compiler is named with the command that installs it.
+- llama.cpp and xe-serve: after a failed build the Engines view showed the version that failed as installed; it
+  now shows the version of the binaries that are really there.
+- `tune trial`: the recall (needle) test asks without reasoning, so models that think at length by
+  default (Muse Glimmer) no longer fail it with an empty answer; a trial whose engine crashed while
+  the provider was still up is reported as `crashed` instead of `ok`; new `--request-timeout` for
+  deep needles (a 600K-token prompt takes minutes).
+- Models added from the xe-serve catalog showed no vision, reasoning or native tools when xe-serve
+  supports them (Muse Glimmer 1.5: all three; Gemma-4 and Qwen3.8: reasoning). The catalog now
+  knows xe-serve 0.17's model families, and a manifest can declare vision built into the weights
+  (`capabilities = [..., "vision"]`). Gemma-4 on xe-serve stays text only: xe-serve has no
+  Gemma vision encoder (use the llama.cpp Gemma-4 models with their vision projector for images).
+- xe-serve capabilities re-checked on 0.17.1 against every downloaded model: Gemma-4-26B now
+  offers JSON mode (the 0.14 whitespace loop is fixed), Llama-3.1 from the catalog no longer
+  claims native tool calling (xe-serve has none for it; the provider handles tools), and the two
+  Inkling-2-Mini presets, which no longer started (over VRAM by 0.4 GiB), use 48K (DSpark) and
+  80K windows. Inkling-2 stays text only with prompt-based tools.
+- **Vision and reasoning are settings in the model setup for xe-serve too** (llama.cpp had
+  them), on by default whenever the model has them. Off passes `--no-vision` (frees the vision
+  tower's VRAM) or `--no-think`. For a model that only reasons when asked (Gemma-4 on xe-serve),
+  a preset with reasoning on makes the provider ask for it on requests that don't say.
 - An engine helper without its executable bit (after a copy or an edit from Windows) failed
   every build with `PermissionError`; it now runs through `bash` with a warning.
 - `server.log` was overwritten on every start, so the output of a crash was lost after a

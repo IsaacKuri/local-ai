@@ -10,11 +10,11 @@ params      = "26B-A4B"
 quant       = "INT4-G16"
 bits        = 4.0
 format      = "safetensors"
-capabilities = ["tools", "reasoning"]  # xe-serve serves Gemma-4 as text only (no vision tower)
-thinking    = "off-by-default"         # reasons only when a request asks for it
-# response_format (json_schema / json_object) on xe-serve 0.14: the grammar lets the model emit
-# whitespace first, and Gemma-4 keeps emitting it until max_tokens. Refused until that is fixed.
-features_off = ["json_schema", "json_object"]
+# The checkpoint has a vision tower, but xe-serve 0.17.1 has no Gemma-4 vision encoder: text only
+# (images get HTTP 400). Native tools, reasoning and response_format (json_object / json_schema)
+# work on 0.17.1; the 0.14 whitespace loop is gone [ref: m-xe-capabilities].
+capabilities = ["tools", "reasoning"]
+thinking    = "off-by-default"         # reasons only when a request asks (or a preset sets REASONING = "on")
 description = """Google Gemma-4 26B MoE (4B active, 128 experts), quantized by the xe-serve
 author for Xe2 (HF-INT4 group 16, GPTQ). 14.7 GiB, fully resident on a 24 GB
 card; one request at a time (xe-serve batches slots on Qwen4 only)."""

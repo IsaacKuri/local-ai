@@ -148,7 +148,8 @@ class ModelEntry:
 
     @property
     def reasoning(self) -> bool:
-        return self.has("reasoning") and bool(self.manifest and "reasoning" in self.manifest.capabilities)
+        return self.has("reasoning") and bool(self.manifest and "reasoning" in self.manifest.capabilities) \
+            and self.preset.env.get("REASONING", "") != "off"          # the preset turned it off
 
     @property
     def embeddings(self) -> bool:
@@ -494,6 +495,13 @@ SELF_ID = secrets.token_urlsafe(24)   # this process's own callers (benchmark pa
 INTERNAL_HEADER = "X-IK-Internal"
 
 
+def _asks_reasoning(data: dict) -> bool:
+    """The request says something about reasoning itself (any of the usual switches)."""
+    kw = data.get("chat_template_kwargs")
+    return any(k in data for k in ("reasoning_effort", "reasoning", "thinking", "think", "enable_thinking")) \
+        or (isinstance(kw, dict) and "enable_thinking" in kw)
+
+
 def oai_error(message: str, etype: str = "invalid_request_error", code: str | None = None) -> dict:
     return {"error": {"message": message, "type": etype, "code": code}}
 
@@ -668,6 +676,11 @@ class ProviderRouter:
             return live.lower() in EFFORT_OFF
         return bool(e.manifest and e.manifest.thinking == "off-by-default")
 
+    def reasoning_by_default(self, e: ModelEntry) -> bool:
+        """The preset asks for reasoning (REASONING=on) but the model only reasons when a request asks."""
+        return e.reasoning and not e.thinking_always and e.preset.env.get("REASONING", "") == "on" \
+            and self.thinking_default_off(e)
+
     async def lease(self, e: ModelEntry) -> tuple[str | None, float]:
         """Wait until `e` is loaded and ready; count the caller as in flight.
         Returns (error, seconds spent loading). Call release() when done."""
@@ -757,6 +770,12 @@ class ProviderRouter:
                     and self.thinking_default_off(e):
                 return "medium"
             return v
+        if self.reasoning_by_default(e) and not _asks_reasoning(data):
+            # the preset turns reasoning on, the model's default is off (Gemma-4 on xe-serve): ask for it
+            if path in ("/v1/responses", "/responses"):
+                data["reasoning"] = {**(data.get("reasoning") or {}), "effort": "on"}
+            elif path not in ("/tokenize", "/detokenize", "/v1/completions", "/completions"):
+                data["reasoning_effort"] = "on"
         if "reasoning_effort" in data:
             v = normalize_effort(on(data.get("reasoning_effort")), levels)
             if v is None:

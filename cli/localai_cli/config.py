@@ -250,7 +250,8 @@ class ModelManifest:
     bits: float = 0                       # bits per weight
     format: str = ""                      # gguf | safetensors
     publisher: str = ""
-    capabilities: list[str] = field(default_factory=list)  # tools, reasoning (vision comes from `vision`)
+    capabilities: list[str] = field(default_factory=list)  # tools, reasoning, vision (= built into the weights;
+                                                           # separate vision files go in `vision`)
     features_off: list[str] = field(default_factory=list)  # engine [provider] features this model lacks
     thinking: str = ""                    # "always" = the model reasons on every request (can't be turned off)
     tool_mode: str = ""                   # "" = native when capabilities has "tools", else "prompt"; or "off"
@@ -268,7 +269,19 @@ class ModelManifest:
     def vision_files(self, models_dir: Path) -> list[Path]:
         return [Path(p.replace("{models}", str(models_dir))) for p in self.vision_raw]
 
+    @property
+    def vision_builtin(self) -> bool:
+        """The checkpoint itself carries the vision tower (no separate projector file)."""
+        return "vision" in self.capabilities
+
+    @property
+    def can_see(self) -> bool:
+        """The model takes images with this engine (built in, or with its vision files)."""
+        return self.vision_builtin or bool(self.vision_raw)
+
     def has_vision(self, models_dir: Path) -> bool:
+        if self.vision_builtin:
+            return True
         files = self.vision_files(models_dir)
         return bool(files) and all(f.is_file() for f in files)
 

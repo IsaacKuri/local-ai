@@ -180,7 +180,9 @@ params = "35B-A3B"             #   architecture, parameter label, quantization,
 quant = "XeBit4.3"             #   bits per weight, file format, publisher
 bits = 4.3
 format = "safetensors"
-capabilities = ["tools", "reasoning"]   # what the model can do on this engine (vision: see `vision`)
+capabilities = ["tools", "reasoning"]   # what the model can do on this engine; add "vision" when the
+                                        # checkpoint itself carries a vision tower the engine runs
+                                        # (separate projector/vision files go in `vision`)
 # thinking = "always"          # reasons on every request ("off-by-default": only when asked)
 # features_off = ["json_schema", "json_object"]   # engine [provider] features this model lacks
 vision = ["{models}/Qwen4-35B-A3B-XeBit4.3/qwen4_vision.safetensors"]  # image input when these exist
@@ -248,7 +250,7 @@ repo     = "SergiioB/Qwen4-35B-A3B-XeBit4.9"
 - **`hf` download:** files come from Hugging Face. Downloads resume and are size-checked; Verify also checks the sha256 against Hugging Face's LFS hash.
 - **`helper` method:** for models that need post-processing (llama.cpp's engram table). List what they occupy in `paths = [...]`.
 - **Model provider:** `family` names the base model in `/v1/models` (ids like `qwen4-35b-a3b-128k-xebit4.3-int8-4slots`, the title as a slug; names are the preset titles, e.g. `Qwen4-35B-A3B · 128K · XeBit4.3+INT8 · 4 slots`); without it, the part of `name` before ` · ` is used. `vision` lists the files that make image input work (a vision tower, an `mmproj`); the model is advertised as `text+image` only when all of them exist and the preset doesn't set `VISION=0`.
-- **Per-model limits:** an engine runs several model families, and not every family gets every feature. `capabilities` says what *this model on this engine* does natively, `features_off` removes engine features, and `thinking = "always"` marks a model whose reasoning can't be switched off. The provider advertises exactly that and refuses the rest with a 400 before loading anything.
+- **Per-model limits:** an engine runs several model families, and not every family gets every feature. `capabilities` says what *this model on this engine* does natively, `features_off` removes engine features, `thinking = "always"` marks a model whose reasoning can't be switched off, and `thinking = "off-by-default"` one that reasons only when asked (a preset with `REASONING = "on"` makes the provider ask). Presets turn vision and reasoning off with `VISION = "0"` / `REASONING = "off"` (both engines' helpers honour them). The provider advertises exactly that and refuses the rest with a 400 before loading anything.
 - **Tools for every model:** when `capabilities` lacks `tools` (Inkling-2 on xe-serve), the provider does tool calling itself through the prompt (`tool_mode` `prompt`, see `cli/README.md`). Set `tool_mode = "prompt"` to use that even on an engine with native tools, or `tool_mode = "off"` to refuse tools for a model.
 - **Model-specific engine settings** go in `[env]` too (e.g. Gemma-4's `MAX_ALLOC_MB`, see below).
 - **Shared files:** manifests can share files. Deleting one keeps files that another downloaded manifest still uses.

@@ -337,6 +337,54 @@ Hugging Face model trees (file sizes) — https://huggingface.co/api/models/<rep
 Qwen4-35B-A3B UD-IQ4_XS, llama.cpp b13209 (SYCL) — 2026-12-16
 - 256K and 128K context (one slot, MTP 2, q8_0 KV) run out of VRAM while allocating compute buffers. 64K works (preset `llama-agent`).
 
+### m-xe-capabilities
+xe-serve 0.17.1 capabilities per model, Arc Pro B60 24 GB, WSL2 — 2026-12-19
+- `GET /v1/capabilities` plus real requests (image, tool call, json_object/json_schema, reasoning on/off):
+  | model | family | vision | native tools | reasoning | JSON |
+  |---|---|---|---|---|---|
+  | Qwen4-35B-A3B XeBit4.3 | qwen4_moe | yes ("Blue") | yes | default high | json_object ok |
+  | Muse Glimmer 1.5 30B INT4 | muse_glimmer | yes ("Blue") | yes | default xhigh | json_object ok |
+  | Gemma-4-26B-A4B INT4 | gemma4 | no (400 text only) | yes | off by default; off/high | json_object + json_schema ok |
+  | Gemma-4 12B EXL3 | gemma4 | no (400 text only) | yes | off by default | device lost (Level Zero 0x70000001) on the 2nd request |
+  | Inkling-2-Mini NVFP4 | inkling2_loop | no (400 text only) | no (400) | always (even effort off) | json_schema: whitespace loop |
+- Source (src/main.cpp, src/tokenizer.cpp): vision encoders exist only for Qwen4 MoE and Muse Glimmer;
+  native tools need the family list in `Tokenizer::supports_tool_calling` (Llama-3.1 is not in it).
+- Inkling-2 VRAM: DSpark 64K needs 22.34 GiB, long 96K 22.38 GiB (+1 GiB reserve > 23.33): no start.
+  DSpark 48K starts at 21.21 GiB, long 80K at 22.21 GiB.
+
+### m-xe-b60-presets
+Qwen4-35B-A3B XeBit4.3 and Muse Glimmer 1.5 30B INT4 presets, xe-serve 0.17.1, Arc Pro B60 24 GB, WSL2 — 2026-12-19
+- Method: `ik-local-ai-cli tune trial` on test ports (speed = 4K-token prompt, 256-512 generated tokens,
+  2-4 runs median, engine timings; needle = code recall from a filled prompt; tools/json/math/vision);
+  concurrency with `bench_concurrency.py` (N chats at once, 400 tokens each; a 63K-token prompt arriving
+  while another chat decodes).
+- Qwen4 MTP depth (single stream): 2 = 109-118 tok/s, 3 = 99-108, 4 = 100. With 4 slots (128K, INT8 KV):
+  1/4/6 chats 111/171/169 tok/s total at depth 2 vs 101/155/153 at depth 3. 8 slots (64K): 4/8/10 chats
+  174/219/215 vs 146/208/207.
+- Qwen4 KV: one paged pool sized to the free VRAM (4.6 GiB with vision); MAX_SEQ only caps a request.
+  bf16 vs INT8: same speed (4 slots: 158 vs 155 tok/s total). INT4 pool capacity with vision: 696,320
+  tokens (a 1,002,925-token prompt is refused); MAX_SEQ 655360 + INT4: 588,556-token needle recalled,
+  204 s (~2,880 tok/s), decode 104 tok/s, 22.0 GiB.
+- Qwen4 4 slots: a 5th/6th chat waits ~9 s; during a 63K-token prefill (24.7 s) the decoding chat's
+  token gaps go from ~15 ms median to ~20 ms (max ~130 ms) with PREFILL_SLICE 2.
+- Muse Glimmer: `--max-concurrent > 1` refused ("batch 1"). DFlash-2 depth (128K, bf16 KV): 4 = 59.2,
+  5 = 60.2, 7 = 66.0-68.2, 11 = 58.5-62.9, 15 = 53.8-58.0 tok/s; prefill ~1,700 tok/s at 4K. INT4 KV
+  costs ~11% decode (51.9 vs 58.5 at depth 11). KV: 128K 1.89 GiB bf16 / 0.78 int4; 256K 3.52 bf16;
+  512K 2.30 int4; 1M 4.33 int4 (loads, 22.6 GiB).
+- Muse fills: 256K bf16: 209,208-token needle recalled in 278 s; 512K INT4: 416,232 tokens in 1,469 s;
+  1M INT4: lost the device (Level Zero 0x70000001 in sync) after 2,230 s of prefill.
+- With xhigh default reasoning Muse spent the whole 2,048-token budget thinking on a recall question
+  (empty answer), so the tuning needle test now asks with `reasoning_effort: none`.
+- `--thinking-token-budget 8192` makes xe-serve decode Muse serially: 24.3 tok/s vs 74.0 without it
+  (`--default-max-tokens 16384` alone: 69.4). On Qwen4 it costs nothing (105.9 vs 104.9). Decode between
+  runs of the same Muse preset varies ±10% (content-dependent drafting), e.g. 54-67 tok/s at 256K.
+- Final validation (curated values, all six tests each): xe-agents 104 tok/s, xe-agents-64k 103,
+  xe-single 104-111, xe-long 108, muse-single 61, muse-long 54-67, muse-max 65. Concurrency: xe-agents
+  4/5 chats 172/157 tok/s total (5th waits ~8 s); xe-agents-64k 8/9 chats 222/219 (9th waits ~11 s).
+- muse-long (256K bf16) aborted once in ~10 starts in Intel's compute runtime ("Abort was called at 85
+  line in file: ./shared/source/command_stream/linear_stream.h", exit -6) during the first requests; the
+  next start of the same preset worked.
+
 ### m-lan-gateway
 Provider API keys and LAN gateway, WSL2 NAT mode on Windows 11 — 2026-12-18
 - Gateway on WSL 127.0.0.1:28749 (test port): without a key 401, with `Authorization: Bearer` 200,

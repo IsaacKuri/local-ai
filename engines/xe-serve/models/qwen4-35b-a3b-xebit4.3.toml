@@ -34,6 +34,10 @@ MODEL_DIR = "{models}/Qwen4-35B-A3B-XeBit4.3"
 PLE_DIR   = "{models}/Qwen4-35B-A3B-PLE"
 PLE_FILE  = "ngram_int8_row128.bin"
 
+[defaults]   # what the guided setup starts from (measured on a B60, [ref: m-xe-b60-presets])
+MTP_K    = "2"       # faster than the upstream 3 on one B60
+KV_QUANT = "int8"    # twice the tokens in the shared KV pool, same speed
+
 # Memory model for Recommended (format: engines/README.md). VRAM = gpu_gib + kv_kib_per_token x context;
 # gpu_gib and kv_kib_per_token measured on an Arc Pro B60 [ref: m-fit-calibration].
 [fit]

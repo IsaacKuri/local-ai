@@ -1,0 +1,54 @@
+# Model manifest (format: engines/README.md). Files download into the models
+# folder chosen in install.sh ({models}, default ~/models).
+
+[model]
+id           = "muse-glimmer-15-30b-int4"
+name         = "Muse Glimmer 1.5 30B · INT4 + DFlash-2"
+family       = "Muse Glimmer 1.5 30B"    # base model: model provider ids start with it
+arch         = "muse_glimmer"
+params       = "30B"
+quant        = "INT4"
+bits         = 4.0
+format       = "safetensors"
+publisher    = "meta-models"
+# Checked on xe-serve 0.17.1 [ref: m-xe-capabilities]: the vision tower is inside the checkpoint
+# (on by default, 1.57 GiB VRAM; VISION = "0" frees it), native tools, reasoning
+# off/low/medium/high/xhigh (default xhigh), json_object.
+capabilities = ["tools", "reasoning", "vision"]
+description  = """Meta's dense 30B hybrid (13 global NoPE + 39 sliding-window layers), QAT INT4,
+with its DFlash-2 block drafter. One request at a time: xe-serve runs Muse Glimmer at batch 1.
+The sliding-window layers keep the KV small: with INT4 KV the full 1M window fits on 24 GB."""
+size_gib     = 17.8
+min_vram_gib = 20
+min_ram_gib  = 16
+
+[[source]]
+repo     = "meta-models/Muse-Glimmer-1.5-30B-INT4"
+dest     = "Muse-Glimmer-1.5-30B-INT4"
+include  = ["*"]
+size_gib = 16.0
+
+[[source]]
+repo     = "meta-models/Muse-Glimmer-1.5-30B-INT4-assistant"   # DFlash-2 drafter
+dest     = "Muse-Glimmer-1.5-30B-INT4-assistant"
+include  = ["*"]
+size_gib = 1.8
+
+[env]     # passed to helpers/engine.sh serve
+MODEL_DIR = "{models}/Muse-Glimmer-1.5-30B-INT4"
+DFLASH    = "{models}/Muse-Glimmer-1.5-30B-INT4-assistant"
+DFLASH_K  = "7"             # fastest on average on one B60 (7: 61-74, 11: 58-63, 15: 54-58 tok/s) [ref: m-xe-b60-presets]
+
+[defaults]   # what the guided setup starts from
+MAX_SEQ  = "131072"
+
+# Memory (Recommended, preset details), measured on an Arc Pro B60 [ref: m-xe-b60-presets]:
+# 20.7 GiB at 128K with bf16 KV (KV 1.89 GiB); 22.6 GiB at 1M with INT4 KV (KV 4.33 GiB).
+[fit]
+gpu_gib          = 18.8      # weights 14.82 + vision 1.57 + DFlash-2 drafter + scratch
+file_gib         = 17.8
+host_gib         = 0
+kv_kib_per_token = 15.1      # bf16; KV_QUANT int4 = 1/4
+max_context      = 1048576
+layers           = 52
+uses             = ["agents", "coding", "chat", "reasoning", "long-context", "vision"]

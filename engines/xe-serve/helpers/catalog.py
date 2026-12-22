@@ -21,13 +21,24 @@ DEFAULTS = {"--max-seq": "MAX_SEQ", "--kv-quant": "KV_QUANT", "--mtp-k": "MTP_K"
 ENV = {"--kv-dtype": "KV_DTYPE", "--dspark": "DSPARK", "--suffix-draft": "SUFFIX_DRAFT", "--dflash": "DFLASH",
        "--dflash-k": "DFLASH_K"}
 FLAGS = {"--no-vision"}                      # switches without a value
-# xe-serve's documented abilities per family (helpers/engine.sh: only Qwen4 MoE batches requests)
+# xe-serve's abilities per recipe family (helpers/engine.sh: only Qwen4 MoE batches requests).
+# "vision" = the checkpoint carries a vision tower xe-serve runs: Qwen4 and Muse Glimmer have GPU
+# vision encoders in 0.17 (src/qwen4_vision.*, src/muse_glimmer_vision.*); Gemma-4 is served text only
+# (no Gemma vision encoder: images get HTTP 400), so are Inkling-2 and the rest. Recipes that pass
+# --no-vision lose "vision". Checked live on 0.17.1 with GET /v1/capabilities [ref: m-xe-capabilities].
 FAMILY = {
-    "qwen4": {"caps": ["tools", "reasoning"], "features": ["parallel", "kv-quant"]},
+    "qwen4": {"caps": ["tools", "reasoning", "vision"], "features": ["parallel", "kv-quant"]},
+    "muse_glimmer": {"caps": ["tools", "reasoning", "vision"], "features": []},
     "deepseek_v41": {"caps": ["tools", "reasoning"], "features": []},
-    "qwen38": {"caps": ["tools", "reasoning"], "features": []},
-    "gemma4": {"caps": ["tools"], "features": []},
-    "llama31": {"caps": ["tools"], "features": []},
+    "glm5_next": {"caps": ["tools", "reasoning"], "features": []},
+    "nemochonk": {"caps": ["tools", "reasoning"], "features": []},
+    "qwen3_hybrid": {"caps": ["tools", "reasoning"], "features": []},
+    "qwen38": {"caps": ["tools", "reasoning"], "features": []},      # name before 0.17
+    "gemma4": {"caps": ["tools", "reasoning"], "features": [], "thinking": "off-by-default"},
+    # Llama-3.1: xe-serve has no native tool calling for it (Tokenizer::supports_tool_calling needs a ChatML
+    # template); the provider does tool calling through the prompt instead
+    "llama": {"caps": [], "features": []},
+    "llama31": {"caps": [], "features": []},                         # name before 0.17
 }
 # PLE table ladder (QUANTIZATION-TIERS.md section 3): the 4-bit table halves the host RAM
 PLE_ALT = {"ngram_int8_row128.bin": ("lm4", "4-bit table (ngram_lm4_row128.bin) · 9.5 GiB RAM", "ngram_lm4_row128.bin", 9.54)}
@@ -85,6 +96,7 @@ def entry(r: dict, models: str) -> dict:
     if extra:
         env["EXTRA_ARGS"] = " ".join(extra)
     feats = list(fam_info["features"])
+    caps = [c for c in fam_info["caps"] if not (c == "vision" and "--no-vision" in extra)]
     if "MTP_K" in defaults or r.get("defaults", {}).get("spec_mode") == "mtp":
         feats.append("mtp")
     parts = r.get("downloads", [])
@@ -111,7 +123,8 @@ def entry(r: dict, models: str) -> dict:
     desc = " · ".join(x for x in (r.get("subtitle", ""), r.get("speed_hint", ""), r.get("fit_note", "")) if x)
     return {"id": r["id"], "name": f"{family} · {quant}" if quant else family, "family": family, "quant": quant,
             "format": "exl3" if "EXL3" in quant else "safetensors", "description": desc,
-            "badge": r.get("badge", ""), "capabilities": fam_info["caps"], "features": feats,
+            "badge": r.get("badge", ""), "capabilities": caps, "features": feats,
+            **({"thinking": fam_info["thinking"]} if fam_info.get("thinking") else {}),
             "sources": sources, "env": env, "defaults": defaults,
             "fit": {"vram_gib": r.get("vram_gb", 0), "at_context": int(defaults.get("MAX_SEQ", 0) or 0),
                     "host_gib": r.get("ram_gb", 0), "file_gib": sum(p.get("size_gb", 0) for p in main)},

@@ -201,8 +201,10 @@ def _test_needle(url, model, tokens, timeout) -> dict:
     nonce = secrets.token_hex(4)
     prompt = (f"Remember this: the access code is {code}.\n\n{_filler(tokens, nonce)}\n\n"
               "What is the access code mentioned at the very beginning? Reply with the code only.")
+    # recall, not reasoning: ask without thinking, or a model that reasons at length by default
+    # (Muse Glimmer: xhigh) spends the whole budget thinking and answers nothing
     d = _post(url, {"model": model, "messages": [{"role": "user", "content": prompt}], "max_tokens": 2048,
-                    "temperature": 0}, timeout)
+                    "temperature": 0, "reasoning_effort": "none"}, timeout)
     out = _content(d)
     return {"name": "needle", "ok": code in out, "prompt_tokens": (d.get("usage") or {}).get("prompt_tokens"),
             "detail": f"expected {code}, got {out.strip()[-80:]!r}"}
@@ -419,6 +421,9 @@ def run_trial(ctx: Context, preset_id: str, sets: dict[str, str], tests: list[st
         rec["vram_gib"] = round(max(0.0, peak[0] - baseline) / 2**30, 2)
     errs = enginelog.read(eng.log_dir / enginelog.NAME, errors_only=True, since=started, limit=15)
     rec["engine_errors"] = [str(e) for e in errs]
+    # the provider outlives an engine crash for a moment, so tests can "finish" against a dead engine
+    if rec["status"] == "ok" and any("server exited with code" in e.text and "(stopped)" not in e.text for e in errs):
+        rec["status"] = "crashed"
     if rec["status"] != "ok":
         rec["cause"] = next((e.text.split("crash: ", 1)[-1].rstrip(")") for e in reversed(errs)
                              if "server exited" in e.text), "") or (errs[-1].text if errs else "") or \

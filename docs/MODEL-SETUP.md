@@ -102,7 +102,8 @@ the model has): context, parallel requests, KV cache type, MTP, vision, reasonin
 - the largest context that fits the plan (at most 128K; halved until the estimate fits),
 - one request at a time,
 - CPU offload only when the weights don't fit the GPU otherwise,
-- MTP and vision on when the model has them (turn MTP off if the engine build rejects it),
+- MTP, vision and reasoning on when the model has them (turn MTP off if the engine build rejects
+  it; turn vision off to free its VRAM for context, reasoning off for quick replies),
 - the engine's own recommendations for the model (`[defaults]`, e.g. from its catalog).
 
 In the UI: Enter changes a setting (toggle, next choice, or type a value: `64k`, `65536`),

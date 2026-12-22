@@ -125,10 +125,28 @@ mmproj_file() {   # Qwen4: own folder, deleted with the model
 }
 vision_on() { [[ "$VISION" != 0 && -n "$(mmproj_file)" && -f "$(mmproj_file)" ]]; }
 
+# newest installed oneAPI compiler that really has icx/icpx, as "2026.2"
+oneapi_compiler() {
+  local d
+  for d in /opt/intel/oneapi/compiler/[0-9]*/; do
+    if [[ -x "$d/bin/icpx" && -x "$d/bin/icx" ]]; then basename "$d"; fi
+  done | sort -V | tail -n 1
+}
+
 load_oneapi() {
   [[ -f /opt/intel/oneapi/setvars.sh ]] || die "oneAPI not installed (dependency 'oneapi': ik-local-ai-cli -> Engines -> llama-cpp)"
+  # `apt upgrade` can install a newer runtime without its compiler and still move compiler/latest to
+  # it: no icx/icpx on the PATH. Pin the newest complete compiler then (builds and runs alike).
+  local cfg="" ver="" sv=(--force)
+  if [[ ! -x /opt/intel/oneapi/compiler/latest/bin/icpx ]]; then
+    ver="$(oneapi_compiler)"
+    if [[ -n "$ver" ]]; then
+      cfg="$(mktemp --suffix=.txt)"; echo "compiler=$ver" > "$cfg"; sv+=("--config=$cfg")
+    fi
+  fi
   # setvars.sh is not -u safe
-  set +u; source /opt/intel/oneapi/setvars.sh --force >/dev/null; set -u
+  set +u; source /opt/intel/oneapi/setvars.sh "${sv[@]}" >/dev/null; set -u
+  [[ -z "$cfg" ]] || rm -f "$cfg"
   # Ubuntu's intel-opencl-icd pulls in libze-intel-gpu-legacy1 (Alchemist /
   # Gen12 driver). Under WSL the Level Zero loader loads it too and sycl-ls /
   # llama.cpp segfault. Load only the current driver.
@@ -280,8 +298,17 @@ cmd_install() {
   local ref="${1:-${LLAMA_REF:-master}}"
   mkdir -p "$BUILD_DIR"
   if [[ "$INSTALL_METHOD" == prebuilt ]]; then install_prebuilt "$ref"; return; fi
-  rm -f "$BUILD_DIR/.ik-release"
-  [[ "$BACKEND" == sycl ]] && load_oneapi
+  # .ik-built = version of the binaries in BUILD_DIR. The checkout moves before the build, so after a
+  # failed build `git describe` would name a version that was never built.
+  if [[ -f "$BUILD_DIR/.ik-release" ]]; then
+    mv -f "$BUILD_DIR/.ik-release" "$BUILD_DIR/.ik-built"
+  elif [[ ! -f "$BUILD_DIR/.ik-built" && -x "$BUILD_DIR/bin/llama-server" && -d "$LLAMA_DIR/.git" ]]; then
+    git -C "$LLAMA_DIR" describe --tags --always > "$BUILD_DIR/.ik-built"
+  fi
+  if [[ "$BACKEND" == sycl ]]; then
+    load_oneapi
+    command -v icpx >/dev/null || die "no oneAPI compiler (icpx) found, only its runtime. Install it: sudo apt install intel-oneapi-compiler-dpcpp-cpp"
+  fi
   if [[ ! -d "$LLAMA_DIR/.git" ]]; then
     log "Cloning llama.cpp into $LLAMA_DIR"
     mkdir -p "$(dirname "$LLAMA_DIR")"
@@ -337,6 +364,7 @@ cmd_install() {
     kern="$(objdump -h "$lib" 2>/dev/null | awk '/OFFLOAD_BUNDLE__sycl/ {print $3}' | while read -r h; do echo $((16#$h)); done | sort -n | tail -1)"
     [[ -z "$kern" || "$kern" -ge 1048576 ]] || die "the SYCL build has no GPU kernels (${kern} bytes in $(basename "$lib")); rebuild with SYCL_ARCH=\"\" (JIT)"
   fi
+  git -C "$LLAMA_DIR" describe --tags --always > "$BUILD_DIR/.ik-built"
   log "Built: $BUILD_DIR/bin"
 }
 cmd_build() { cmd_install "$@"; }   # old name
@@ -344,6 +372,7 @@ cmd_build() { cmd_install "$@"; }   # old name
 cmd_version() {
   [[ -x "$BUILD_DIR/bin/llama-server" ]] || { echo "not installed" >&2; return 1; }
   if [[ -f "$BUILD_DIR/.ik-release" ]]; then cat "$BUILD_DIR/.ik-release"; return; fi
+  if [[ -f "$BUILD_DIR/.ik-built" ]]; then cat "$BUILD_DIR/.ik-built"; return; fi
   [[ -d "$LLAMA_DIR/.git" ]] || { echo "not installed" >&2; return 1; }
   git -C "$LLAMA_DIR" describe --tags --always
 }

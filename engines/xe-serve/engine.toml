@@ -93,6 +93,23 @@ min = 0
 max = 7
 default = "2"
 needs = "mtp"
+[[setup.param]]
+id = "vision"
+label = "Vision (image input)"
+env = "VISION"
+kind = "bool"
+default = "1"
+needs = "vision"
+help = "Off frees the vision tower's VRAM (~1-1.6 GiB) for context; images are then rejected."
+[[setup.param]]
+id = "reasoning"
+label = "Reasoning"
+env = "REASONING"
+kind = "choice"
+choices = ["on", "off"]
+default = "on"
+needs = "reasoning"
+help = "On: the model thinks before answering unless a request turns it off (models that only think when asked are asked). Off: quick replies."
 
 [source]
 legacy_src  = "~/src/xe-serve"     # where earlier versions of this repo built it; install.sh offers to adopt it

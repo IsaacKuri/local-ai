@@ -21,7 +21,7 @@ class Facts:
     variant: str
     model: ModelManifest | None
     tools: str                     # native | prompt | off
-    reasoning: str                 # "" | always | on request | adjustable
+    reasoning: str                 # "" | always | on request | adjustable | turned off
     vision: str                    # yes | not downloaded | turned off | no
     json: bool
     context: int
@@ -59,7 +59,11 @@ def facts(eng: Engine, p: Preset, gpu: Gpu | None, models_dir: Path) -> Facts:
     reasoning = ""
     if "reasoning" in caps and "reasoning" in feats:
         reasoning = {"always": "always", "off-by-default": "on request"}.get(m.thinking if m else "", "adjustable")
-    if not (m and m.vision_raw):
+        if env.get("REASONING", "") == "off" and reasoning != "always":
+            reasoning = "turned off"
+        elif env.get("REASONING", "") == "on" and reasoning == "on request":
+            reasoning = "adjustable"          # the preset turns it on by default (the provider asks for it)
+    if not (m and m.can_see):
         vision = "no"
     elif env.get("VISION", "1") == "0":
         vision = "turned off"
@@ -94,13 +98,13 @@ def facts(eng: Engine, p: Preset, gpu: Gpu | None, models_dir: Path) -> Facts:
 
 TOOLS = {"native": "tool calling (native)", "prompt": "tool calling (through the provider)", "off": ""}
 REASONING = {"always": "reasoning (always on)", "on request": "reasoning (when a request asks)",
-             "adjustable": "reasoning (effort adjustable)"}
+             "adjustable": "reasoning (effort adjustable)", "turned off": "reasoning (turned off)"}
 
 
 def capability_list(f: Facts) -> list[tuple[str, bool]]:
     """[(label, available)] in a fixed order: tools, reasoning, vision, JSON."""
     return [(TOOLS[f.tools] or "tool calling", f.tools != "off"),
-            (REASONING.get(f.reasoning, "reasoning"), bool(f.reasoning)),
+            (REASONING.get(f.reasoning, "reasoning"), f.reasoning not in ("", "turned off")),
             ("vision" + {"not downloaded": " (files not downloaded)", "turned off": " (turned off)"}.get(f.vision, ""),
              f.vision == "yes"),
             ("JSON mode", f.json)]
