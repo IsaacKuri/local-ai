@@ -17,6 +17,8 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
 ## [Unreleased]
 
+## [0.1.0-beta.4] - 2026-12-23
+
 ### Breaking
 - The `--json` output of `settings safeguards`, `settings headroom` and `settings reply-checks` has a new shape. Scripts
   that read it must be adapted.
@@ -377,7 +379,8 @@ First public beta.
 - `REFERENCES.MD` (dated sources and measurements), `CITATION.cff`, `AGENTS.md`
   standards.
 
-[Unreleased]: https://github.com/IsaacKuri/local-ai/compare/v0.1.0-beta.3...HEAD
+[Unreleased]: https://github.com/IsaacKuri/local-ai/compare/v0.1.0-beta.4...HEAD
+[0.1.0-beta.4]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.4
 [0.1.0-beta.3]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.3
 [0.1.0-beta.2]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.2
 [0.1.0-beta.1]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.1
