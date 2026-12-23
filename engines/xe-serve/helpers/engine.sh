@@ -84,6 +84,8 @@ DFLASH_K="${DFLASH_K:-}"
 # Models larger than VRAM (DeepSeek-V4.1): experts in RAM, the rest and the Engram table on NVMe
 MOE_HOST_GB="${MOE_HOST_GB:-}"     # GiB of host RAM for experts; lowered to fit the RAM limit (Headroom)
 ENGRAM_DIR="${ENGRAM_DIR:-}"       # folder with the official checkpoint's Engram shards
+VRAM_RESERVE_MB="${VRAM_RESERVE_MB:-}"   # least VRAM a preset leaves free; a larger Headroom wins. xe-serve doesn't see what other
+                                   # programs use, and under WSL Windows then moves its memory to RAM: 6x slower [ref: m-xe-b60-nano]
 HOT_PROFILE="${HOT_PROFILE:-}"     # file that remembers the most used experts, for a warm restart
 VISION="${VISION:-1}"              # 0 = --no-vision (frees the vision tower's VRAM); 1 = engine default (on when the checkpoint has one)
 REASONING="${REASONING:-on}"       # off = --no-think (no reasoning unless a request asks); on = engine default
@@ -245,8 +247,9 @@ server_args() {
   [[ "$VISION" == 0 && " $EXTRA_ARGS " != *" --no-vision "* ]] && a+=(--no-vision)
   [[ "$REASONING" == off ]] && a+=(--no-think)
   # Headroom you set (Server settings -> Headroom); without one xe-serve keeps its own 1024 MiB
-  if [[ -n "${IK_VRAM_RESERVE_MB:-}" && " $EXTRA_ARGS" != *" --vram-reserve-mb "* ]]; then
-    local mb="$IK_VRAM_RESERVE_MB"                     # xe-serve accepts 128..16384
+  if [[ -n "${IK_VRAM_RESERVE_MB:-}$VRAM_RESERVE_MB" && " $EXTRA_ARGS" != *" --vram-reserve-mb "* ]]; then
+    local mb="${IK_VRAM_RESERVE_MB:-0}"                # xe-serve accepts 128..16384
+    (( ${VRAM_RESERVE_MB:-0} > mb )) && mb=$VRAM_RESERVE_MB
     a+=(--vram-reserve-mb "$(( mb < 128 ? 128 : mb > 16384 ? 16384 : mb ))")
   fi
   # shellcheck disable=SC2206
@@ -277,7 +280,7 @@ cmd_args() { echo "$(find_bin) $(server_args | tr '\n' ' ')"; }
 cmd_start() {
   [[ -n "$(gui_pids)" ]] && { gui_owned_note "$(gui_pids)"; exit 1; }
   server_running && die "already running on port $PORT (./engine.sh status / stop)"
-  local vars; vars="$(env | grep -E '^(TIER|MODEL_DIR|PLE_DIR|PLE_FILE|HOST|PORT|MAX_SEQ|MAX_CONCURRENT|MTP_K|PREFILL_SLICE|KV_QUANT|KV_DTYPE|SUFFIX_DRAFT|DSPARK|DFLASH|DFLASH_K|MOE_HOST_GB|ENGRAM_DIR|HOT_PROFILE|VISION|REASONING|MAX_ALLOC_MB|EXTRA_ARGS|XS_DIR|XS_BIN|MODELS_DIR|GPU_VENDOR|GPU_ARCH|GPU_PCI|DEVICE)=' \
+  local vars; vars="$(env | grep -E '^(TIER|MODEL_DIR|PLE_DIR|PLE_FILE|HOST|PORT|MAX_SEQ|MAX_CONCURRENT|MTP_K|PREFILL_SLICE|KV_QUANT|KV_DTYPE|SUFFIX_DRAFT|DSPARK|DFLASH|DFLASH_K|MOE_HOST_GB|VRAM_RESERVE_MB|ENGRAM_DIR|HOT_PROFILE|VISION|REASONING|MAX_ALLOC_MB|EXTRA_ARGS|XS_DIR|XS_BIN|MODELS_DIR|GPU_VENDOR|GPU_ARCH|GPU_PCI|DEVICE)=' \
                       | sed "s/'/'\\\\''/g; s/^\([^=]*\)=\(.*\)$/export \1='\2';/" | tr '\n' ' ' || true)"
   mkdir -p "$LOG_DIR"
   tmux new-session -d -s "$SESSION" \

@@ -56,6 +56,17 @@ def test_first_checkout_and_seeded_checkout(tmp_path):
     assert (tmp_path / "b/f").read_text() == "2\n" and (tmp_path / "a/f").read_text() == "1\n"
 
 
+def test_xe_serve_keeps_the_larger_vram_reserve(tmp_path):
+    """A preset's VRAM_RESERVE_MB is a minimum; Headroom can only raise it."""
+    b = tmp_path / "xe-serve"
+    b.write_text("#!/bin/sh\n")
+    b.chmod(0o755)
+    for preset, headroom, want in (("2560", "1024", "2560"), ("2560", "4096", "4096"), ("2560", "", "2560"), ("", "1024", "1024"), ("", "", None)):
+        env = {**os.environ, "XS_BIN": str(b), "MODEL_DIR": str(tmp_path), "VRAM_RESERVE_MB": preset, "IK_VRAM_RESERVE_MB": headroom}
+        out = subprocess.run(["bash", REPO / "engines/xe-serve/helpers/engine.sh", "args"], env=env, capture_output=True, text=True).stdout.split()
+        assert (out[out.index("--vram-reserve-mb") + 1] if "--vram-reserve-mb" in out else None) == want
+
+
 def test_no_user_paths_in_the_repo():
     out = subprocess.run(["git", "-C", REPO, "grep", "-nIE", r"/home/[a-z]+/|C:\\Users\\[a-z]", "--", ".", ":!tests"],
                          capture_output=True, text=True).stdout

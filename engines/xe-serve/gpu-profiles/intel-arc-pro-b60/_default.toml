@@ -160,3 +160,30 @@ vram_gib    = 22.2
 decode_tps  = 6
 prefill_tps = 730
 uses        = ["reasoning", "chat", "long-context"]
+
+# Mistral 5 Nano, xe-serve 0.19.0 [ref: m-xe-b60-nano]: half of its experts are in host RAM. One request at a time:
+# with 2 or 4 chats the total stays at 45-48 tok/s. VRAM_RESERVE_MB leaves 7 GiB for Windows and programs such as
+# Blender: when the card is full under WSL2, Windows moves the model out of VRAM and damages it [ref: m-wsl-evict].
+# With 2.5 GiB free it writes 48 instead of 43 tok/s, but one Blender render broke it.
+
+[[preset]]
+id          = "nano-single"
+name        = "Single agent"
+model       = "mistral-5-nano-exl3-3.12"
+description = "A 95B model, half as fast as Qwen4 or less. One request at a time. Leaves 7 GB of VRAM free, so you can use Blender or Unity next to it."
+env = { MAX_SEQ = "131072", MAX_CONCURRENT = "1", MTP_K = "1", VRAM_RESERVE_MB = "7168", EXTRA_ARGS = "--thinking-token-budget 8192 --default-max-tokens 16384" }
+vram_gib    = 15.1
+decode_tps  = 43
+prefill_tps = 1790
+uses        = ["agents", "coding", "reasoning", "vision"]
+
+[[preset]]
+id          = "nano-long"
+name        = "Long context"
+model       = "mistral-5-nano-exl3-3.12"
+description = "Twice the window at the same speed. Recalled a code from 109K tokens in 71 s and from 215K tokens in 192 s."
+env = { MAX_SEQ = "262144", MAX_CONCURRENT = "1", MTP_K = "1", VRAM_RESERVE_MB = "7168", EXTRA_ARGS = "--thinking-token-budget 8192 --default-max-tokens 16384" }
+vram_gib    = 15.1
+decode_tps  = 43
+prefill_tps = 1790
+uses        = ["long-context", "agents", "reasoning"]

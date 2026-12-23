@@ -17,6 +17,12 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
 ## [Unreleased]
 
+### Added
+- **Mistral 5 Nano (95B MoE) on one 24 GB card**, with xe-serve 0.19 or newer: presets `nano-single` (128K) and
+  `nano-long` (256K), about 43 tok/s. Over half of the model is kept in host RAM: needs 64 GB of RAM (WSL2: 48 GB or more
+  for WSL) and, under WSL2, xe-serve built with the WSL2 optimization.
+- xe-serve presets can set the VRAM they leave free (`VRAM_RESERVE_MB`); a larger *Headroom* still wins.
+
 ## [0.1.0-beta.3] - 2026-12-22
 
 ### Highlights

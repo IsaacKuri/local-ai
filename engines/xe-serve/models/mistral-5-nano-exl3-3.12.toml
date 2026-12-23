@@ -1,0 +1,44 @@
+# Model manifest (format: engines/README.md). Files download into the models
+# folder chosen in install.sh ({models}, default ~/models).
+
+[model]
+id           = "mistral-5-nano-exl3-3.12"
+name         = "Mistral 5 Nano 95B-A7B · EXL3 3.12 bpw"
+family       = "Mistral-5-Nano"          # published as NemoChonk-Nano-95B-A7B-Preview
+arch         = "nemochonk"
+params       = "95B-A7B"
+quant        = "EXL3 3.12"
+bits         = 3.12
+format       = "exl3"
+publisher    = "turboderp"
+capabilities = ["tools", "reasoning", "vision"]
+description  = """Mistral's 95B MoE preview (7B active, up to 1M context), larger than a 24 GB card: the most used experts
+stay in VRAM, the rest in host RAM."""
+size_gib     = 37.8
+min_vram_gib = 20
+min_ram_gib  = 40
+needs_patches = ["wsl-large-memory"]   # under WSL2 it does not load without it
+
+[[source]]
+repo     = "turboderp/NemoChonk-Nano-95B-A7B-Preview-exl3"
+revision = "sc_3.12bpw"
+dest     = "Mistral-5-Nano-95B-A7B-EXL3-3.12bpw"
+include  = ["*"]
+exclude  = ["*.py"]
+size_gib = 37.8
+
+[env]     # passed to helpers/engine.sh serve
+MODEL_DIR   = "{models}/Mistral-5-Nano-95B-A7B-EXL3-3.12bpw"
+HOT_PROFILE = "{models}/Mistral-5-Nano-95B-A7B-EXL3-3.12bpw/hot-experts.nchp"
+MTP_K       = "1"             # 1 and 2 are equally fast on one B60 (56-60 tok/s), both ahead of none (52) [ref: m-xe-b60-nano]
+MOE_HOST_GB = "24"            # room for the experts that don't fit in VRAM (25 GiB on 24 GB with 7 GiB left free)
+
+# Memory (Recommended, preset details), measured on an Arc Pro B60 [ref: m-xe-b60-nano]. xe-serve fills the VRAM it may
+# use with experts and keeps the others in host RAM, so more context means fewer experts in VRAM, not more VRAM.
+[fit]
+gpu_gib          = 14.5
+file_gib         = 19.0
+host_gib         = 28.0       # 25 of experts, 3 of the vision part
+kv_kib_per_token = 5.2
+max_context      = 262144      # recalled a code from 215K tokens; the model allows 1M
+uses             = ["agents", "coding", "chat", "reasoning", "long-context", "vision"]

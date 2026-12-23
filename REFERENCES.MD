@@ -119,6 +119,13 @@ Unsloth Qwen4-35B-A3B-GGUF — https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF
   https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/main/engram/README.md (same dates).
 - Cited in: `engines/llama-cpp/models/qwen4-35b-a3b-ud-iq4_xs.toml`, `engines/llama-cpp/helpers/engine.sh`.
 
+### mistral5-nano-exl3
+turboderp/NemoChonk-Nano-95B-A7B-Preview-exl3, branch `sc_3.12bpw` — https://huggingface.co/turboderp/NemoChonk-Nano-95B-A7B-Preview-exl3
+- Referenced: 2026-12-22 · Checked: 2026-12-22
+- Used for: the Mistral 5 Nano weights (published by Mistral as NemoChonk-Nano-95B-A7B-Preview, Mistral 5 Ecosystem
+  Open-Weight License: free unless you sell access to the model or your company makes over 1 billion USD a year).
+- Cited in: `engines/xe-serve/models/mistral-5-nano-exl3-3.12.toml`.
+
 ### xebit-qwen4
 Qwen4-35B-A3B-XeBit4.3 — https://huggingface.co/SergiioB/Qwen4-35B-A3B-XeBit4.3
 - Referenced: 2026-12-12 · Checked: 2026-12-16
@@ -386,6 +393,35 @@ WSL disk file before and after compacting, WSL 3.0.5, Ubuntu, NVMe — 2026-12-2
 - Three runs: VRAM 437-441 GB/s (456 listed), RAM 90-92 GB/s (102 in theory), disk 4.3-4.4 GB/s. A run takes 6 s.
 - Check of the limit: Muse Glimmer 1.5 30B UD-Q4_K_XL (dense, 15.69 GB) on llama.cpp b13594, 16K context, no drafting:
   22.8 tok/s against a limit of 28. MoE presets on this card reach 18-43 % of theirs, with drafting.
+
+### m-wsl-evict
+A loaded model is damaged when Windows moves it out of VRAM: Arc Pro B60, WSL2, xe-serve 0.19.0 — 2026-12-22
+- Test: a loaded model, then a separate Blender 5.3 render (EEVEE, 24 textures of 4096²) on the same card. Windows
+  already used 3.7 GiB, 2.6 of it an open Blender.
+- Mistral 5 Nano, 2.5 GiB reserved: right answers before, none after. Dedicated VRAM fell from 20.8 to 17.3 GiB. Every
+  request then generated tokens without text, and JSON requests failed with "no valid token can continue the structured
+  response", until a restart. Qwen4 (`xe-single`), without large mapped blocks: 200 tokens without an answer.
+- Self-test (count to 20, two capitals and a word, copy a sentence): healthy Qwen4 and Nano all right, damaged ones all
+  wrong, 3 loads. A 4th question, 17*24+132, was wrong on the healthy Nano without reasoning, so it isn't used. Shared GPU
+  memory grew by 1.2 GiB and VRAM in use fell by 0.4 to 4.5 GiB. After a load the test takes 0.8 s (Qwen4), 3 s (Nano).
+- Cost of the Live output view: 112.2 tok/s with and without it (Qwen4, 3 runs each), 6 % instead of 3 % of a CPU core.
+- Nano with 7 GiB reserved: right answers after two renders. Speed with 2.5 / 5 / 7 GiB: 48.1 / 45.8 / 43.2 tok/s.
+
+### m-xe-b60-nano
+Mistral 5 Nano 95B-A7B EXL3 3.12 bpw on xe-serve 0.19.0 (with the WSL2 patch), one Arc Pro B60, WSL2 — 2026-12-22
+- VRAM left free decides the speed. Windows and other programs used 1.7 GiB of the card, which xe-serve doesn't count.
+  With 1 GiB reserved: 64 tok/s at first, then 6-11 tok/s after a 2.9K-token prompt, whose reading took 2-103 s; an
+  11.4K prompt passed 240 s. With 2 GiB: 54-67 tok/s, 1.8 s and 5.2 s. With 3 GiB: 52-61 tok/s.
+- Drafting (MTP), 512 tokens, 4 runs each, twice: depth 1 56.4 and 59.9 tok/s, depth 2 56.0 and 56.5; one trial without: 52.1.
+- 128K and 256K windows are equally fast. Recall: 109K tokens in 71 s, 215K tokens in 192 s, both correct.
+- Several chats don't add up: 40-47 tok/s in total with 1, 48 with 2, 43-45 with 4; a 17K-token prompt stalls the others
+  for about 4 s at a time.
+- The shipped presets (depth 1, 2.5 GiB free): 53 tok/s, prompts at 1,880-1,920 tok/s, 19.7 GiB VRAM; recall, tool calls,
+  JSON, maths and images passed.
+- Small quality check against Qwen4 (`xe-single`), 14 graded maths/date prompts of the benchmark page and 6 coding tasks run
+  against tests, 2 rounds, default sampling: Nano 40/40 in 979 s (42.7K tokens), Qwen4 38/40 in 371 s (57.3K tokens). Too
+  few and too easy to rank them.
+- Without the WSL2 patch it doesn't load: "Single GPU allocation 7.65 GiB exceeds device maxMemAllocSize (3.50 GiB)".
 
 ### m-xe-b60-deepseek
 DeepSeek-V4.1-Flash 1214 EXL3 2.5 bpw + FP8 Engram table, xe-serve 0.18.0 with patches/wsl-large-memory.patch, Arc Pro B60 24 GB, 64 GB RAM (52 GB for WSL2), PCIe NVMe — 2026-12-22
