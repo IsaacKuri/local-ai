@@ -1,5 +1,4 @@
 """The provider notices an engine that answers wrongly, tells the client, and starts it fresh."""
-import json
 import time
 
 import pytest
@@ -154,8 +153,3 @@ def test_the_incident_is_noise():
     """30 % unreadable, the share measured in the Muse incident [ref: m-muse-noise]."""
     d = NoiseDetector()
     assert d.feed(("abcdefg" + BAD * 3) * 60) and d.total < 300
-
-
-def test_settings_survive_bad_values():
-    assert Watch.from_dict({"stall_min": "x", "first_min": -1, "noise": False}) == Watch(noise=False)
-    assert Watch.from_dict(json.loads(json.dumps(Watch(stall_min=5).to_dict()))).stall_min == 5

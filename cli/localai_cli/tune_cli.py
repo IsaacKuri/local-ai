@@ -19,6 +19,7 @@ import json
 import sys
 from dataclasses import asdict
 
+from . import cliutil
 from . import modelsetup as ms
 from .config import Context
 from .tune import DEFAULT_TESTS, TESTS, TrialError, get_trial, remove, run_trial, save, trials
@@ -42,20 +43,6 @@ GUIDE = """AI tuning loop — measure first, change one thing at a time, keep wh
     If something failed: ik-local-ai-cli logs <engine> --errors --json  (docs/ENGINE-LOGS.md)
 
 Full guide: docs/AI-TUNING.md"""
-
-
-def _out(a, data, text: str) -> None:
-    print(json.dumps(data, indent=1, default=str) if a.json else text)
-
-
-def _kv(items) -> dict[str, str]:
-    out = {}
-    for it in items or []:
-        if "=" not in it:
-            raise TrialError(f"expected KEY=VALUE, got '{it}'")
-        k, v = it.split("=", 1)
-        out[k.strip()] = v.strip()
-    return out
 
 
 def _row(r: dict) -> str:
@@ -110,20 +97,16 @@ def run(argv: list[str]) -> int:
     p = cmd("remove", "delete an AI-tuned preset")
     p.add_argument("preset")
     a = ap.parse_args(argv[1:] if argv[:1] == ["tune"] else argv)
-    try:
-        return _run(a)
-    except (TrialError, OSError, ValueError) as exc:
-        print(json.dumps({"error": str(exc)}) if a.json else f"error: {exc}", file=sys.stderr)
-        return 1
+    return cliutil.guarded(_run, a)
 
 
 def _run(a) -> int:
     if a.cmd == "guide":
-        _out(a, {"guide": GUIDE}, GUIDE)
+        cliutil.out(a, {"guide": GUIDE}, GUIDE)
         return 0
     if a.cmd == "trials":
         rs = trials(a.engine, a.preset, a.model)
-        _out(a, rs, "\n".join(_row(r) for r in rs) or "no trials yet")
+        cliutil.out(a, rs, "\n".join(_row(r) for r in rs) or "no trials yet")
         return 0
     if a.cmd == "show":
         print(json.dumps(get_trial(a.trial), indent=1))
@@ -145,7 +128,7 @@ def _run(a) -> int:
                 "engine_env_note": "Engine env vars in CAPITALS not listed here can be set too (see "
                                    f"engines/{eng.id}/README.md); they are passed through unchecked.",
                 "ai_tuned": p.tuning or None}
-        _out(a, data, f"{p.name}  ({eng.name} preset {p.id})\n" + "\n".join(
+        cliutil.out(a, data, f"{p.name}  ({eng.name} preset {p.id})\n" + "\n".join(
             f"  {x.id:<12} {x.env:<16} = {p.env.get(x.env, '') or '(default ' + (x.default or 'engine') + ')':<16} "
             f"{x.label}" + (f"  [{'|'.join(c or 'default' for c in x.choices)}]" if x.choices else "")
             + (f"  [{x.min}..{x.max}]" if x.max else "") + (f"\n{'':16}affects: {x.affects}" if x.affects else "")
@@ -165,17 +148,17 @@ def _run(a) -> int:
         if bad:
             raise TrialError(f"unknown tests {bad} (have {', '.join(TESTS)})")
         say = (lambda s: print(s, file=sys.stderr, flush=True)) if a.json else (lambda s: print(s, flush=True))
-        r = run_trial(ctx, a.preset, _kv(a.set), tests, a.prompt_tokens, a.gen_tokens, a.repeat, a.needle_tokens,
+        r = run_trial(ctx, a.preset, cliutil.kv(a.set), tests, a.prompt_tokens, a.gen_tokens, a.repeat, a.needle_tokens,
                       a.agent, (pp, ep), a.load_timeout, request_timeout=a.request_timeout,
                       allow_busy_gpu=a.allow_busy_gpu, note=a.note, say=say)
-        _out(a, r, _row(r) + (f"\n  cause: {r['cause']}" if r.get("cause") else "")
+        cliutil.out(a, r, _row(r) + (f"\n  cause: {r['cause']}" if r.get("cause") else "")
              + (f"\n  load {r['load_s']} s" if r.get("load_s") else "") + f"\n  saved: {r['log'][:-4]}.json")
         return 0 if r["status"] == "ok" else 1
     if a.cmd == "save":
         pid, path, r = save(ctx, a.trial, a.agent, a.name, a.id, a.notes, a.baseline, a.force)
         found = ctx.find_preset(pid)
         p = found[2] if found else None
-        _out(a, {"preset": pid, "title": p.name if p else pid, "provider_model": p.model_key if p else "",
+        cliutil.out(a, {"preset": pid, "title": p.name if p else pid, "provider_model": p.model_key if p else "",
                  "file": str(path), "tuning": p.tuning if p else {}, "env": r["env"]},
              f"Saved AI-tuned preset {pid}: {p.name if p else ''}\n  file: {path}\n"
              f"  provider model id: {p.model_key if p else ''}\n  check it: ik-local-ai-cli tune trial {pid}")
@@ -184,13 +167,13 @@ def _run(a) -> int:
         rows = [{"id": p.id, "engine": e.id, "title": p.name, "model_key": p.model_key, "tuning": p.tuning,
                  "decode_tps": p.decode_tps, "prefill_tps": p.prefill_tps, "vram_gib": p.vram_gib}
                 for e, _, p in ctx.presets() if p.ai_tuned]
-        _out(a, rows, "\n".join(f"{r['id']:<40} {r['title']}\n    by {r['tuning'].get('agent')} on {r['tuning'].get('at')}"
+        cliutil.out(a, rows, "\n".join(f"{r['id']:<40} {r['title']}\n    by {r['tuning'].get('agent')} on {r['tuning'].get('at')}"
                                 f" from {r['tuning'].get('base_preset')} ({r['tuning'].get('changes')}); decode "
                                 f"{r['decode_tps']} tok/s, prefill {r['prefill_tps']} tok/s, VRAM {r['vram_gib']} GiB"
                                 for r in rows) or "no AI-tuned presets")
         return 0
     if a.cmd == "remove":
         path = remove(ctx, a.preset)
-        _out(a, {"removed": a.preset, "file": str(path)}, f"Removed AI-tuned preset {a.preset} from {path}")
+        cliutil.out(a, {"removed": a.preset, "file": str(path)}, f"Removed AI-tuned preset {a.preset} from {path}")
         return 0
     return 2

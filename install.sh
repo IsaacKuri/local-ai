@@ -38,8 +38,6 @@ RC_END="# <<< ik-local-ai-cli <<<"
 SERVICE_NAME="ik-local-ai"
 SERVICE_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$SERVICE_NAME.service"
 
-not_root() { [[ $EUID -ne 0 ]] || die "run as your normal user (no sudo); the installer calls sudo itself"; }
-pkgs_missing() { local p; for p in "$@"; do [[ "$(dpkg-query -W -f='${Status}' "$p" 2>/dev/null)" == *"install ok installed"* ]] || echo "$p"; done; }
 platform() { if is_wsl; then echo wsl; else echo linux; fi; }
 
 # ------------------------------------------------------------------ steps --

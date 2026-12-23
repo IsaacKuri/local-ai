@@ -19,7 +19,7 @@ import urllib.request
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from .config import CACHE_DIR, DATA_DIR, Context, Engine
+from .config import CACHE_DIR, DATA_DIR, Context, Engine, write_atomic
 from .jobs import Job
 
 CACHE_TTL = 3600          # GitHub allows 60 unauthenticated requests/hour; cache an hour
@@ -65,11 +65,7 @@ def load_state(eng: Engine) -> EngineState:
 
 
 def save_state(eng: Engine, st: EngineState) -> None:
-    f = state_file(eng)
-    f.parent.mkdir(parents=True, exist_ok=True)
-    tmp = f.with_suffix(".tmp")
-    tmp.write_text(json.dumps(asdict(st), indent=2) + "\n")
-    tmp.replace(f)
+    write_atomic(state_file(eng), json.dumps(asdict(st), indent=2) + "\n")
 
 
 def installed_version(ctx: Context, eng: Engine) -> str | None:
@@ -161,7 +157,7 @@ def updates_available(rels: list[Release], version: str | None) -> list[Release]
     return newer if not ahead else [r for r in newer if r.tag != tag]
 
 
-def changelog(rels: list[Release], version: str | None, target: Release, max_lines: int = 60) -> tuple[str, list[Release]]:
+def changelog(rels: list[Release], version: str | None, target: Release) -> tuple[str, list[Release]]:
     """('upgrade'|'rollback'|'reinstall'|'switch', releases whose notes apply).
 
     upgrade:  notes of every release newer than the installed one, up to target (what you gain)
@@ -193,25 +189,7 @@ def trim_notes(body: str, max_lines: int = 60) -> str:
     return "\n".join(out).strip()
 
 
-def install(ctx: Context, eng: Engine, ref: str, job: Job, test: bool = True) -> str | None:
-    """Install `ref` (job thread): side by side when the engine supports it, else in place.
-    Updates state.json; returns an error or None."""
-    if eng.isolated:
-        from . import builds
-        err = builds.install(ctx, eng, ref, job, test)
-    else:
-        err = _install_in_place(ctx, eng, ref, job)
-    if err:
-        return err
-    # engines that run listed models only: take the model list from the build just installed
-    from . import catalog
-    err = catalog.refresh(ctx, eng, log=job.log)
-    if err:
-        job.log(f"warning: {err} (the guided setup uses the catalog shipped with this repo)")
-    return None
-
-
-def _install_in_place(ctx: Context, eng: Engine, ref: str, job: Job) -> str | None:
+def install_in_place(ctx: Context, eng: Engine, ref: str, job: Job) -> str | None:
     before = installed_version(ctx, eng) or ""
     st = load_state(eng)
     from . import patches

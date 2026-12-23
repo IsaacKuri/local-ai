@@ -10,13 +10,16 @@ from pathlib import Path
 
 from rich.text import Text
 from textual import work
+from textual.app import ComposeResult
 from textual.binding import Binding
+from textual.containers import Vertical, VerticalScroll
 from textual.widgets import DataTable, Static
 
 from . import activity, diskspace
 from . import models as mdl
 from . import modelsetup as ms
 from .screens import ConfirmScreen
+from .views import View
 from .storage import StorageItem, collect, delete_other, human
 
 RESCAN_S = 30
@@ -49,10 +52,35 @@ class StorageTable(DataTable):
         self.app.storage_verify()
 
 
+class StorageView(View, Vertical):
+    DEFAULT_CSS = """
+    #storage-summary { height: auto; padding: 0 1 1 1; }
+    #storage-table { height: auto; max-height: 50%; }
+    #storage-files-wrap { padding: 1 1; border-top: solid $primary-darken-3; }
+    """
+
+    def compose(self) -> ComposeResult:
+        yield Static(id="storage-summary")
+        yield StorageTable(id="storage-table", cursor_type="row", zebra_stripes=True)
+        with VerticalScroll(id="storage-files-wrap"):
+            yield Static(id="storage-files")
+
+    def on_mount(self) -> None:
+        self.query_one(StorageTable).add_columns(" ", "Size", "Status", "Name", "Kind", "Path")
+
+    def opened(self) -> None:
+        self.app.refresh_storage()
+
+    def rescan(self) -> None:
+        self.app.refresh_storage(force=True)
+
+
 class StorageMixin:
     """Mixed into the app; needs self.ctx, self.manager, self.jobs, self.storage, self.screen."""
 
     storage_show_all = False
+    storage = None                         # storage.collect's report, None = scan again
+    _storage_busy = False
 
     def _storage_init(self) -> None:
         self.storage_marked: set[str] = set()
@@ -67,7 +95,7 @@ class StorageMixin:
         if self._storage_busy or (self.storage is not None and not force and not stale):
             return
         self._storage_busy = True
-        scr = self._storage_screen()
+        scr = self.main_screen
         if scr:
             scr.query_one("#storage-summary", Static).update(Text("Scanning model folders…", style="yellow"))
         self._scan_storage()
@@ -80,10 +108,6 @@ class StorageMixin:
             self._storage_busy = False
         self._on_ui(self._show_storage, rep)
 
-    def _storage_screen(self):
-        from .app import MainScreen
-        return self.screen if isinstance(self.screen, MainScreen) else None
-
     def _visible(self, rep) -> list[StorageItem]:
         rows = [i for i in rep.items if self.storage_show_all or i.kind != "model" or i.size]
         rows = [i for i in rows if i.kind != "engine" or i.present or self.storage_show_all]
@@ -92,7 +116,7 @@ class StorageMixin:
     def _show_storage(self, rep) -> None:
         self.storage = rep
         self._storage_at = time.time()
-        scr = self._storage_screen()
+        scr = self.main_screen
         if not scr:
             return
         keys = {i.key for i in rep.items}
@@ -134,7 +158,7 @@ class StorageMixin:
         self._fill_storage_table()
 
     def _fill_storage_table(self, keep_key: str | None = None) -> None:
-        scr = self._storage_screen()
+        scr = self.main_screen
         if not scr or not self.storage:
             return
         t = scr.query_one("#storage-table", DataTable)
@@ -179,7 +203,7 @@ class StorageMixin:
             self._show_files(ev.cursor_row)
 
     def _show_files(self, row: int) -> None:
-        scr = self._storage_screen()
+        scr = self.main_screen
         if not scr or row >= len(self.storage_rows):
             if scr:
                 scr.query_one("#storage-files", Static).update("")
@@ -207,7 +231,7 @@ class StorageMixin:
 
     # ---------------------------------------------------------- actions --
     def _cursor_item(self) -> StorageItem | None:
-        scr = self._storage_screen()
+        scr = self.main_screen
         if not scr or not self.storage_rows:
             return None
         r = scr.query_one("#storage-table", DataTable).cursor_row
@@ -223,7 +247,7 @@ class StorageMixin:
         if not it.size:
             return
         self.storage_marked ^= {it.key}
-        scr = self._storage_screen()
+        scr = self.main_screen
         t = scr.query_one("#storage-table", DataTable)
         r = t.cursor_row
         self._fill_storage_table(keep_key=it.key)

@@ -12,24 +12,11 @@ RAM   The engine runs in a memory scope (sandbox.py) of what is available now mi
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
+from .config import mem_gib
 
 VRAM_AUTO_GIB = 1.0
 RAM_AUTO_GIB, RAM_AUTO_SHARE = 6.0, 0.2
 MIN_LIMIT_GIB = 2.0               # below this a limit would only break the load
-
-
-def mem_gib() -> tuple[float, float]:
-    """(available, total) host RAM."""
-    v = {"MemAvailable": 0.0, "MemTotal": 0.0}
-    try:
-        for line in Path("/proc/meminfo").read_text().splitlines():
-            k, _, rest = line.partition(":")
-            if k in v:
-                v[k] = int(rest.split()[0]) / 2**20
-    except (OSError, ValueError, IndexError):
-        pass
-    return v["MemAvailable"], v["MemTotal"]
 
 
 @dataclass

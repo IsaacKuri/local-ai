@@ -10,7 +10,6 @@ import shutil
 import tomllib
 
 from rich.text import Text
-from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
 from . import describe, profiles
@@ -20,6 +19,7 @@ from . import safeguards as sg
 from .config import DATA_DIR, Engine, Preset, quant_label
 from .engines_ui import SUPPORT_STYLE, EngineInfo
 from .screens import ConfirmScreen, InputScreen, ParamScreen, PickScreen
+from .views import MenuPane
 
 WIDTH = 50                  # characters of a menu row
 
@@ -57,24 +57,32 @@ class ProfilesMixin:
         return bool(m and (info.models.get(mid) or mdl.status(m, self.ctx.cfg.models_dir)).present)
 
     # ---------------------------------------------------------------- menu --
-    def _update_server_menu(self, scr, st) -> None:
-        menu = scr.query_one("#server-menu", OptionList)
-        presets = self.ctx.presets()
-        sel = self.selected
-        ready = {(e.id, p.model): self._downloaded(e, p.model) for e, _, p in presets} if self.engine_info else {}
-        key = (self.ctx.gpu.id if self.ctx.gpu else None, sel.id if sel else None, st.phase, st.owned,
-               st.preset.id if st.preset else None, tuple((p.id, p.name, p.origin) for _, _, p in presets),
-               tuple((e, bool(i.version)) for e, i in self.engine_info.items()), tuple(ready.items()))
-        if key != self._menu_built_for:
-            self._menu_built_for = key
-            hl = menu.highlighted_option.id if menu.highlighted is not None and menu.highlighted_option else None
-            opts = self._run_options(st) + self._profile_options(presets, st, ready)
-            menu.clear_options()
-            menu.add_options(opts)
-            ids = [o.id for o in opts if o is not None]
-            want = hl if hl in ids else f"preset:{sel.id}" if sel and f"preset:{sel.id}" in ids else None
-            menu.highlighted = menu.get_option_index(want) if want else 0 if menu.option_count else None
-        self._show_detail(scr)
+    def profiles_view(self) -> MenuPane:
+        return MenuPane("server", "server", 56, key=self.profiles_key, build=self.build_profiles_menu, detail=self.profile_detail,
+                        act=self.profiles_action, start=lambda: f"preset:{self.selected.id}" if self.selected else "")
+
+    def _ready_models(self) -> dict:
+        return {(e.id, p.model): self._downloaded(e, p.model) for e, _, p in self.ctx.presets()} if self.engine_info else {}
+
+    def profiles_key(self) -> tuple:
+        st, sel = self.manager.state, self.selected
+        return (self.ctx.gpu.id if self.ctx.gpu else None, sel.id if sel else None, st.phase, st.owned,
+                st.preset.id if st.preset else None, tuple((p.id, p.name, p.origin) for _, _, p in self.ctx.presets()),
+                tuple((e, bool(i.version)) for e, i in self.engine_info.items()), tuple(self._ready_models().items()))
+
+    def build_profiles_menu(self) -> list:
+        st = self.manager.state
+        return self._run_options(st) + self._profile_options(self.ctx.presets(), st, self._ready_models())
+
+    def profiles_action(self, oid: str) -> None:
+        if oid.startswith("preset:"):
+            self.profile_menu(oid.split(":", 1)[1])
+        elif oid == "act:start" and self.manager.state.phase == "unloaded":
+            self.load_now()
+        elif oid == "act:unload":
+            self.unload_model("unloaded from the menu")
+        else:
+            {"act:start": self.start_selected, "act:stop": self.stop_server, "act:restart": self.restart_server}[oid]()
 
     def _run_options(self, st) -> list:
         """Only the actions that apply now."""
@@ -133,10 +141,8 @@ class ProfilesMixin:
         return Option(row, id=f"preset:{p.id}")
 
     # -------------------------------------------------------------- detail --
-    def _show_detail(self, scr) -> None:
-        menu = scr.query_one("#server-menu", OptionList)
-        opt = menu.highlighted_option if menu.highlighted is not None else None
-        oid, st, p = opt.id if opt else None, self.manager.state, self.selected
+    def profile_detail(self, oid: str | None) -> Text:
+        st, p = self.manager.state, self.selected
         if oid and oid.startswith("preset:"):
             found = self.ctx.find_preset(oid.split(":", 1)[1])
             p = found[2] if found else p
@@ -147,7 +153,7 @@ class ProfilesMixin:
             self._preset_detail(t, p)
         else:
             t.append("Pick a profile.", style="dim")
-        scr.query_one("#server-detail", Static).update(t)
+        return t
 
     def _preset_detail(self, t: Text, p: Preset) -> None:
         eng, gpu = self.ctx.engines[p.engine], self.ctx.gpu
@@ -229,13 +235,7 @@ class ProfilesMixin:
 
     # ----------------------------------------------------- a profile's menu --
     def select_profile(self, p: Preset, say: bool = True) -> None:
-        self.selected = p
-        self.settings.last_preset = p.id
-        try:
-            self.settings.save()
-        except OSError:
-            pass
-        self._menu_built_for = None
+        self._remember(p)
         if say:
             self.notify(f"Selected: {p.name}")
         self.tick()
@@ -373,7 +373,7 @@ class ProfilesMixin:
             if st.phase == "unloaded":
                 st.preset = p
             elif st.phase in ("starting", "ready") and st.preset.env != p.env:
-                self._edited.add(pid)                    # an automatic reload must take the new settings
+                st.edited = p                            # an automatic reload takes the new settings
 
                 def picked(r: str | None) -> None:
                     if r == "now":

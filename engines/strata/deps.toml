@@ -16,7 +16,7 @@ name      = "AMD amdgpu kernel driver (/dev/kfd) + render group"
 vendors   = ["amd"]
 archs     = ["*"]
 platforms = ["linux"]
-sudo      = false
+sudo      = true
 notes     = "Strata's HIP engines carry the ROCm runtime; the kernel driver is part of Linux."
 
 [[dep]]

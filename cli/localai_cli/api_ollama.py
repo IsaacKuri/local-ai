@@ -18,7 +18,7 @@ import time
 from . import __version__
 from .api_common import Generation, data_url, ns, parse_args, run
 from .httpio import EngineError, Request, ndjson
-from .provider import OWNER, ModelEntry, has_images, iso_time
+from .entries import OWNER, ModelEntry, has_images, iso_time
 
 # The Ollama API level this implements (clients gate features on /api/version:
 # thinking, tool calling and capabilities in /api/show are all there).
@@ -264,6 +264,10 @@ async def _generate(router, req: Request, writer, chat: bool) -> None:
         return
     if data.get("think") not in (None, False) and not e.reasoning:
         _err(router, req, writer, 400, f"\"{name}\" does not support thinking")
+        return
+
+    if not chat and (data.get("raw") or data.get("suffix")) and not e.has("completions"):
+        _err(router, req, writer, 400, f"\"{name}\" does not support raw prompts or a suffix")
         return
 
     path, body = "/v1/chat/completions", {"model": e.id}

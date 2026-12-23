@@ -19,7 +19,7 @@ import sys
 from dataclasses import dataclass
 
 from . import activity
-from .config import CLI_DIR, DATA_DIR, REPO_ROOT
+from .config import CLI_DIR, DATA_DIR, REPO_ROOT, write_atomic
 
 CHANNELS = ("stable", "rc", "beta")          # each channel also offers the more stable ones
 STAGE_RANK = {"beta": 0, "rc": 1, "stable": 2}
@@ -89,10 +89,7 @@ def load_state() -> dict:
 
 def save_state(**kw) -> None:
     st = {**load_state(), **kw}
-    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = STATE_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(st, indent=2) + "\n")
-    tmp.replace(STATE_FILE)
+    write_atomic(STATE_FILE, json.dumps(st, indent=2) + "\n")
 
 
 def channel() -> str:

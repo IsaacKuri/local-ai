@@ -15,16 +15,12 @@ applies them at once. Every command takes --json. Exit codes: 0 done, 1 error, 2
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 
+from . import cliutil
 from . import lanwin, security
 from .config import Context, is_wsl
 from .idle import Settings
-
-
-def _out(a, data, text: str) -> None:
-    print(json.dumps(data, indent=1, default=str) if a.json else text)
 
 
 def run(argv: list[str]) -> int:
@@ -55,11 +51,7 @@ def run(argv: list[str]) -> int:
     cmd(lk, "on", "require it")
     cmd(lk, "off", "don't")
     a = ap.parse_args(argv[1:] if argv[:1] == ["provider"] else argv)
-    try:
-        return _run(a)
-    except (ValueError, OSError) as exc:
-        print(json.dumps({"error": str(exc)}) if a.json else f"error: {exc}", file=sys.stderr)
-        return 1
+    return cliutil.guarded(_run, a)
 
 
 def _status(s: Settings) -> dict:
@@ -80,7 +72,7 @@ def _run(a) -> int:
     if a.cmd == "status" or (a.cmd == "lan" and a.sub == "status"):
         d = _status(s)
         w = d["windows"]
-        _out(a, d, f"API keys: {len(d['keys'])}" + "".join(f"\n  {k['name']:<20} {k['hint']}  used {k['uses']}×"
+        cliutil.out(a, d, f"API keys: {len(d['keys'])}" + "".join(f"\n  {k['name']:<20} {k['hint']}  used {k['uses']}×"
                                                          for k in d["keys"])
              + f"\nLAN access: {'on' if s.lan_enabled else 'off'} (port {s.lan_port}, allowed {s.lan_allow})"
              + (f"\nWindows: forwarding {'✔' if w['forward'] else '✖'}, firewall {'✔' if w['firewall'] else '✖'}"
@@ -93,7 +85,7 @@ def _run(a) -> int:
         if a.sub == "new":
             k, secret = ks.add(a.name, a.value)
             port = Context().cfg.provider_port
-            _out(a, {"name": k.name, "id": k.id, "key": secret, "hint": k.hint},
+            cliutil.out(a, {"name": k.name, "id": k.id, "key": secret, "hint": k.hint},
                  f"API key for {k.name} (shown once, keep it safe):\n\n  {secret}\n\n"
                  f"Clients send it as 'Authorization: Bearer <key>' (Anthropic clients: 'x-api-key').\n"
                  f"This computer: http://127.0.0.1:{port}/v1" + (f"   network: port {s.lan_port}" if s.lan_enabled else ""))
@@ -101,7 +93,7 @@ def _run(a) -> int:
         if a.sub == "list":
             rows = [{"id": k.id, "name": k.name, "hint": k.hint, "created": k.created, "last_used": k.last_used,
                      "uses": k.uses} for k in ks.keys]
-            _out(a, rows, "\n".join(f"{r['id']}  {r['name']:<20} {r['hint']}  created {r['created']}  "
+            cliutil.out(a, rows, "\n".join(f"{r['id']}  {r['name']:<20} {r['hint']}  created {r['created']}  "
                                     f"last used {r['last_used'] or 'never'} ({r['uses']}×)" for r in rows) or "no keys")
             return 0
         k = ks.revoke(a.name)
@@ -110,14 +102,14 @@ def _run(a) -> int:
             s.lan_enabled = s.require_key_local = False
             s.save()
             note = "; that was the last key, so LAN access and the local key rule are off"
-        _out(a, {"revoked": k.name, "id": k.id, "settings_off": bool(note)}, f"Revoked {k.name} ({k.hint}){note}")
+        cliutil.out(a, {"revoked": k.name, "id": k.id, "settings_off": bool(note)}, f"Revoked {k.name} ({k.hint}){note}")
         return 0
     if a.cmd == "local-key":
         if a.sub == "on" and not security.store().keys:
             raise ValueError("create a key first: ik-local-ai-cli provider key new NAME")
         s.require_key_local = a.sub == "on"
         s.save()
-        _out(a, {"require_key_local": s.require_key_local},
+        cliutil.out(a, {"require_key_local": s.require_key_local},
              f"Key required on this computer: {'yes' if s.require_key_local else 'no'} (applies when the UI or headless starts)")
         return 0
     # lan
@@ -134,7 +126,7 @@ def _run(a) -> int:
         if err:
             raise ValueError(f"Windows setup: {err}")
         d = _status(s)
-        _out(a, d["windows"], f"Windows forwarding {'ready' if d['windows']['forward'] and d['windows']['firewall'] else 'incomplete'}: "
+        cliutil.out(a, d["windows"], f"Windows forwarding {'ready' if d['windows']['forward'] and d['windows']['firewall'] else 'incomplete'}: "
              f"port {s.lan_port} -> 127.0.0.1:{lanwin.gateway_port(s.lan_port)} (allowed {s.lan_allow}, Private networks)")
         return 0 if d["windows"]["forward"] and d["windows"]["firewall"] else 1
     if a.sub == "remove":
@@ -143,7 +135,7 @@ def _run(a) -> int:
         err = lanwin.remove(s.lan_port)
         if err:
             raise ValueError(f"Windows removal: {err}")
-        _out(a, {"removed": True}, "Windows forwarding and firewall rule removed; LAN access is off.")
+        cliutil.out(a, {"removed": True}, "Windows forwarding and firewall rule removed; LAN access is off.")
         return 0
     if a.sub == "on" and not security.store().keys:
         raise ValueError("create a key first: ik-local-ai-cli provider key new NAME")
@@ -151,6 +143,6 @@ def _run(a) -> int:
     s.save()
     w = lanwin.status(s.lan_port) if s.lan_enabled else None
     hint = "" if not w or w.ready else "\nWindows forwarding is not set up yet: ik-local-ai-cli provider lan setup"
-    _out(a, {"lan_enabled": s.lan_enabled, "windows_ready": bool(w and w.ready)},
+    cliutil.out(a, {"lan_enabled": s.lan_enabled, "windows_ready": bool(w and w.ready)},
          f"LAN access: {'on' if s.lan_enabled else 'off'} (applies when the UI or headless starts){hint}")
     return 0

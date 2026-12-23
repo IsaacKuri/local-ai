@@ -8,11 +8,9 @@ Research as of 2026-12-16: versions and repos were checked then, and items marke
 
 | # | Engine | Vendors it adds | Effort | Why |
 |---|---|---|---|---|
-| 1 | **llama.cpp CUDA, Vulkan, HIP builds** (in the existing module) | NVIDIA RTX 30/40/50, AMD RDNA3/4, any Vulkan GPU | low | Same GGUF manifests and presets; official Ubuntu tarballs (`cuda-12.8/13.5`, `vulkan`, `rocm-10.0`). Add `BACKEND=sycl\|cuda\|vulkan\|hip` and per-vendor device selection from `GPU_PCI`. |
-| 2 | **Strata** (finish the scaffold) | NVIDIA, AMD (RX 6000/7900/9070, Strix Halo), Intel Arc | medium | Prebuilt per-backend engines, scriptable `strata launch --no-tui`, OpenAI + Anthropic API, Prometheus `/metrics`. Niche: very large MoE models on 12–32 GB cards. |
-| 3 | **vLLM** (CUDA, ROCm, XPU) | NVIDIA first; AMD RX 7900/9000 and Arc Pro B60/B70 | medium-high | The path for safetensors, FP8, NVFP4 and AWQ checkpoints; built-in tool parsers and `/metrics`. A separate Python venv per vendor. |
-| 4 | **Embeddings endpoint** via `llama-server --embeddings` / `--rerank` | all llama.cpp backends | low | `/v1/embeddings` and rerank for RAG clients through the provider. TEI (Docker) as an NVIDIA extra. |
-| 5 | **ExLlamaV3 + TabbyAPI** | NVIDIA (Turing+), AMD RDNA (ROCm) | medium | Best quality per GB on consumer cards (EXL3). xe-serve also loads EXL3, so the same checkpoints serve Intel. Server is AGPL. |
+| 1 | **vLLM** (CUDA, ROCm, XPU) | NVIDIA first; AMD RX 7900/9000 and Arc Pro B60/B70 | medium-high | The path for safetensors, FP8, NVFP4 and AWQ checkpoints; built-in tool parsers and `/metrics`. A separate Python venv per vendor. |
+| 2 | **Embeddings endpoint** via `llama-server --embeddings` / `--rerank` | all llama.cpp backends | low | `/v1/embeddings` and rerank for RAG clients through the provider. TEI (Docker) as an NVIDIA extra. |
+| 3 | **ExLlamaV3 + TabbyAPI** | NVIDIA (Turing+), AMD RDNA (ROCm) | medium | Best quality per GB on consumer cards (EXL3). xe-serve also loads EXL3, so the same checkpoints serve Intel. Server is AGPL. |
 
 Considered, not planned: OpenVINO Model Server (Intel-only; maybe later for NPU and
 embeddings), mistral.rs (NVIDIA-only on Linux), SGLang and TensorRT-LLM (datacenter
@@ -118,33 +116,15 @@ vLLM's tool parser, `trust_remote_code`).
 
 ## Strata
 
-Done without a GPU (checked with Strata's mock engine through the CLI and the provider):
-
-- [x] `engine.toml`: support matrix, `[provider]` (features, context/slots env, `served_model`), `metrics_path = "/metrics/prometheus"` (llama-server names), `[fit] adaptive`.
-- [x] `helpers/engine.sh`: installs the Strata Terminal pinned to a release into our prefix, then the signed engine for the card; `serve` = `strata launch --no-tui` held in the foreground; `stop`, `status`, `plan`, `check`, `download`, `models verify`, `uninstall`; `STRATA_MOCK=1` for tests.
-- [x] `deps.toml`: drivers only (the engines bundle CUDA/HIP/oneAPI).
-- [x] Manifests: Qwen3.8-Flash-Next IQ2_XS, Flash-Next Coder IQ1_M, Qwen3.6-35B-A3B and Inkling-2-Mini (the last two NVIDIA/AMD only, `vendors`).
-- [x] Presets for the NVIDIA and AMD memory classes; Recommended treats Strata as "adapts to the card" (VRAM minimum + host RAM).
 - [ ] *Needs GPU:* first real run and measurements on NVIDIA (WSL2 and Linux). AMD on WSL is blocked (Strata's HIP engines hang without `/dev/kfd`); Intel needs native Linux.
 
 ## NVIDIA
 
-- [x] Card headers for RTX 30/40/50 (12–32 GB) and chip families (`gpu-db/pci-families.tsv`) from pci.ids.
-- [x] VRAM detection when an id is shared or unknown: Windows registry (WSL), `nvidia-smi`, sysfs.
-- [x] Telemetry from `nvidia-smi -lms` (native and WSL), for the selected card.
-- [x] `deps.toml`: driver check (Windows driver on WSL); CUDA toolkit only for `INSTALL_METHOD=source`.
-- [x] llama.cpp `BACKEND=cuda`: prebuilt release (CUDA 13.5 with driver R580+, else 12.8 + cudart), `CUDA_VISIBLE_DEVICES` from `GPU_PCI`.
-- [x] Presets per VRAM class (12/16/24/32 GB) as estimates: Qwen4 UD-IQ4_XS/UD-Q4_K_XL, Gemma-4 UD-Q4_K_XL/UD-IQ4_XS, gpt-oss-20b MXFP4.
 - [ ] *Needs GPU:* run the test recipe in `engines/TESTING-GPUS.md`, then replace the estimates with measured `vram_gib` / `decode_tps` and set `verified = true`.
 - [ ] Optional vLLM CUDA module.
 
 ## AMD
 
-- [x] Card headers (RX 6800–9070, R9700) and Navi families; VRAM from sysfs when one id covers several cards (RX 7900 GRE/XT/XTX).
-- [x] Telemetry from amdgpu sysfs natively; Windows counters under WSL.
-- [x] `deps.toml`: `/dev/kfd` + render group natively; ROCm for WSL (manual, linked) for the WSL source build; Vulkan runtime for `BACKEND=vulkan`.
-- [x] llama.cpp `BACKEND=hip`: prebuilt ROCm release natively, source build against ROCm under WSL; `HIP_VISIBLE_DEVICES` from the KFD topology; `BACKEND=vulkan` with `GGML_VK_VISIBLE_DEVICES`.
-- [x] Presets per class (16–20 GB, 24 GB, 32 GB) as estimates.
 - [ ] *Needs GPU:* measurements and WSL validation by Radeon testers.
 
 ## Shared work (no GPU needed)

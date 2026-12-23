@@ -15,14 +15,14 @@ It only exists while the GUI runs (the server is bound to the GUI anyway).
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import re
-import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Callable
 
-from .config import CONFIG_DIR
-from .httpio import Request, local_host, local_origin, parse_head
+from .config import CONFIG_DIR, mem_gib, write_atomic
+from .httpio import LoopServer, Request, linger, local_host, local_origin, parse_head, response
 
 SETTINGS_FILE = CONFIG_DIR / "settings.json"
 
@@ -67,7 +67,6 @@ def _migrated(data: dict) -> dict:
         return {}
     from . import safeguards
     from .config import load_gpus
-    from .headroom import mem_gib
     gpus, selected = load_gpus()
     gpu = next((g for g in gpus if g.id == selected), None)
     return safeguards.migrate(data, gpu.vram_gib if gpu else 0, mem_gib()[1])
@@ -88,6 +87,12 @@ class Settings:
 
     @classmethod
     def load(cls) -> "Settings":
+        s = cls._parse()
+        s._read = s._values()
+        return s
+
+    @classmethod
+    def _parse(cls) -> "Settings":
         try:
             data = json.loads(SETTINGS_FILE.read_text())
             m = int(data.get("idle_unload_minutes", DEFAULT_IDLE_MINUTES))
@@ -106,25 +111,26 @@ class Settings:
         except (OSError, ValueError, TypeError, AttributeError):
             return cls()
 
+    def __post_init__(self) -> None:
+        self._read: dict | None = None        # the values as read from the file
+
+    def _values(self) -> dict:
+        return {f.name: copy.deepcopy(getattr(self, f.name)) for f in fields(self)}
+
     def save(self) -> None:
-        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-        tmp = SETTINGS_FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"idle_unload_minutes": self.idle_unload_minutes,
-                                   "last_preset": self.last_preset, "guards": self.guards,
-                                   "downloads_hidden": self.downloads_hidden, "lan_enabled": self.lan_enabled,
-                                   "lan_port": self.lan_port, "lan_allow": self.lan_allow,
-                                   "require_key_local": self.require_key_local, "patches_off": self.patches_off,
-                                   **self.older}, indent=2) + "\n")
-        tmp.replace(SETTINGS_FILE)
+        """Write what changed since load(); the rest stays as the file has it now. An open UI and the command
+        line both keep a copy: neither may undo what the other saved."""
+        mine = self._values()
+        if self._read is not None:
+            mine = self.load()._values() | {k: v for k, v in mine.items() if v != self._read[k]}
+        for k, v in mine.items():
+            setattr(self, k, v)
+        self._read = self._values()
+        older = mine.pop("older")
+        write_atomic(SETTINGS_FILE, json.dumps({**mine, **older}, indent=2) + "\n")
 
 
-def _http_response(status: str, body: dict) -> bytes:
-    raw = json.dumps(body).encode()
-    return (f"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {len(raw)}\r\n"
-            f"Connection: close\r\n\r\n").encode() + raw
-
-
-class WakeProxy:
+class WakeProxy(LoopServer):
     """TCP proxy on host:port -> host:backend_port that can wake the backend.
 
     is_ready()      -> True when the backend accepts requests
@@ -135,66 +141,14 @@ class WakeProxy:
     def __init__(self, host: str, port: int, backend_port: int, is_ready: Callable[[], bool],
                  wake: Callable[[], str | None], on_activity: Callable[[], None],
                  key_ok: Callable[[Request], bool] = lambda req: True) -> None:
-        self.host, self.port, self.backend_port = host, port, backend_port
+        super().__init__(host, port)
+        self.backend_port = backend_port
         self.is_ready, self.wake, self.on_activity = is_ready, wake, on_activity
         self.key_ok = key_ok        # may this request pass without / with the key it carries?
-        self.connections = 0
         self.waiting = 0            # requests held while the model loads
-        self._loop: asyncio.AbstractEventLoop | None = None
-        self._server: asyncio.base_events.Server | None = None
-        self._thread: threading.Thread | None = None
-
-    # ------------------------------------------------------------ lifecycle --
-    def start(self) -> str | None:
-        """Bind and serve in a background thread. Returns an error string or None."""
-        started = threading.Event()
-        err: list[str] = []
-
-        def run() -> None:
-            loop = asyncio.new_event_loop()
-            self._loop = loop
-            try:
-                self._server = loop.run_until_complete(
-                    asyncio.start_server(self._handle, self.host, self.port, reuse_address=True))
-            except OSError as exc:
-                err.append(f"cannot listen on {self.host}:{self.port}: {exc.strerror or exc}")
-                started.set()
-                loop.close()
-                return
-            started.set()
-            try:
-                loop.run_forever()
-            finally:
-                loop.close()
-
-        self._thread = threading.Thread(target=run, name="wake-proxy", daemon=True)
-        self._thread.start()
-        started.wait(10)
-        return err[0] if err else None
-
-    def stop(self) -> None:
-        loop, srv = self._loop, self._server
-        if not loop or loop.is_closed():
-            return
-
-        async def _close() -> None:
-            if srv:
-                srv.close()
-            for t in asyncio.all_tasks():
-                if t is not asyncio.current_task():
-                    t.cancel()
-        try:
-            asyncio.run_coroutine_threadsafe(_close(), loop).result(5)
-        except Exception:
-            pass
-        loop.call_soon_threadsafe(loop.stop)
-        if self._thread:
-            self._thread.join(5)
-        self._server = self._loop = None
 
     # -------------------------------------------------------------- serving --
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        self.connections += 1
         backend_w: asyncio.StreamWriter | None = None
         try:
             try:
@@ -207,16 +161,16 @@ class WakeProxy:
             passive = path in PASSIVE_PATHS or path.startswith("/metrics")
             origin = req.header("origin")
             if (origin and not local_origin(origin)) or not local_host(req.header("host")):
-                writer.write(_http_response("403 Forbidden", {"error": {
+                writer.write(response(403, {"error": {
                     "message": "local-ai: only this computer's own pages and programs may use the engine port",
                     "type": "permission_error"}}))
-                await writer.drain()
+                await linger(reader, writer)
                 return
             if not passive and req.method != "OPTIONS" and not self.key_ok(req):
-                writer.write(_http_response("401 Unauthorized", {"error": {
+                writer.write(response(401, {"error": {
                     "message": "local-ai: this computer requires an API key (Authorization: Bearer <key>)",
                     "type": "authentication_error"}}))
-                await writer.drain()
+                await linger(reader, writer)
                 return
             head = "\r\n".join([f"{req.method} {req.target} HTTP/1.1",
                                 *(f"{k}: {v}" for k, v in req.headers if k.lower() not in ("connection", "keep-alive")),
@@ -225,8 +179,7 @@ class WakeProxy:
                 self.on_activity()
             if not self.is_ready():
                 if passive:
-                    writer.write(_http_response("503 Service Unavailable",
-                                                {"status": "unloaded", "detail": "model unloaded; next request loads it"}))
+                    writer.write(response(503, {"status": "unloaded", "detail": "model unloaded; next request loads it"}))
                     await writer.drain()
                     return
                 self.waiting += 1
@@ -235,8 +188,7 @@ class WakeProxy:
                 finally:
                     self.waiting -= 1
                 if error:
-                    writer.write(_http_response("503 Service Unavailable",
-                                                {"error": {"message": f"local-ai: could not load the model: {error}",
+                    writer.write(response(503, {"error": {"message": f"local-ai: could not load the model: {error}",
                                                            "type": "server_unavailable"}}))
                     await writer.drain()
                     return
@@ -244,7 +196,7 @@ class WakeProxy:
             try:
                 backend_r, backend_w = await asyncio.open_connection(self.host, self.backend_port)
             except OSError as exc:
-                writer.write(_http_response("502 Bad Gateway", {"error": {"message": f"local-ai: backend: {exc}"}}))
+                writer.write(response(502, {"error": {"message": f"local-ai: backend: {exc}"}}))
                 await writer.drain()
                 return
             backend_w.write(head)
@@ -252,7 +204,6 @@ class WakeProxy:
         except asyncio.CancelledError:
             pass
         finally:
-            self.connections -= 1
             for w in (backend_w, writer):
                 if w is not None:
                     w.close()

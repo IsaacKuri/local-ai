@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import models as mdl
-from .config import (EXPERIMENTAL, SUPPORTED, Context, Engine, Gpu, ModelFit, ModelManifest, Preset, QuantFit,
+from .config import (mem_gib, EXPERIMENTAL, SUPPORTED, Context, Engine, Gpu, ModelFit, ModelManifest, Preset, QuantFit,
                      platform_id)
 
 # Applications: id -> (label, what makes a model good at it)
@@ -41,7 +41,6 @@ COMFORT = 0.88                # share of VRAM a model may plan to use; the rest 
 RAM_RESERVE_GIB = 6.0         # host RAM kept for the OS and your tools
 MIN_CONTEXT = 16_384          # below this a model is only usable for short chats
 OFFLOAD_CONTEXT = 32_768      # context planned for a partial (offloaded) fit
-LONG_CONTEXT = 120_000
 CTX_STEP = 4096
 
 GPU, PARTIAL, NONE = "gpu", "partial", "none"
@@ -129,16 +128,8 @@ def system_info(ctx: Context) -> System:
                 break
     except OSError:
         pass
-    ram = 0.0
-    try:
-        for line in Path("/proc/meminfo").read_text().splitlines():
-            if line.startswith("MemTotal:"):
-                ram = int(line.split()[1]) / 2**20
-                break
-    except OSError:
-        pass
     return System(platform=platform_id(), arch=platform.machine(), cpu=cpu or "unknown CPU", cores=os.cpu_count() or 0,
-                  cpu_flags=flags, ram_gib=ram, gpus=list(ctx.gpus))
+                  cpu_flags=flags, ram_gib=mem_gib()[1], gpus=list(ctx.gpus))
 
 
 def _round_ctx(tokens: float, cap: int) -> int:

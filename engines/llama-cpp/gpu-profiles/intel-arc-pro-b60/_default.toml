@@ -1,5 +1,5 @@
 # engines/llama-cpp/gpu-profiles/intel-arc-pro-b60/_default.toml
-# CURATED presets (do not edit; see _custom.toml for your own).
+# CURATED presets (do not edit; Model profiles -> a profile -> Customize makes your own version).
 
 [profile]   # card facts: gpu-db/cards/intel-arc-pro-b60.toml
 default_preset = "llama-agent"

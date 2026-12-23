@@ -117,20 +117,6 @@ def context_text(f: Facts) -> str:
     return f"{ctx} {'per slot' if f.per_slot else 'shared'} · {f.slots} requests at once"
 
 
-def memory_text(f: Facts) -> str:
-    if f.adaptive:
-        return (f"adapts to the card (needs at least ~{f.vram_gib:.0f} GiB VRAM)"
-                + (f" · {f.host_gib:.0f} GiB host RAM" if f.host_gib else ""))
-    if not f.vram_gib:
-        return "not measured"
-    s = f"~{f.vram_gib:.1f} GiB VRAM ({'measured' if f.vram_measured else 'estimated'})"
-    if f.plan_gib:
-        s += f" of {f.plan_gib:.1f} planned"
-    if f.host_gib:
-        s += f" · {f.host_gib:.1f} GiB host RAM"
-    return s
-
-
 def summary(f: Facts) -> str:
     """One paragraph for the provider's model listings."""
     m = f.model

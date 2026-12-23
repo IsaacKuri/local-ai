@@ -64,12 +64,12 @@ def eng(ctx):
 @pytest.fixture
 def install(ctx, eng):
     """install(ref) -> the finished job."""
-    from localai_cli import updates
+    from localai_cli import builds
     from localai_cli.jobs import JobRunner
 
     def go(ref, test=True, wait=True):
         job = JobRunner().start("fake", f"build {ref}", eng.log_dir / "install.log",
-                                lambda j: updates.install(ctx, eng, ref, j, test))
+                                lambda j: builds.install(ctx, eng, ref, j, test))
         while wait and job.status == "running":
             time.sleep(0.05)
         return job
@@ -92,11 +92,12 @@ class Served:
 
     def __init__(self, ctx):
         import threading
-        from localai_cli.provider import Controller, MainThreadQueue, make_router
+        from localai_cli.controller import Controller, MainThreadQueue
+        from localai_cli.provider import make_router
         from localai_cli.server import ServerManager
         self.ctx, self.mgr, self.said, self.stop_ev = ctx, ServerManager(ctx), [], threading.Event()
         q = MainThreadQueue()
-        ctl = Controller(ctx, self.mgr, lambda p: q.call(self.mgr.start, p), self.said.append, self.stop_ev.is_set)
+        ctl = self.ctl = Controller(ctx, self.mgr, lambda p: q.call(self.mgr.start, p), self.said.append, self.stop_ev.is_set)
         self.router, _ = make_router(ctx, self.mgr, ctl.ensure, lambda: "fake-small", self.mgr.touch, unload=ctl.unload)
         assert self.router.start() is None
 

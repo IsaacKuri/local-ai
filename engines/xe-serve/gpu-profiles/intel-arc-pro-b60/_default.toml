@@ -1,9 +1,7 @@
 # engines/xe-serve/gpu-profiles/intel-arc-pro-b60/_default.toml
 # CURATED presets for the Intel Arc Pro B60 (24 GB) — do not edit; this file is
 # replaced on updates (it will move to a separate profiles repository).
-# Your own presets/overrides go in _custom.toml next to it (git-ignored):
-# a preset there with the same id replaces this one, a new id adds a preset.
-# Easier: Model profiles -> a profile -> Customize (saved in ~/.config/ik-local-ai/profiles).
+# To change one: Model profiles -> a profile -> Customize (saved in ~/.config/ik-local-ai/profiles).
 #
 # `env` is passed to helpers/engine.sh serve; `model` names a manifest in
 # ../../models/ whose files must be downloaded first. Titles are built from data

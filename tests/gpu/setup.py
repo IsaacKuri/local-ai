@@ -107,7 +107,7 @@ async def main():
         check("preset selected + titled", sel and sel.model == "gemma-4-e4b-it-q4_k_m", sel.name if sel else "")
         check("back on main", isinstance(app.screen, MainScreen))
         # catalog engine path
-        app._setup_menu_built = None; app.tick(); await pilot.pause(0.5)
+        app.rebuild_menus(); app.tick(); await pilot.pause(0.5)
         ids = [menu.get_option_at_index(i).id for i in range(menu.option_count)]
         check("added model listed", "setup:m:llama-cpp:gemma-4-e4b-it-q4_k_m" in ids)
         menu.focus(); menu.highlighted = ids.index("setup:wizard"); await pilot.press("enter")

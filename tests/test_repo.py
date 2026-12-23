@@ -2,8 +2,10 @@
 import ast
 import json
 import os
+import re
 import subprocess
 import sys
+import tomllib
 
 import pytest
 from conftest import BASE, REPO
@@ -86,3 +88,29 @@ def test_workflow_commands_are_valid_yaml():
         for n, line in enumerate(f.read_text().splitlines(), 1):
             m = re.match(r"\s*(?:- )?(?:run|name|if): (?![|>\"'])(.*)", line)
             assert not m or not re.search(r": | #|:$", m[1]), f"{f.name}:{n}: quote it or use a block (run: |)"
+
+
+@pytest.mark.parametrize("engine,name", [("llama-cpp", "EXTRA_ARGS"), ("xe-serve", "EXTRA_ARGS"), ("strata", "STRATA_ARGS")])
+def test_start_hands_settings_over_unchanged(tmp_path, engine, name):
+    """`engine.sh start` puts the settings into a shell command for tmux: spaces and quotes must survive."""
+    value = """--temp 0.5 --name "it's" $HOME"""
+    (tmp_path / "tmux").write_text('#!/bin/sh\n[ "$1" = new-session ] || exit 1\nfor a; do :; done\nprintf %s "$a" > "$OUT"\n')
+    (tmp_path / "tmux").chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "OUT": str(tmp_path / "cmd"), "PORT": "28749", "LOG_DIR": str(tmp_path / "logs"),
+           "IK_CONFIG_DIR": str(tmp_path), "IK_DATA_DIR": str(tmp_path), "IK_ENGINE_LOGGED": "1", name: value}
+    r = subprocess.run([REPO / f"engines/{engine}/helpers/engine.sh", "start"], env=env, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stdout + r.stderr
+    exports = (tmp_path / "cmd").read_text().split(" IK_ENGINE_LOGGED=1 ")[0]
+    out = subprocess.run(["bash", "-c", f'unset {name}; {exports} printf %s "${name}"'], capture_output=True, text=True, check=True).stdout
+    assert out == value
+
+
+@pytest.mark.parametrize("engine", ["llama-cpp", "xe-serve", "strata"])
+def test_engine_helpers_print_their_help(engine):
+    r = subprocess.run([REPO / f"engines/{engine}/helpers/engine.sh", "nonsense"], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 1 and "Usage:" in r.stdout and "uninstall" in r.stdout and "set -euo" not in r.stdout
+    deps = REPO / f"engines/{engine}/deps.toml"
+    main = (REPO / f"engines/{engine}/helpers/deps.sh").read_text() + (REPO / "lib/deps.sh").read_text()
+    for d in tomllib.loads(deps.read_text())["dep"]:
+        for action in ("check", "install", "remove"):
+            assert re.search(rf"(?m)^dep_{d['id'].replace('-', '_')}_{action}\(\)", main), f"{engine}: {d['id']} {action}"

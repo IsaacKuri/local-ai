@@ -12,6 +12,7 @@ import asyncio
 import json
 from dataclasses import dataclass, field
 
+from .entries import prepare_openai
 from .health import reply_texts
 from .httpio import engine_request
 
@@ -84,7 +85,7 @@ async def ask(router, entry, which: list[str], show) -> list[str] | None:
     for qid in which:
         question, want = QUESTIONS[qid]
         path = "/v1/chat/completions"
-        body = router.prepare_openai(entry, path, {
+        body = prepare_openai(router, entry, path, {
             "model": entry.id, "messages": [{"role": "user", "content": question}], "temperature": 0, "stream": False,
             "max_tokens": 600 if entry.thinking_always else 120, "reasoning_effort": "off"})
 

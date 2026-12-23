@@ -8,8 +8,10 @@ chunked and close-delimited bodies and parses Server-Sent Events.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ipaddress
 import json
+import threading
 import os
 import re
 from dataclasses import dataclass, field
@@ -217,9 +219,14 @@ def ndjson(obj: object) -> bytes:
 
 # ============================================================ engine client ==
 class EngineError(Exception):
-    def __init__(self, status: int, message: str, body: bytes = b""):
+    def __init__(self, status: int, message: str):
         super().__init__(message)
-        self.status, self.message, self.body = status, message, body
+        self.status, self.message = status, message
+
+
+# the last event of a complete stream: OpenAI, Anthropic, Responses. Quotes inside a reply's text are escaped, so
+# the text can't look like this.
+STREAM_END = re.compile(rb'^data: ?\[DONE\]|"finish_reason": ?"|"type": ?"(?:message_stop|error|response\.(?:completed|incomplete|failed))"', re.M)
 
 
 @dataclass
@@ -243,7 +250,14 @@ class EngineResponse:
         return "json" in self.header("content-type").lower()
 
     async def chunks(self) -> AsyncIterator[bytes]:
-        """The decoded body, piece by piece."""
+        """The decoded body, piece by piece. IncompleteReadError when the engine ends it early."""
+        try:
+            async for c in self._chunks():
+                yield c
+        except ConnectionError as exc:      # the engine's side; a client that left must stay a ConnectionError
+            raise asyncio.IncompleteReadError(b"", None) from exc
+
+    async def _chunks(self) -> AsyncIterator[bytes]:
         if "chunked" in self.header("transfer-encoding").lower():
             while True:
                 line = await self.reader.readuntil(b"\r\n")
@@ -261,12 +275,18 @@ class EngineResponse:
             while left > 0:
                 data = await self.reader.read(min(left, 65536))
                 if not data:
-                    return
+                    raise asyncio.IncompleteReadError(b"", left)
                 left -= len(data)
                 yield data
         else:
+            # the body ends when the connection does, so an engine that died looks finished: a stream has to say it is
+            ended, tail = not self.is_sse, b""
             while data := await self.reader.read(65536):
+                ended = ended or bool(STREAM_END.search(tail + data))
+                tail = (tail + data)[-64:]
                 yield data
+            if not ended:
+                raise asyncio.IncompleteReadError(b"", None)
 
     async def read(self) -> bytes:
         return b"".join([c async for c in self.chunks()])
@@ -333,8 +353,22 @@ async def engine_request(host: str, port: int, method: str, path: str, body: byt
     for line in lines[1:]:
         if ":" in line:
             k, v = line.split(":", 1)
-            hdrs.append((k.strip(), v.strip()))
+            if method != "HEAD" or k.strip().lower() != "content-length":     # that length has no body
+                hdrs.append((k.strip(), v.strip()))
     return EngineResponse(status, hdrs, [l for l in lines if l], reader, writer)
+
+
+async def fetch(host: str, port: int, path: str, timeout: float = 5) -> bytes | None:
+    """GET from the engine; None when it doesn't answer in time."""
+    try:
+        async with asyncio.timeout(timeout):
+            resp = await engine_request(host, port, "GET", path)
+            try:
+                return await resp.read()
+            finally:
+                resp.close()
+    except (OSError, asyncio.IncompleteReadError, ValueError):       # TimeoutError is an OSError
+        return None
 
 
 def error_message(raw: bytes) -> str:
@@ -347,3 +381,56 @@ def error_message(raw: bytes) -> str:
     if isinstance(err, dict):
         return str(err.get("message") or err)[:500]
     return str(err)[:500]
+
+
+class LoopServer:
+    """A TCP server with its own event loop in a daemon thread. Subclasses implement _handle(reader, writer)."""
+
+    def __init__(self, host: str, port: int, limit: int = 2**16) -> None:
+        self.host, self.port, self._limit = host, port, limit
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._server: asyncio.base_events.Server | None = None
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> str | None:
+        """Bind and serve. Returns an error or None."""
+        started = threading.Event()
+        err: list[str] = []
+
+        def run() -> None:
+            loop = self._loop = asyncio.new_event_loop()
+            try:
+                self._server = loop.run_until_complete(
+                    asyncio.start_server(self._handle, self.host, self.port, reuse_address=True, limit=self._limit))
+            except OSError as exc:
+                err.append(f"cannot listen on {self.host}:{self.port}: {exc.strerror or exc}")
+                started.set()
+                loop.close()
+                return
+            started.set()
+            try:
+                loop.run_forever()
+            finally:
+                loop.close()
+        self._thread = threading.Thread(target=run, name=type(self).__name__, daemon=True)
+        self._thread.start()
+        started.wait(10)
+        return err[0] if err else None
+
+    def stop(self) -> None:
+        loop, srv = self._loop, self._server
+        if not loop or loop.is_closed():
+            return
+
+        async def close() -> None:
+            if srv:
+                srv.close()
+            for t in asyncio.all_tasks():
+                if t is not asyncio.current_task():
+                    t.cancel()
+        with contextlib.suppress(Exception):
+            asyncio.run_coroutine_threadsafe(close(), loop).result(5)
+        loop.call_soon_threadsafe(loop.stop)
+        if self._thread:
+            self._thread.join(5)
+        self._server = self._loop = None

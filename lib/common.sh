@@ -92,28 +92,13 @@ ik_apply_patches() {
   done <<<"$IK_PATCHES"
 }
 
-# Intel oneAPI: what is really installed, not what the package names or the `latest` links say. An apt
-# upgrade can bring a newer runtime of a component without its compiler or headers.
-IK_ONEAPI_DIR="${IK_ONEAPI_DIR:-/opt/intel/oneapi}"
-# ik_oneapi_has <component> <version>  -> 0 if that version can build (not runtime only)
-ik_oneapi_has() {
-  local d="$IK_ONEAPI_DIR/$1/$2"
-  case "$1" in
-    compiler) [[ -x "$d/bin/icx" && -x "$d/bin/icpx" ]] ;;
-    mkl)      [[ -f "$d/include/oneapi/mkl.hpp" && -e "$d/lib/libmkl_sycl_blas.so" && -e "$d/lib/libmkl_core.so" ]] ;;
-    dnnl)     [[ -f "$d/include/oneapi/dnnl/dnnl.hpp" && -e "$d/lib/libdnnl.so" ]] ;;
-    *) return 1 ;;
-  esac
-}
-# ik_oneapi_pick <component> [preferred-version]  newest complete version ("" if none); the preferred
-# one when it is complete
-ik_oneapi_pick() {
-  local d v
-  if [[ -n "${2:-}" ]] && ik_oneapi_has "$1" "$2"; then echo "$2"; return 0; fi
-  for d in "$IK_ONEAPI_DIR/$1"/[0-9]*/; do
-    v="$(basename "$d")"
-    if ik_oneapi_has "$1" "$v"; then echo "$v"; fi
-  done | sort -V | tail -n 1
+not_root() { [[ $EUID -ne 0 ]] || die "run as your normal user (no sudo); the script calls sudo itself"; }
+# the packages that aren't installed, one per line
+pkgs_missing() {
+  local p
+  for p in "$@"; do
+    [[ "$(dpkg-query -W -f='${Status}' "$p" 2>/dev/null)" == *"install ok installed"* ]] || echo "$p"
+  done
 }
 
 is_wsl() { grep -qi microsoft /proc/version 2>/dev/null; }
@@ -153,21 +138,6 @@ safe_rm() {
     esac
     rm -rf -- "$p" && log "Removed $p"
   done
-}
-
-# rm_model_dir <dir>  delete a model directory. If it was relocated with
-# 'models move' (symlink), delete the real directory and the link.
-rm_model_dir() {
-  local d="$1" t
-  if [[ -L "$d" ]]; then
-    t="$(readlink -f "$d")"
-    [[ -n "$t" && "$t" != / && "$t" != "$HOME" && "$(basename "$t")" == "$(basename "$d")" ]] \
-      || die "refusing to follow $d -> $t"
-    rm -rf -- "$t" && log "Removed $t"
-    rm -f -- "$d"
-  else
-    safe_rm "$d"
-  fi
 }
 
 # PIDs of processes owned by this user listening on $PORT (empty if none;
@@ -219,6 +189,43 @@ stop_server() {
   if (( stopped )); then log "Server stopped (port $PORT is free)"; else log "Server was not running"; fi
 }
 
+# ik_start <names>  run `engine.sh serve` in a detached tmux session. names: the settings to hand over, as an
+# extended regular expression (A|B|C_[A-Z]+).
+ik_start() {
+  local vars="" v
+  [[ -z "$(gui_pids)" ]] || { gui_owned_note "$(gui_pids)"; exit 1; }
+  server_running && die "already running on port $PORT (./engine.sh status / stop)"
+  while IFS= read -r v; do
+    vars+="export ${v%%=*}=$(printf '%q' "${v#*=}"); "       # %q: values may hold spaces and quotes
+  done < <(env | grep -E "^($1|PORT|HOST|MODELS_DIR|GPU_VENDOR|GPU_ARCH|GPU_PCI|GPU_NAME)=")
+  mkdir -p "$LOG_DIR"
+  tmux new-session -d -s "$SESSION" \
+    "$vars IK_ENGINE_LOGGED=1 \"$SCRIPT_DIR/engine.sh\" serve 2>&1 | tee \"$LOG_DIR/server.log\" | $(ik_engine_log_cmd server)"
+  log "Started in tmux session '$SESSION' -> http://$HOST:$PORT  (log: $LOG_DIR/server.log)"
+}
+
+# ik_main <engine-id> <commands> <engine folder> <model> "$@"  run cmd_<command>, or print the script's header as
+# help. -y / --yes anywhere answers every confirmation. The folder and the model name the uninstall and the
+# download in the activity log.
+ik_main() {
+  local id="$1" commands="$2" folder="$3" model="$4" a c; shift 4
+  local -a args=()
+  for a in "$@"; do case "$a" in -y|--yes) YES=1 ;; *) args+=("$a") ;; esac; done
+  set -- "${args[@]}"
+  c="${1:-}"
+  if [[ -z "$c" || " $commands " != *" $c "* ]]; then
+    awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"
+    exit 1
+  fi
+  shift
+  case "$c" in
+    install)   ik_log_on_exit install "$id" "${1:-latest}" ;;
+    uninstall) ik_log_on_exit uninstall "$id" "$folder" ;;
+    download)  ik_log_on_exit download "$id" "$model" ;;
+  esac
+  "cmd_$c" "$@"
+}
+
 status_server() {
   local pids gui; pids="$(port_pids)"; gui="$(gui_pids)"
   [[ -n "$gui" ]] && log "Managed by the local-ai terminal UI (pid $(echo $gui)); engine on port $((PORT + 1))"
@@ -244,23 +251,6 @@ storage_report() {
     fi
   done
   log "Free space: $(df -h --output=avail "$HOME" | tail -1 | tr -d ' ') on $(df --output=target "$HOME" | tail -1)"
-}
-
-# move_dirs <dest-root> <dir>...  move model dirs to another disk and leave a
-# symlink behind, so the default paths keep working.
-move_dirs() {
-  local dest="$1" d target; shift
-  [[ -n "$dest" ]] || die "usage: models move <destination-directory>"
-  case "$dest" in /mnt/[a-z]|/mnt/[a-z]/*) warn "$dest is a Windows drive (9P): model loading will be much slower";; esac
-  mkdir -p "$dest"
-  for d in "$@"; do
-    [[ -e "$d" ]] || { warn "skip $d (not downloaded)"; continue; }
-    [[ -L "$d" ]] && { warn "skip $d (already moved -> $(readlink "$d"))"; continue; }
-    target="$dest/$(basename "$d")"
-    [[ -e "$target" ]] && die "$target already exists"
-    log "Moving $d -> $target"
-    mv "$d" "$target" && ln -s "$target" "$d"
-  done
 }
 
 # Runtime device index of the selected card (GPU_PCI = vendor:device), for engines that pick

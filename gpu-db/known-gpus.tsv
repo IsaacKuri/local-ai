@@ -1,5 +1,5 @@
 # gpu-db/known-gpus.tsv — exact PCI ids -> architecture. Tab separated.
-# Used by install.sh (lib/gpu.sh) and the CLI to fill ~/.config/ik-local-ai/gpus.toml.
+# Used by install.sh (lib/gpu.sh) to fill ~/.config/ik-local-ai/gpus.toml.
 # Ids not listed here fall back to gpu-db/pci-families.tsv and the user
 # confirms the architecture in the installer. Add a line when you verify a card
 # (Windows: Device Manager -> Hardware Ids, VEN_xxxx&DEV_xxxx; Linux: lspci -nn).

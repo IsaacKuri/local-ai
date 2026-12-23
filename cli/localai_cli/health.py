@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import deque
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from typing import AsyncIterator, Awaitable, Callable
 
 WINDOW = 256                      # characters looked at together
@@ -23,6 +23,11 @@ HOLLOW_MOVED = 3000                       # the same once GPU memory was moved w
 CRASH_WINDOW_S, CRASH_MAX = 600, 3
 CRASH_WAIT_S = (0, 15)            # pause before the 1st and 2nd automatic reload after a failure
 
+# why a reply is ended, as the client reads it
+NOISE = "the engine's output became unreadable"
+DAMAGED = "the model in GPU memory is damaged"
+EMPTY = "the engine generated tokens without any text"
+
 STALL_CHOICES = [0, 5, 10, 20, 30]            # minutes without new text once a reply has started (0 = off)
 FIRST_CHOICES = [0, 30, 60, 120]              # minutes until the first text (long prompts take a while)
 
@@ -34,27 +39,6 @@ class Watch:
     stall_min: int = 10
     first_min: int = 60
     selftest: bool = True            # ask the model known questions when it may be damaged (selftest.py)
-
-    @classmethod
-    def from_dict(cls, d: object) -> "Watch":
-        w = cls()
-        if isinstance(d, dict):
-            w.noise, w.selftest = bool(d.get("noise", w.noise)), bool(d.get("selftest", w.selftest))
-            for k in ("stall_min", "first_min"):
-                v = d.get(k, getattr(w, k))
-                if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 24 * 60:
-                    setattr(w, k, v)
-        return w
-
-    def to_dict(self) -> dict:
-        return asdict(self)
-
-    def summary(self) -> str:
-        parts = (["self-test"] if self.selftest else []) + (["unreadable output"] if self.noise else [])
-        parts += [f"stall {self.stall_min} min"] if self.stall_min else []
-        parts += [f"first text {self.first_min} min"] if self.first_min else []
-        return " · ".join(parts) or "Off"
-
 
 def _bad(c: str) -> bool:
     return c == "\ufffd" or (c < " " and c not in "\t\n\r")

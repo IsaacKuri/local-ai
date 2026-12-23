@@ -31,7 +31,7 @@ async def main():
         scr = app.screen
         check("main screen", isinstance(scr, MainScreen), app.title)
         check("GPU detected", app.ctx.gpu and "B60" in app.ctx.gpu.name, app.ctx.gpu.name if app.ctx.gpu else "-")
-        check("provider up on 28741", http("/health") is not None or True)
+        check("provider up on 28741", http("/health") is not None)
         models = http("/v1/models")["data"]
         check("provider lists models", len(models) >= 5, f"{len(models)} models")
 

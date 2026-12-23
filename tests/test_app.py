@@ -74,7 +74,7 @@ def test_ui(ctx, install):
             await pilot.press("enter")
             await until(lambda: isinstance(app.screen, MainScreen))
             assert guards()["all"] == {"ram_free_gib": 0, "enforce": True, "vram_free_gib": 1.2}
-            assert "should stay free" in app._guard_check(ctx.find_preset("fake-big")[2])
+            assert "should stay free" in app.manager.refusal(ctx.find_preset("fake-big")[2])
             text = str(app.safeguards_detail("sg:sustain_s"))
             assert "VRAM  less than 0.6 GiB free" in text and "Keep RAM free is off" in text and "not used" not in text
             await choose("#sg-menu", "sg:enforce")
@@ -92,7 +92,7 @@ def test_ui(ctx, install):
             await pick("vram_free_gib")                     # as for all -> automatic
             await pick("done")
             assert guards()["engines"] == {"fake": {"vram_free_gib": "auto"}}
-            assert app._limits(app.selected).room.vram == 1 and app._limits(None).room.vram == 1.2
+            assert app.manager.limits(app.selected).room.vram == 1 and app.manager.limits(None).room.vram == 1.2
             await choose("#engines-menu", "eng:fake:menu")
             await pick("models")
             await until(lambda: isinstance(app.screen, MainScreen) and app.screen.query_one("#content").current == "storage")
@@ -139,7 +139,7 @@ def test_ui(ctx, install):
             assert app.manager.state.preset.env["CTX"] == "122880"
             app.unload_model("test")
             await until(lambda: app.manager.state.phase == "unloaded")
-            app._reload_from_idle()
+            app.load_now()
             assert app.manager.state.preset.env["CTX"] == "65536"
             await until(lambda: app.manager.state.phase == "ready")
             # live output shows the reply, and reloads the model
@@ -149,7 +149,7 @@ def test_ui(ctx, install):
             shown = lambda: str(app.screen.query_one("#out-text").render())
             assert "one two three" in shown() and "hello" in shown()
             pid = app.manager.state.pid
-            app._output_action("out:restart")
+            app.main_screen.query_one("#output").act("out:restart")
             await until(lambda: app.manager.state.phase == "ready" and app.manager.state.pid != pid or isinstance(app.screen, ConfirmScreen))
             if isinstance(app.screen, ConfirmScreen):
                 await pick("ctx")

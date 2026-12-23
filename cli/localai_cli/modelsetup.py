@@ -17,13 +17,13 @@ from __future__ import annotations
 import json
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import __version__, activity, hf, modelinfo
 from . import catalog as cat
 from . import recommend as rec
-from .config import (CACHE_DIR, USER_CARDS_DIR, USER_MODELS_DIR, Context, Engine, ModelFit, ModelManifest, ModelSource,
+from .config import (write_atomic, CACHE_DIR, USER_CARDS_DIR, USER_MODELS_DIR, Context, Engine, ModelFit, ModelManifest, ModelSource,
                      Preset, QuantFit, SetupParam, _name_preset, load_cards, slug)
 from .describe import Facts, facts
 
@@ -494,8 +494,7 @@ def add(ctx: Context, eng: Engine, c: Candidate, picks: dict[str, str] | None = 
             return ctx.engines[eng.id].models[c.id]
         return c.manifest
     path = USER_MODELS_DIR / eng.id / f"{c.id}.toml"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(manifest_text(c, picks))
+    write_atomic(path, manifest_text(c, picks))
     activity.record("add", c.name, engine=eng.id, path=path, source=source,
                     detail=", ".join(f"{k}={v}" for k, v in (picks or {}).items()))
     ctx.reload()
@@ -503,6 +502,43 @@ def add(ctx: Context, eng: Engine, c: Candidate, picks: dict[str, str] | None = 
     if c.id not in eng2.models:
         raise ValueError(f"{path} did not load: {'; '.join(w for w in ctx.warnings if c.id in w or str(path) in w)}")
     return eng2.models[c.id]
+
+
+def check_value(p: SetupParam, v: str) -> None:
+    """ValueError unless the setting takes this value."""
+    if p.kind == "choice" and p.choices and v not in p.choices:
+        raise ValueError(f"{p.id} must be one of {p.choices}")
+    if p.kind in ("int", "context", "bool"):
+        if not v.isdigit():
+            raise ValueError(f"{p.id} must be a whole number")
+        if p.max and not p.min <= int(v) <= p.max:
+            raise ValueError(f"{p.id} must be {p.min}..{p.max}")
+
+
+def apply_overrides(ctx: Context, eng: Engine, p: Preset, sets: dict[str, str]) -> tuple[Preset, dict[str, str]]:
+    """A copy of the preset with settings changed. Keys are setting ids (`model params`) or env vars.
+    Returns the preset and the overrides as env vars."""
+    m = eng.models.get(p.model)
+    ps = params(eng, m, ctx.cfg.models_dir) if m else []
+    env, done = dict(p.env), {}
+    for k, v in sets.items():
+        prm = next((x for x in ps if k in (x.id, x.env)), None)
+        if prm:
+            check_value(prm, v)
+            key = prm.env
+        elif re.fullmatch(r"[A-Z][A-Z0-9_]*", k):
+            key = k                     # an engine env var the setup doesn't list (EXTRA_ARGS, GGML_*, …)
+        else:
+            raise ValueError(f"'{k}' is not a setting of {p.model or p.id} (have: {', '.join(x.id for x in ps)};"
+                             " or give an engine env var in CAPITALS)")
+        if v == "":
+            env.pop(key, None)
+        else:
+            env[key] = v
+        done[key] = v
+    q = replace(p, env=env, tuning=dict(p.tuning), name=p.variant or p.name)
+    _name_preset(eng, q)
+    return q, done
 
 
 def _patch_sources(path: Path, sources: list[ModelSource]) -> None:
@@ -520,7 +556,7 @@ def _patch_sources(path: Path, sources: list[ModelSource]) -> None:
                             (f"size_gib = {_tv(round(s.size_gib, 2))}\n" if s.size_gib else "")
                     part = part.rstrip("\n") + "\n" + extra + "\n"
         out.append(part)
-    path.write_text("".join(out))
+    write_atomic(path, "".join(out))
 
 
 def remove_presets(eng_id: str, model_id: str) -> list[str]:
@@ -537,7 +573,7 @@ def remove_presets(eng_id: str, model_id: str) -> list[str]:
             else:
                 keep.append(b)
         if len(keep) != len(blocks):
-            f.write_text("".join(keep).rstrip("\n") + "\n")
+            write_atomic(f, "".join(keep).rstrip("\n") + "\n")
     return gone
 
 
@@ -728,8 +764,7 @@ def save_preset(ctx: Context, eng: Engine, m: ModelManifest, values: dict[str, s
         f"# Your presets for {card} ({eng.name}). Kept by updates; saved by `ik-local-ai-cli settings export`.\n"
         "# Same format as engines/<id>/gpu-profiles/<card>/_default.toml: the same id replaces a curated preset.\n\n")
     kept = [b for b in _blocks(text) if not re.search(rf'(?m)^id\s*=\s*"{re.escape(pid)}"\s*$', b)]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join(kept).rstrip("\n") + "\n\n" + block)
+    write_atomic(path, "".join(kept).rstrip("\n") + "\n\n" + block)
     activity.record("preset", f"{pid} ({p.name})", engine=eng.id, path=path, source=source,
                     detail=" ".join(f"{k}={v}" for k, v in env.items()))
     ctx.reload()

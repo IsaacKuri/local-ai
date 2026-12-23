@@ -120,14 +120,33 @@ def load_gpus() -> tuple[list[Gpu], str]:
     return gpus, data.get("selected", gpus[0].id if gpus else "")
 
 
+def write_atomic(path: Path, text: str) -> None:
+    """Write a whole file so that a crash or a full disk leaves the old one, never half of the new one."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    tmp.replace(path)
+
+
+def mem_gib() -> tuple[float, float]:
+    """(available, total) host RAM."""
+    v = {"MemAvailable": 0.0, "MemTotal": 0.0}
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            k, _, rest = line.partition(":")
+            if k in v:
+                v[k] = int(rest.split()[0]) / 2**20
+    except (OSError, ValueError, IndexError):
+        pass
+    return v["MemAvailable"], v["MemTotal"]
+
+
 def save_selected_gpu(gpu_id: str) -> None:
     text = GPUS_FILE.read_text()
     text, n = re.subn(r'(?m)^selected\s*=.*$', f'selected = "{gpu_id}"', text, count=1)
     if not n:
         text = f'selected = "{gpu_id}"\n' + text
-    tmp = GPUS_FILE.with_suffix(".tmp")
-    tmp.write_text(text)
-    tmp.replace(GPUS_FILE)
+    write_atomic(GPUS_FILE, text)
 
 
 # ============================================================ engine modules ==

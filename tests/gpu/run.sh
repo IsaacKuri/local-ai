@@ -11,7 +11,13 @@ for t in ${1:-ui setup}; do
   rm -rf "$work/config"
   cp -R "${XDG_CONFIG_HOME:-$HOME/.config}/ik-local-ai" "$work/config"
   rm -f "$work/config/provider-keys.json"
-  sed -i -E 's/"(lan_enabled|require_key_local)": true/"\1": false/' "$work/config/settings.json" 2>/dev/null || true
+  # local access only, and the default safeguards: your own limits may refuse the models loaded here
+  python3 - "$work/config/settings.json" <<'PY'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+s = json.loads(p.read_text()) if p.exists() else {}
+p.write_text(json.dumps({**s, "lan_enabled": False, "require_key_local": False, "guards": {}}))
+PY
   if [[ $t == setup ]]; then          # starts without your own models and presets
     rm -rf "$work/config/models" "$work/config/profiles"
     mkdir -p "$work/data"

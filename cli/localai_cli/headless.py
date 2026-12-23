@@ -16,17 +16,20 @@ import signal
 import sys
 import threading
 import time
-import urllib.request
 
+from .modelsetup import apply_overrides
+from . import cliutil
 from . import models as mdl
 from . import updates
 from .config import is_wsl, SUPPORTED, Context, Engine, Preset
 from . import safeguards
 from .headroom import mem_gib
 from .idle import Settings, fmt_minutes, parse_minutes
-from .provider import Controller, MainThreadQueue, catalog, make_router, pick_default
+from .controller import Controller, MainThreadQueue
+from .entries import catalog, pick_default
+from .provider import make_router
 from .server import ServerManager, port_pid
-from .stats import gpu_sampler, parse_prometheus
+from .stats import gpu_sampler, scrape
 
 
 def say(msg: str) -> None:
@@ -88,18 +91,19 @@ def run(args) -> int:
             return 2
         ctx.gpu = next(g for g in ctx.gpus if g.id == args.gpu)
     preset: Preset | None = None
+    if args.set and not (args.preset or args.engine):
+        say("--set needs --preset <id> or --engine <id>")
+        return 2
     if args.preset or args.engine:
         got = resolve(ctx, args.preset, args.engine, args.model)
         if isinstance(got, str):
             say(got)
             return 2
         eng, preset = got
-        if getattr(args, "set", None):
-            from .tune import TrialError, apply_overrides
+        if args.set:
             try:
-                sets = dict(x.split("=", 1) for x in args.set if "=" in x)
-                preset, done = apply_overrides(ctx, eng, preset, sets)
-            except TrialError as exc:
+                preset, done = apply_overrides(ctx, eng, preset, cliutil.kv(args.set))
+            except ValueError as exc:
                 say(f"--set: {exc}")
                 return 2
             say(f"this run only: {' '.join(f'{k}={v}' for k, v in done.items())}  ->  {preset.name}")
@@ -119,10 +123,8 @@ def run(args) -> int:
     stopping = threading.Event()
     mainq = MainThreadQueue()
     ctl = Controller(ctx, mgr, start_on_main=lambda p: mainq.call(mgr.start, p), say=say, quitting=stopping.is_set)
-    mgr.wake_cb = lambda: ctl.ensure(mgr.state.preset.id) if mgr.state.preset else "no model selected"
 
     # safeguards, as in the UI (safeguards.py)
-    watchdog, sg_blocked = safeguards.Watchdog(), {}
     limits = safeguards.any_enforced(settings, ctx)
     if limits or is_wsl():                # under WSL the self-test needs the GPU counters (selftest.py)
         mgr.sampler = gpu_sampler(ctx.gpu)
@@ -130,13 +132,6 @@ def run(args) -> int:
     if limits:
         now = safeguards.effective(settings, ctx, safeguards.scope_of(preset))
         say(f"safeguards: {safeguards.summary({k: v for k, (v, _) in now.items() if safeguards.BY_KEY[k].group == safeguards.MEMORY})}")
-
-    def guard(p: Preset) -> str | None:
-        if p.id in sg_blocked:
-            return f"safeguard: {p.name} ran short of memory when it last ran ({sg_blocked[p.id]})"
-        lim = safeguards.limits(settings, ctx, p)
-        return safeguards.refusal(lim, mgr.advise(p) if lim.enforce else None)
-    mgr.guard = guard
 
     def on_signal(signum, frame) -> None:
         stopping.set()
@@ -232,30 +227,23 @@ def run(args) -> int:
                 elif st.phase == "unloaded":
                     say(f"{name} unloaded (idle); VRAM freed. The next request loads it again.")
             # activity: proxy bytes touch the timer; long prefills move no bytes, so read the gauge
-            names = st.engine.metric_names if st.engine else {}
-            if st.phase == "ready" and names and time.time() - last_metrics > 2:
+            if st.phase == "ready" and time.time() - last_metrics > 2:
                 last_metrics = time.time()
-                try:
-                    with urllib.request.urlopen(f"http://{st.host}:{st.port}{st.engine.metrics_path}", timeout=1.5) as r:
-                        raw = parse_prometheus(r.read().decode())
-                    if raw.get(names.get("running", ""), 0) or raw.get(names.get("waiting", ""), 0):
-                        mgr.touch()
-                except Exception:
-                    pass
+                m = scrape(st) or {}
+                if m.get("running") or m.get("waiting"):
+                    mgr.touch()
             if router:
                 router.memory_moved()
             if router and (router.inflight or router.waiting):
                 mgr.touch()
             if limits and time.time() - last_guard >= 1:
                 last_guard = time.time()
-                lim = safeguards.limits(settings, ctx, st.preset)
                 avail, total = mem_gib()
                 vram = mgr.sampler.vram_bytes
-                over = watchdog.feed(lim, total - avail, total, vram / 2**30 if vram is not None else None, ctx.vram_gib)
+                over = mgr.check_memory(total - avail, total, vram / 2**30 if vram is not None else None, ctx.vram_gib)
                 if over and st.owned and st.preset and st.phase in ("starting", "ready"):
                     say(f"safeguard: {over}: {'stopping the load of' if st.phase == 'starting' else 'unloading'} "
                         f"{st.preset.id}")
-                    sg_blocked[st.preset.id] = over
                     mgr.unload() if st.phase == "ready" else mgr.stop()
             if idle and st.phase == "ready" and mgr.idle_seconds() >= idle * 60:
                 say(f"no requests for {fmt_minutes(idle)}: unloading {st.preset.id if st.preset else ''}")

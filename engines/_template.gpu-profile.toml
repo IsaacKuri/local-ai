@@ -2,9 +2,8 @@
 #
 # A profile lives at engines/<engine>/gpu-profiles/<card-id>/ and has:
 #   _default.toml   curated presets (shipped with the project; replaced on updates)
-#   _custom.toml    your presets (git-ignored, never overwritten). Same format;
-#                   [profile] is optional there. A preset with the same id as one
-#                   in _default replaces it; a new id adds a preset.
+# Users' own presets are in ~/.config/ik-local-ai/profiles/<engine>/<card-id>.toml: same format, [profile] is
+# optional. A preset with the same id as one in _default replaces it; a new id adds a preset.
 #
 # Required: the card header gpu-db/cards/<card-id>.toml (name, vendor, archs,
 # pci_ids, vram). Without it the profile is skipped. Card facts go there, not here.

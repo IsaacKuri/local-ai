@@ -21,6 +21,7 @@ from . import recommend as rec
 from .diskspace import free_bytes
 from .config import Engine
 from .screens import ConfirmScreen, InputScreen, ParamScreen, PickScreen
+from .views import MenuPane
 
 MODE_TEXT = {
     "catalog": "runs the checkpoints its build lists (its own catalog), plus the curated ones",
@@ -49,6 +50,14 @@ class SetupMixin:
     """Mixed into the App: the Model setup view (#setup-menu) and its wizard."""
 
     # ------------------------------------------------------------- menu --
+    def setup_view(self) -> MenuPane:
+        return MenuPane("setup", "setup", 46, key=self.setup_key, build=self.build_setup_menu, detail=self.setup_detail,
+                        act=self.setup_action)
+
+    def setup_key(self) -> tuple:
+        return (tuple(sorted(f"{e.id}/{m.id}" for e in self.ctx.engines.values() for m in e.models.values() if m.origin == "user")),
+                tuple((j.id, j.status) for j in self.jobs.jobs[-5:]))
+
     def build_setup_menu(self) -> list:
         from textual.widgets.option_list import Option
         added = [(e, m) for e in self.ctx.engines.values() for m in e.models.values() if m.origin == "user"]
@@ -378,7 +387,7 @@ class SetupMixin:
         self.reload_context()
         e = self.ctx.engines[e.id]
         m = e.models[m.id]
-        self._setup_menu_built = None
+        self.rebuild_menus()
         if res == "download":
             self._model_action(e, m, "download")
         if res == "add":
@@ -414,7 +423,7 @@ class SetupMixin:
         found = self.ctx.find_preset(pid)
         if found:
             self.selected = found[2]
-        self._setup_menu_built = None
+        self.rebuild_menus()
         present = mdl.status(m, self.ctx.cfg.models_dir).present
         self.notify(f"Profile saved: {found[2].name if found else pid} — Model profiles"
                     + ("" if present else " (start it once the download finishes)"), timeout=12)
@@ -462,7 +471,7 @@ class SetupMixin:
 
     def _setup_removed(self, m, gone: list[str], files: bool) -> None:
         self.reload_context()
-        self._setup_menu_built = None
+        self.rebuild_menus()
         self.notify(f"Removed {m.name}" + (" and its files" if files else "")
                     + (f"; presets removed: {', '.join(gone)}" if gone else ""))
         self.disk_changed()
@@ -514,7 +523,7 @@ class SetupMixin:
             self._on_ui(self.notify, f"Import failed: {exc}", severity="error", timeout=15)
             return
         self._on_ui(self.reload_context)
-        self._setup_menu_built = None
+        self.rebuild_menus()
         self._on_ui(self.notify, f"Restored {len(res.restored)} files"
                     + (f", merged presets {', '.join(res.merged_presets)}" if res.merged_presets else "")
                     + f". Previous settings: {res.backup}", timeout=15)
@@ -528,5 +537,5 @@ class SetupMixin:
             t0 = time.time()
             err = cat.refresh(self.ctx, e, log=lambda s: None)
             done.append(f"{e.name}: {err}" if err else f"{e.name}: {len(cat.load(e).models)} models ({time.time() - t0:.0f}s)")
-        self._setup_menu_built = None
+        self.rebuild_menus()
         self._on_ui(self.notify, "; ".join(done) or "No catalog engines", timeout=12)

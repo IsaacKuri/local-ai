@@ -1,7 +1,8 @@
 """Scripted OpenAI-style server. The last user message picks the behaviour: noise, short-noise, late-noise,
-stall, hollow (tokens, no text), empty (finished, no text), nan (error of a damaged model), silent (no answer at all), crash, cut (closes mid-reply), slow; anything else gets a normal reply."""
+stall, hollow (tokens, no text), empty (finished, no text), nan (error of a damaged model), silent (no answer at all), crash, cut (closes mid-reply), unframed (the reply ends with the connection), drop (the same, but it dies mid-reply), linger (drop, but its process takes 2 s to exit), slow; anything else gets a normal reply."""
 import json
 import os
+import socket
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -75,12 +76,13 @@ class H(BaseHTTPRequestHandler):
             return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Transfer-Encoding", "chunked")
+        framed = mode not in ("unframed", "drop", "linger")      # like xe-serve: the reply ends with the connection
+        self.send_header(*(("Transfer-Encoding", "chunked") if framed else ("Connection", "close")))
         self.end_headers()
 
         def ev(obj, raw=None):
             b = raw or f"data: {json.dumps(obj)}\n\n".encode()
-            self.wfile.write(f"{len(b):x}\r\n".encode() + b + b"\r\n")
+            self.wfile.write(f"{len(b):x}\r\n".encode() + b + b"\r\n" if framed else b)
             self.wfile.flush()
 
         def text(t):
@@ -113,13 +115,20 @@ class H(BaseHTTPRequestHandler):
                     for _ in range(300):
                         ev(None, b": ping\n\n")
                         time.sleep(0.2)
+                if i == 0 and mode in ("drop", "linger"):
+                    if mode == "linger":
+                        self.server.socket.shutdown(socket.SHUT_RDWR)
+                        self.connection.shutdown(socket.SHUT_RDWR)
+                        time.sleep(2)
+                    os._exit(9)
                 if i == 0 and mode == "cut":
                     self.close_connection = True
                     self.connection.close()
                     return
             ev({"model": "x", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], **usage})
             ev(None, b"data: [DONE]\n\n")
-            self.wfile.write(b"0\r\n\r\n")
+            if framed:
+                self.wfile.write(b"0\r\n\r\n")
         except OSError:
             pass
 

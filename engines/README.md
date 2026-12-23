@@ -14,14 +14,11 @@ engines/<id>/
 │   └── deps.sh                 check | install | remove <dep-id>
 ├── gpu-profiles/<card>/
 │   ├── _default.toml           curated presets (shipped; replaced on updates)
-│   └── _custom.toml            the user's presets (git-ignored, never overwritten)
+│   └── _custom.toml            older home of the user's presets (still read; new ones go to ~/.config/ik-local-ai/profiles/)
 ├── models/<model-id>.toml      model manifests (weights live in the user's models folder)
 ├── patches/*.patch              source patches listed in engine.toml (optional)
 └── logs/                       engine.log (history, rotated), server.log, install.log, models.log (git-ignored)
 ```
-
-`strata/` is a **scaffold**: metadata and support matrix only, with
-`scaffold = true` so the CLI lists it but disables install and start.
 
 ## `engine.toml`
 
@@ -69,9 +66,9 @@ notes     = "…"
 The CLI shows only the entries that apply to the selected GPU and platform.
 `deps.sh` sources `lib/deps.sh` and dispatches to
 `dep_<id>_check|install|remove`; `-` in the id becomes `_` in the function name.
-Shared dependencies (Intel GPU runtime, oneAPI, CUDA toolkit, ROCm, build tools)
-live in `lib/deps.sh`, so two engines that need the same runtime check the same
-thing. Install unversioned packages there, so an `apt upgrade` moves everything a
+Dependencies that several engines need (Intel GPU runtime, NVIDIA driver, build tools)
+live in `lib/deps.sh`, so they check the same thing; the ones of a single engine are in its
+own `helpers/deps.sh`. Install unversioned packages there, so an `apt upgrade` moves everything a
 build needs together, and let `check` look for the files a build uses (compiler,
 headers), not only package names.
 
@@ -365,7 +362,7 @@ n-gram/engram table size); each choice adds its sources, env and memory. Paths u
 
 ## Adding an engine
 
-1. Copy an existing module, or start from `strata/` with `scaffold = true`.
+1. Copy an existing module and set `scaffold = true` until it runs.
 2. Fill in `engine.toml` (the support matrix is the important part) and `deps.toml`.
 3. Implement `helpers/engine.sh` per the contract above.
 4. Add a manifest under `models/` and a profile under `gpu-profiles/<card>/` (the card needs a header in `gpu-db/cards/`).

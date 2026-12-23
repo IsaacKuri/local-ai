@@ -16,6 +16,7 @@ from rich.text import Text
 from . import lanwin, security
 from .config import is_wsl
 from .screens import ConfirmScreen, InputScreen
+from .views import MenuPane
 
 
 def copy_to_clipboard(text: str) -> bool:
@@ -53,7 +54,7 @@ class NetworkMixin:
 
     def _net_set_status(self, st: lanwin.WinStatus) -> None:
         self.net_win = st
-        self._net_built_for = None
+        self.rebuild_menus()
         self.tick()
 
     def net_apply(self) -> None:
@@ -61,7 +62,7 @@ class NetworkMixin:
             return
         if problem := lanwin.apply(self.router, self.settings):
             self.notify(f"LAN access is not open: {problem}", severity="warning", timeout=10)
-        self._net_built_for = None
+        self.rebuild_menus()
         self.tick()
 
     def _net_save(self) -> None:
@@ -71,6 +72,10 @@ class NetworkMixin:
             self.notify(f"Could not save the settings: {exc}", severity="error")
 
     # ------------------------------------------------------------- menu --
+    def network_view(self) -> MenuPane:
+        return MenuPane("network", "net", 46, key=self.net_menu_key, build=self.build_network_menu, detail=self.network_detail,
+                        act=self.network_action, opened=self.net_refresh_windows)
+
     def net_menu_key(self) -> tuple:
         ks = security.store()
         w = self.net_win
@@ -127,7 +132,7 @@ class NetworkMixin:
         w = self.net_win
         lan_on = bool(self.router and self.router.lan_port)
         if oid == "net:provider":
-            self._provider_detail(t, self.manager.state)
+            self._provider_detail(t)
         elif oid in (None, "net:lan", "net:win", "net:allow"):
             t.append("LAN access\n", style="bold")
             t.append("  Other devices on your network use the model provider through Windows. Every\n"
@@ -186,6 +191,36 @@ class NetworkMixin:
         return t
 
     # ----------------------------------------------------------- actions --
+    def _provider_detail(self, t: Text) -> None:
+        r, st = self.router, self.manager.state
+        t.append("Model provider\n", style="bold")
+        if not r:
+            t.append(f"  not served by this window: {self.provider_note}\n", style="yellow")
+            return
+        t.append(f"{r.url}\n", style="bold underline")
+        t.append(f"requests {r.requests} · switches {r.switches} · running {r.inflight} · waiting {r.waiting}\n",
+                 style="dim")
+        if r.last_error:
+            t.append(f"  last error: {r.last_error}\n", style="red")
+        t.append("\nModels (ready presets)\n", style="bold")
+        loaded = st.preset.id if st.owned and st.preset else None
+        for e in self.provider_models:
+            mark, style = ("●", "green") if e.preset.id == loaded and st.phase == "ready" else \
+                          ("◐", "yellow") if e.preset.id == loaded else ("○", "")
+            t.append(f"{mark} {e.id}\n", style=style or "bold")
+            t.append(f"  {e.preset.name}\n", style="dim")
+            t.append(f"  {e.base_model or e.model_name} · {e.engine.name}")
+            t.append(" · text+image" if e.vision else " · text only", style="" if e.vision else "yellow")
+            if e.support != "supported":
+                t.append(f"  ({e.support})", style="yellow")
+            t.append("\n")
+        if not self.provider_models:
+            t.append("  none yet: install an engine in Engine settings and download a model\n", style="yellow")
+        t.append("\nClients send \"model\": \"<id>\" to the endpoint. A request for a model that isn't "
+                 "loaded waits for running requests to finish, then the loaded model is swapped (one model "
+                 "fits the GPU at a time). Only installed engines with downloaded models are listed. "
+                 "Enter: rescan.", style="dim")
+
     def network_action(self, oid: str) -> None:
         if oid == "net:provider":
             self._invalidate_catalog()
@@ -318,7 +353,7 @@ class NetworkMixin:
         if w and w.firewall:
             self._net_setup()            # rewrite the firewall rule with the new list
         else:
-            self._net_built_for = None
+            self.rebuild_menus()
             self.tick()
 
     def _net_new_key(self) -> None:
@@ -338,7 +373,7 @@ class NetworkMixin:
                                                                        f"http://127.0.0.1:{self.ctx.cfg.provider_port}/v1", "dim"),
                                  (", header 'Authorization: Bearer <key>'.", "dim"))
             self.push_screen(ConfirmScreen("API key created", body, [("ok", "Done", "bold")], wide=True), lambda r: None)
-            self._net_built_for = None
+            self.rebuild_menus()
             self.tick()
         self.push_screen(InputScreen("New API key", "A name for the device or app that will use it",
                                      placeholder="laptop, phone, open-webui…",
@@ -362,7 +397,7 @@ class NetworkMixin:
                 self.notify("Last key revoked: LAN access and the local key requirement are off.", severity="warning")
             else:
                 self.notify(f"Revoked {k.name}.")
-            self._net_built_for = None
+            self.rebuild_menus()
             self.tick()
         self.push_screen(ConfirmScreen(f"Revoke {k.name}?", Text(
             f"{k.hint}, used {k.uses}×, last {k.last_used or 'never'}.\nClients using it stop working at once."

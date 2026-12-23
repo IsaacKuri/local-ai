@@ -29,7 +29,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
-from .config import DATA_DIR, Context, Gpu, load_cards
+from .config import DATA_DIR, Context, Gpu, load_cards, mem_gib, write_atomic
 
 GIB = 1 << 30
 MIB = 1 << 20
@@ -57,7 +57,7 @@ def _rate(sizes_and_times: list[tuple[int, float]]) -> float:
 
 
 def measure_ram(total: int = 0) -> float:
-    total = total or min(3 * GIB, _available_ram() // 4)
+    total = total or min(3 * GIB, int(mem_gib()[0] * 2**30) // 4)
     if total < 256 * MIB:
         raise RuntimeError("less than 1 GiB of RAM is free")
     libc = C.CDLL(None)
@@ -86,13 +86,6 @@ def measure_ram(total: int = 0) -> float:
         del view
         m.close()
     return best
-
-
-def _available_ram() -> int:
-    for line in Path("/proc/meminfo").read_text().splitlines():
-        if line.startswith("MemAvailable:"):
-            return int(line.split()[1]) * 1024
-    return 0
 
 
 def measure_disk(folder: Path, seconds: float = 2.5) -> tuple[float, str]:
@@ -298,7 +291,7 @@ def _child(argv: list[str]) -> int:
 
 def busy(ctx: Context) -> str:
     """Why measuring now would give wrong numbers ('' = go ahead)."""
-    from .engine_cli import running_engines
+    from .server import running_engines
     if on := running_engines(ctx):
         return f"{ctx.engines[on[0]['engine']].name} is running: stop it first, it uses the same memory"
     return ""
@@ -368,10 +361,7 @@ def _key(g: Gpu | None) -> str:
 
 
 def save(g: Gpu | None, s: Speeds) -> None:
-    FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps({**_all(), _key(g): asdict(s)}, indent=1))
-    tmp.replace(FILE)
+    write_atomic(FILE, json.dumps({**_all(), _key(g): asdict(s)}, indent=1))
 
 
 def load(g: Gpu | None) -> Speeds | None:

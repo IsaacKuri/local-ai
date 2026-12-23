@@ -8,10 +8,10 @@ Takes --json. Exit code 0 = done, 1 = error or a model is running, 2 = usage.
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from dataclasses import asdict
 
+from . import cliutil
 from . import membench
 from . import recommend as rec
 from .config import Context
@@ -23,26 +23,19 @@ def run(argv: list[str]) -> int:
     p = ap.add_subparsers(dest="cmd", required=True).add_parser("memory", help="VRAM, RAM and disk read speed")
     p.add_argument("--show", action="store_true", help="print the last result instead of measuring")
     p.add_argument("--json", action="store_true")
-    a = ap.parse_args(argv)
-    ctx = Context()
+    return cliutil.guarded(_run, ap.parse_args(argv[1:] if argv[:1] == ["bench"] else argv))
 
-    def fail(msg: str) -> int:
-        print(json.dumps({"error": msg}) if a.json else f"error: {msg}", file=sys.stderr)
-        return 1
+
+def _run(a) -> int:
+    ctx = Context()
     if a.show:
         s = membench.load(ctx.gpu)
         if not s:
-            return fail("nothing measured yet for this GPU: run `ik-local-ai-cli bench memory`")
+            raise ValueError("nothing measured yet for this GPU: run `ik-local-ai-cli bench memory`")
     else:
         if why := membench.busy(ctx):
-            return fail(why)
-        try:
-            s = membench.run(ctx, on_stage=lambda n: None if a.json else print(f"measuring {n}…", file=sys.stderr))
-        except (RuntimeError, OSError) as exc:
-            return fail(str(exc))
+            raise ValueError(why)
+        s = membench.run(ctx, on_stage=lambda n: None if a.json else print(f"measuring {n}…", file=sys.stderr))
     rows = rec.speed_rows(ctx, rec.entries(ctx, rec.system_info(ctx)), s)
-    if a.json:
-        print(json.dumps({**asdict(s), "models": [asdict(r) for r in rows]}, indent=1))
-    else:
-        print("\n".join(rec.speed_lines(s) + [""] + rec.speed_table(rows)))
+    cliutil.out(a, {**asdict(s), "models": [asdict(r) for r in rows]}, "\n".join(rec.speed_lines(s) + [""] + rec.speed_table(rows)))
     return 0

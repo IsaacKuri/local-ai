@@ -139,8 +139,7 @@ def _ask(port: int) -> str | None:
 
 def load_test(ctx: Context, eng: Engine, src: Path, job: Job, ram_limit_gib: float = 0) -> str | None:
     """Start the new build with a small context, ask one question, stop it. Error string or None."""
-    from .engine_cli import running_engines
-    from .server import _bind_to_parent, http_ok
+    from .server import _bind_to_parent, http_ok, running_engines
     p = _test_preset(ctx, eng)
     if not p:
         job.log("warning: not load-tested: no downloaded model has a preset for this GPU")
@@ -193,7 +192,7 @@ def load_test(ctx: Context, eng: Engine, src: Path, job: Job, ram_limit_gib: flo
 
 
 # ----------------------------------------------------------------- install --
-def install(ctx: Context, eng: Engine, ref: str, job: Job, test: bool = True) -> str | None:
+def _install_apart(ctx: Context, eng: Engine, ref: str, job: Job, test: bool) -> str | None:
     """Build `ref` apart, test it, switch to it. Returns an error (the active build is untouched) or None."""
     try:
         with lock(eng):
@@ -330,3 +329,20 @@ def uninstall(ctx: Context, eng: Engine, job: Job) -> int:
             (root(eng) / name).unlink(missing_ok=True)
         shutil.rmtree(root(eng) / "versions", ignore_errors=True)
     return rc
+
+
+def install(ctx: Context, eng: Engine, ref: str, job: Job, test: bool = True) -> str | None:
+    """Install `ref` (job thread): side by side when the engine supports it, else in place.
+    Updates state.json; returns an error or None."""
+    from . import catalog, updates
+    if eng.isolated:
+        err = _install_apart(ctx, eng, ref, job, test)
+    else:
+        err = updates.install_in_place(ctx, eng, ref, job)
+    if err:
+        return err
+    # engines that run listed models only: take the model list from the build just installed
+    err = catalog.refresh(ctx, eng, log=job.log)
+    if err:
+        job.log(f"warning: {err} (the guided setup uses the catalog shipped with this repo)")
+    return None

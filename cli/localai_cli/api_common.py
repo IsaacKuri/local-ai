@@ -10,8 +10,10 @@ import time
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable
 
-from .health import EMPTY_TOKENS, Deadline, NoiseDetector, Stalled, quotes_noise, reply_parts, timed, visible_tokens
-from .httpio import EngineError, engine_request, error_message
+from .entries import prepare_openai
+from .health import (DAMAGED, EMPTY, EMPTY_TOKENS, NOISE, Deadline, NoiseDetector, Stalled, Watch, quotes_noise, reply_parts,
+                     timed, visible_tokens)
+from .httpio import EngineError, engine_request, error_message, fetch
 from . import replies
 from .selftest import Gibberish
 
@@ -61,6 +63,59 @@ class Generation:
         return max(0.0, self.t_end - (self.t_first or self.t_end))
 
 
+def oai_error(message: str, etype: str = "invalid_request_error", code: str | None = None) -> dict:
+    return {"error": {"message": message, "type": etype, "code": code}}
+
+
+class ReplyGuard:
+    """Watches one reply of the engine, whatever dialect the client speaks: records it for the Live output view and
+    says when it shows a broken engine (health.py, selftest.py). The methods return the reason, or ""."""
+
+    def __init__(self, router, body: bytes, rec: replies.Reply | None, passive: bool = False) -> None:
+        self.router, self.rec, self.run = router, rec, router.engine_run()
+        self.watch = Watch(False, 0, 0) if passive else router.watch()
+        self.deadline = Deadline(self.watch, None if passive else router.live_tokens, router.memory_moved)
+        self.noise = NoiseDetector() if self.watch.noise and not quotes_noise(body) else None
+        self.odd = Gibberish() if self.watch.selftest and rec else None
+        self.wrote = False
+
+    def feed(self, parts: list[tuple[str, str]], tokens: int) -> str:
+        """What the model wrote since the last call, and the tokens of the whole reply (0 = not said)."""
+        if not parts:
+            if self.noise and not self.wrote and tokens >= EMPTY_TOKENS:
+                return EMPTY
+            self.router.check_thin(self.rec, tokens, self.run)
+            return ""
+        self.wrote = True
+        self.deadline.progress()
+        if self.rec:
+            self.router.tape.write(self.rec, parts)
+        if self.odd and any([self.odd.feed(t) for _, t in parts]):
+            self.rec.odd = True
+            if why := self.router.suspect(self.run):
+                return why
+        return NOISE if self.noise and any([self.noise.feed(t) for _, t in parts]) else ""
+
+    def finish(self) -> str:
+        return NOISE if self.noise and self.noise.finish() else ""
+
+    def error(self, status: int, raw: bytes) -> str:
+        """The engine answered with an error that means its model is damaged."""
+        return DAMAGED if self.watch.noise and self.router.damaged(status, raw.decode(errors="replace")) else ""
+
+    async def cut(self, why: str) -> str:
+        """The connection to the engine broke. If the engine is gone, new requests wait until it is loaded again."""
+        eng = self.router.engine()
+        if eng and await fetch(*self.router.engine_addr(), eng.health, 1) is None:
+            self.router.lost()
+        return why
+
+    def sick(self, why: str) -> str:
+        """Have the engine started fresh; returns what to tell the client."""
+        self.router.sick(why, self.run)
+        return f"{why}; it is restarted, try again"
+
+
 async def run(router, entry, path: str, body: dict, on_delta: Delta | None = None) -> Generation:
     """Stream one OpenAI request through the engine. Raises EngineError.
     Tools for models without native tool calling go through the prompt (toolemu)."""
@@ -83,33 +138,25 @@ async def _run(router, entry, path: str, body: dict, on_delta: Delta | None, rec
         parser = toolemu.Parser(body.get("tools") or [], body.get("parallel_tool_calls") is not False)
         body = toolemu.rewrite(body)
     body = dict(body, stream=True, stream_options={"include_usage": True})
-    body = router.prepare_openai(entry, path, body)
+    body = prepare_openai(router, entry, path, body)
     host, port = router.engine_addr()
     g = Generation(t_start=time.time())
-    from .provider import DAMAGED, EMPTY, NOISE
     raw_body = json.dumps(body).encode()
-    watch, engine_run = router.watch(), router.engine_run()
-    deadline, wrote = Deadline(watch, router.live_tokens, router.memory_moved), False
-    noise = NoiseDetector() if watch.noise and not quotes_noise(raw_body) else None
-    odd = Gibberish() if watch.selftest else None
-
-    def sick(why: str, status: int) -> EngineError:
-        router.sick(why, engine_run)
-        return EngineError(status, f"{why}; it is restarted, try again")
+    guard = ReplyGuard(router, raw_body, rec)
     try:
-        resp = await timed(engine_request(host, port, "POST", path, raw_body), watch.first_min, "the engine did not answer")
+        resp = await timed(engine_request(host, port, "POST", path, raw_body), guard.watch.first_min, "the engine did not answer")
     except Stalled as exc:
-        raise sick(str(exc), 504) from None
+        raise EngineError(504, guard.sick(str(exc))) from None
     except (OSError, asyncio.IncompleteReadError) as exc:
-        raise EngineError(502, f"engine not reachable: {exc}") from exc
+        raise EngineError(502, await guard.cut(f"engine not reachable: {exc}")) from exc
     calls: dict[int, dict] = {}
     try:
         if resp.status != 200:
             raw = await resp.read()
-            if watch.noise and router.damaged(resp.status, raw.decode(errors="replace")):
-                raise sick(DAMAGED, 502)
-            raise EngineError(resp.status, error_message(raw), raw)
-        async for _, data in deadline.items(resp.events()):
+            if why := guard.error(resp.status, raw):
+                raise EngineError(502, guard.sick(why))
+            raise EngineError(resp.status, error_message(raw))
+        async for _, data in guard.deadline.items(resp.events()):
             if data.strip() == "[DONE]":
                 break
             try:
@@ -117,22 +164,10 @@ async def _run(router, entry, path: str, body: dict, on_delta: Delta | None, rec
             except ValueError:
                 continue
             router.on_activity()
-            if texts := reply_parts(d):
-                wrote = True
-                deadline.progress()
-                router.tape.write(rec, texts)
-                if odd and any([odd.feed(t) for _, t in texts]):
-                    rec.odd = True
-                    if why := router.suspect(engine_run):
-                        raise sick(why, 502)
-                if noise and any([noise.feed(t) for _, t in texts]):
-                    raise sick(NOISE, 502)
             if isinstance(d.get("error"), (dict, str)):
                 raise EngineError(500, error_message(data.encode()))
-            if noise and not wrote and visible_tokens(d) >= EMPTY_TOKENS:
-                raise sick(EMPTY, 502)
-            if d.get("usage") and not texts:
-                router.check_thin(rec, visible_tokens(d), engine_run)
+            if why := guard.feed(reply_parts(d), visible_tokens(d)):
+                raise EngineError(502, guard.sick(why))
             if d.get("usage"):
                 g.usage = d["usage"]
             if isinstance(d.get("timings"), dict):
@@ -164,12 +199,12 @@ async def _run(router, entry, path: str, body: dict, on_delta: Delta | None, rec
                     slot["function"]["arguments"] += args if isinstance(args, str) else (json.dumps(args) if args else "")
                 if c.get("finish_reason"):
                     g.finish = c["finish_reason"]
-        if noise and noise.finish():
-            raise sick(NOISE, 502)
+        if why := guard.finish():
+            raise EngineError(502, guard.sick(why))
     except Stalled as exc:
-        raise sick(str(exc), 504) from None
+        raise EngineError(504, guard.sick(str(exc))) from None
     except asyncio.IncompleteReadError:
-        raise EngineError(502, "the engine closed the connection before the reply was complete") from None
+        raise EngineError(502, await guard.cut("the engine closed the connection before the reply was complete")) from None
     finally:
         resp.close()
     g.t_end = time.time()

@@ -1,29 +1,14 @@
 # shellcheck shell=bash
-# lib/deps.sh — system dependencies shared by engine modules.
+# lib/deps.sh — system dependencies more than one engine needs (an engine's own ones are in its helpers/deps.sh).
 # Sourced by engines/*/helpers/deps.sh, which map the ids in their deps.toml
 # to these functions:   dep_<id>_check | dep_<id>_install | dep_<id>_remove
 # (id with '-' replaced by '_'). check prints one status line and returns 0
 # when installed. install/remove call sudo themselves: run as your normal user.
-#
-# Packages are not pinned to a release: `apt upgrade` has to move everything a build needs together.
-# Pinning only some of them (compiler-2026.2 next to an unversioned TBB) let apt bring a newer oneAPI
-# runtime without its compiler, and builds stopped finding icx/icpx.
-
-ONEAPI_VER="${ONEAPI_VER:-}"   # e.g. 2026.2: pin compiler + MKL to one release (default: follow apt)
-ONEDNN_VER="${ONEDNN_VER:-}"   # same for oneDNN, which has its own numbering
-ONEAPI_LIST=/etc/apt/sources.list.d/oneAPI.list
-ONEAPI_KEY=/usr/share/keyrings/oneapi-archive-keyring.gpg
 
 BUILD_PKGS=(build-essential cmake git curl libssl-dev)
 INTEL_GPU_PKGS=(ocl-icd-libopencl1 intel-opencl-icd libze1 libze-intel-gpu1 libze-dev clinfo)
-OCLOC_PKGS=(intel-ocloc)   # offline kernel compiler: ahead-of-time GPU kernels for SYCL builds
-ONEAPI_PKGS=("intel-oneapi-compiler-dpcpp-cpp${ONEAPI_VER:+-$ONEAPI_VER}" "intel-oneapi-mkl-devel${ONEAPI_VER:+-$ONEAPI_VER}"
-             "intel-oneapi-dnnl-devel${ONEDNN_VER:+-$ONEDNN_VER}" intel-oneapi-libdpstd-devel intel-oneapi-tbb-devel)
-CUDA_PKGS=(nvidia-cuda-toolkit)
 
-not_root() { [[ $EUID -ne 0 ]] || die "run as your normal user (no sudo); the script calls sudo itself"; }
 pkg_ver() { dpkg-query -W -f='${Version}' "$1" 2>/dev/null || true; }
-pkgs_missing() { local p; for p in "$@"; do dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" || echo "$p"; done; }
 apt_install() { not_root; sudo apt-get update && sudo apt-get install -y "$@"; }
 apt_purge_installed() {
   local -a pk
@@ -57,55 +42,6 @@ dep_intel_gpu_runtime_remove() {
   warn "Removing the Intel GPU runtime: no Intel engine will see the GPU afterwards."
   apt_purge_installed "${INTEL_GPU_PKGS[@]}" 'intel-opencl-icd-legacy*' 'libze-intel-gpu-legacy*'
 }
-
-# ------------------------------------------------- Intel ocloc (AOT kernels) --
-dep_intel_ocloc_check()   { _pkgs_check "ocloc $(pkg_ver intel-ocloc)" "${OCLOC_PKGS[@]}"; }
-dep_intel_ocloc_install() { apt_install "${OCLOC_PKGS[@]}"; }
-dep_intel_ocloc_remove()  { apt_purge_installed "${OCLOC_PKGS[@]}"; }
-
-# -------------------------------------------------------------- Intel oneAPI --
-dep_oneapi_check() {
-  local cc mkl dnn miss="" note=""
-  cc="$(ik_oneapi_pick compiler "$ONEAPI_VER")"; mkl="$(ik_oneapi_pick mkl "$cc")"; dnn="$(ik_oneapi_pick dnnl "$ONEDNN_VER")"
-  [[ -f "$IK_ONEAPI_DIR/setvars.sh" ]] || miss+=" setvars.sh"
-  [[ -n "$cc" ]] || miss+=" compiler(icx/icpx)"
-  [[ -n "$mkl" ]] || miss+=" MKL"
-  [[ -n "$dnn" ]] || miss+=" oneDNN"
-  [[ -z "$miss" ]] || { echo "missing:$miss"; return 1; }
-  # usable, but installed by version: apt upgrades won't move the compiler
-  if [[ -n "$(pkgs_missing "${ONEAPI_PKGS[@]}")" ]]; then note="; doesn't follow apt upgrades: Reinstall to fix"; fi
-  echo "installed (oneAPI $cc, MKL $mkl, oneDNN $dnn$note)"
-}
-dep_oneapi_install() {
-  not_root
-  log "Adding Intel oneAPI apt repository"
-  if [[ ! -f "$ONEAPI_KEY" ]]; then
-    curl -fsSL https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB \
-      | gpg --dearmor | sudo tee "$ONEAPI_KEY" >/dev/null
-  fi
-  echo "deb [signed-by=$ONEAPI_KEY] https://apt.repos.intel.com/oneapi all main" | sudo tee "$ONEAPI_LIST" >/dev/null
-  # Only what llama.cpp's SYCL backend needs, not the ~20 GB full toolkit
-  apt_install "${ONEAPI_PKGS[@]}"
-  local old
-  old="$(apt-mark showmanual 2>/dev/null | grep -E '^intel-oneapi-(compiler-dpcpp-cpp|mkl-devel|dnnl-devel)-[0-9]' | tr '\n' ' ' || true)"
-  if [[ -z "$ONEAPI_VER$ONEDNN_VER" && -n "$old" ]]; then
-    log "Packages from the earlier, version-pinned install stay. To free their space: sudo apt-mark auto $old&& sudo apt autoremove"
-  fi
-}
-dep_oneapi_remove() {
-  apt_purge_installed 'intel-oneapi-*'
-  not_root; sudo rm -f "$ONEAPI_LIST" "$ONEAPI_KEY"; sudo apt-get update
-}
-
-# ------------------------------------------------------------ NVIDIA CUDA --
-# On WSL the driver comes from Windows; only the toolkit (nvcc) is installed here. Only needed to
-# build llama.cpp from source (INSTALL_METHOD=source); the prebuilt release bundles the runtime.
-dep_cuda_toolkit_check() {
-  command -v nvcc >/dev/null && { echo "installed ($(nvcc --version | grep -o 'release [0-9.]*'))"; return 0; }
-  echo "missing: nvcc (CUDA toolkit)"; return 1
-}
-dep_cuda_toolkit_install() { apt_install "${CUDA_PKGS[@]}"; }
-dep_cuda_toolkit_remove()  { apt_purge_installed "${CUDA_PKGS[@]}"; }
 
 # ----------------------------------------------------------- NVIDIA driver --
 # Check only: on WSL the driver is the Windows one (nvidia-smi in /usr/lib/wsl/lib); a Linux driver
@@ -141,30 +77,6 @@ dep_amdgpu_kfd_install() {
   warn "Group changes apply to new logins."
 }
 dep_amdgpu_kfd_remove() { log "Nothing to remove (part of the kernel)."; }
-
-# ---------------------------------------------------------- Vulkan runtime --
-VULKAN_PKGS=(libvulkan1 mesa-vulkan-drivers vulkan-tools)
-dep_vulkan_check()   { _pkgs_check "vulkan $(pkg_ver libvulkan1)" "${VULKAN_PKGS[@]}"; }
-dep_vulkan_install() { apt_install "${VULKAN_PKGS[@]}"; }
-dep_vulkan_remove()  { apt_purge_installed vulkan-tools; }
-
-# --------------------------------------------------------------- AMD ROCm --
-dep_rocm_check() {
-  command -v hipcc >/dev/null && { echo "installed (hipcc $(hipcc --version 2>/dev/null | grep -o 'HIP version: [0-9.]*'))"; return 0; }
-  echo "missing: hipcc (ROCm)"; return 1
-}
-dep_rocm_install() {
-  warn "ROCm needs AMD's own installer (amdgpu-install); it is not automated yet."
-  if is_wsl; then
-    echo "WSL: install AMD Adrenalin for WSL on Windows, then AMD's ROCm-for-WSL packages in Ubuntu"
-    echo "(RDNA3/RDNA4 only): https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/install/installrad/wsl/install-radeon.html"
-  else
-    echo "Linux: https://rocm.docs.amd.com/projects/install-on-linux/en/latest/ (amdgpu-install --usecase=rocm)."
-    echo "Engines that ship a prebuilt ROCm build bundle its runtime; only source builds need this."
-  fi
-  return 1
-}
-dep_rocm_remove() { warn "Remove ROCm with: sudo amdgpu-install --uninstall"; }
 
 # deps_main "$@"  — dispatcher for engines/*/helpers/deps.sh:
 #   deps.sh check <id> | install <id> | remove <id>

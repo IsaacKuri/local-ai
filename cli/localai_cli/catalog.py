@@ -16,7 +16,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .config import DATA_DIR, Context, Engine
+from .config import DATA_DIR, Context, Engine, write_atomic
 
 
 @dataclass
@@ -74,9 +74,6 @@ def refresh(ctx: Context, eng: Engine, log=print, timeout: float = 180) -> str |
         return f"{eng.name} catalog printed no JSON: {exc}"
     data.setdefault("generated", time.strftime("%Y-%m-%d"))
     out = live_file(eng)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=1) + "\n")
-    tmp.replace(out)
+    write_atomic(out, json.dumps(data, indent=1) + "\n")
     log(f"{eng.name}: catalog of {len(data.get('models', []))} models from {data.get('engine_version', '?')} → {out}")
     return None

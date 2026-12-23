@@ -56,7 +56,7 @@ STRATA_ARGS="${STRATA_ARGS:-}"                 # extra `strata launch` flags
 STRATA_MOCK="${STRATA_MOCK:-0}"                # 1 = Strata's scripted mock engine (tests, no GPU)
 
 feed_for() { [[ "$1" == latest ]] && echo "$RELEASES/latest/download" || echo "$RELEASES/download/$1"; }
-need_terminal() { [[ -x "$STRATA_BIN" ]] || die "Strata is not installed (ik-local-ai-cli -> Engines -> Strata -> Install)"; }
+need_terminal() { [[ -x "$STRATA_BIN" ]] || die "Strata is not installed (ik-local-ai-cli -> Engine settings -> Strata -> Install)"; }
 strata() { "$STRATA_BIN" "$@"; }
 
 # Strata picks the card's engine itself (NVIDIA first, then AMD, then Intel); name the make of the
@@ -197,17 +197,10 @@ cmd_serve() {
   done
 }
 
-cmd_start() {
-  [[ -n "$(gui_pids)" ]] && { gui_owned_note "$(gui_pids)"; exit 1; }
-  server_running && die "already running on port $PORT (./engine.sh status / stop)"
-  local vars; vars="$(env | grep -E '^(STRATA_[A-Z_]+|PORT|HOST|MODELS_DIR|GPU_VENDOR|GPU_ARCH|GPU_PCI)=' | sed 's/^/export /; s/$/;/' | tr '\n' ' ' || true)"
-  mkdir -p "$LOG_DIR"
-  tmux new-session -d -s "$SESSION" "$vars IK_ENGINE_LOGGED=1 \"$SCRIPT_DIR/engine.sh\" serve 2>&1 | tee \"$LOG_DIR/server.log\" | $(ik_engine_log_cmd server)"
-  log "Started in tmux session '$SESSION' -> http://$HOST:$PORT  (log: $LOG_DIR/server.log)"
-}
-
+cmd_start() { ik_start 'STRATA_[A-Z_]+'; }
 cmd_stop() {
-  [[ -x "$STRATA_BIN" ]] && { strata launch --stop >/dev/null 2>&1 || true; }
+  # not when the UI owns the server: stop_server then refuses
+  if [[ -x "$STRATA_BIN" && ( -z "$(gui_pids)" || "${FORCE:-0}" == 1 ) ]]; then strata launch --stop >/dev/null 2>&1 || true; fi
   stop_server
 }
 cmd_status()  { status_server; [[ -x "$STRATA_BIN" ]] && strata launch --status 2>/dev/null || true; }
@@ -251,26 +244,11 @@ cmd_uninstall() {
   echo "Models stay in $STRATA_DATA (delete them in Models & storage)."
   for d in "${kept[@]}"; do echo "Kept: $d (it existed before this install, e.g. the Strata app's)"; done
   confirm "Continue?" || die "aborted"
-  cmd_stop || true
+  cmd_stop || die "nothing was removed: the server is still running"
   safe_rm "$STRATA_HOME" "$LOG_DIR"
   for d in "${ours[@]}"; do [[ -e "$d" ]] && safe_rm "$d"; done
   log "Strata uninstalled."
 }
 
-_args=()
-for a in "$@"; do
-  # shellcheck disable=SC2034  # YES is read by confirm() in lib/common.sh
-  case "$a" in -y|--yes) YES=1 ;; *) _args+=("$a") ;; esac
-done
-set -- "${_args[@]}"
-case "${1:-}" in
-  install|version|info|check|plan|serve|start|stop|restart|status|download|models|uninstall)
-     c="$1"; shift
-     case "$c" in
-       install)   ik_log_on_exit install strata "${1:-latest}" ;;
-       uninstall) ik_log_on_exit uninstall strata "$STRATA_HOME" ;;
-       download)          ik_log_on_exit download strata "${STRATA_MODEL_PATH:-$STRATA_FAMILY $STRATA_MODEL}" ;;
-     esac
-     "cmd_$c" "$@" ;;
-  *) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
-esac
+ik_main strata "install version info check plan serve start stop restart status download models uninstall" \
+  "$STRATA_HOME" "${STRATA_MODEL_PATH:-$STRATA_FAMILY $STRATA_MODEL}" "$@"

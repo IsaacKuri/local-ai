@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import activity
 from . import modelsetup as ms
-from .config import Context, Engine, GpuProfile, Preset, SetupParam, slug
+from .config import Context, Engine, GpuProfile, Preset, SetupParam, slug, write_atomic
 
 NAME = "@name"                       # the profile's name among the setting fields (not an env var)
 MEASURED = ("vram_gib", "decode_tps", "prefill_tps")
@@ -213,7 +213,4 @@ def _write(ctx: Context, eng: Engine, prof: GpuProfile, pid: str, block: str) ->
         except tomllib.TOMLDecodeError as exc:
             raise ProfileError(f"{f} has an error elsewhere, fix that first (Open the whole file): {exc}") from None
     for f, text in todo.items():
-        f.parent.mkdir(parents=True, exist_ok=True)
-        tmp = f.with_suffix(".tmp")
-        tmp.write_text(text)
-        tmp.replace(f)
+        write_atomic(f, text)

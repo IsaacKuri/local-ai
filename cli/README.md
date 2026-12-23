@@ -135,28 +135,9 @@ PgUp/PgDn to scroll long text such as release notes.
 
 ### Engine logs (for debugging an engine)
 
-`engines/<id>/logs/engine.log` keeps everything an engine did, across restarts: server output
-of every start, reload and exit, builds, downloads, verifications and uninstalls, from the UI,
-`--headless`, and the helpers when you run them by hand (`engine.sh install`, `start`, …).
-Each line has a time, a level (`I`, `W`, `E`) and where it came from:
-
-```
-2026-12-18 16:38:51.352 E [server] error: invalid argument: --no-such-flag
-2026-12-18 16:38:51.382 E [server] === server exited with code 1 (crash: error: invalid argument: --no-such-flag)
-```
-
-Each file is capped at 100 MiB and rotated, keeping 3 files (`engine.log`, `.1`, `.2`; at most
-300 MiB per engine). Change it with `IK_ENGINE_LOG_MAX_MB` and `IK_ENGINE_LOG_FILES`.
-Read it in Logs (`e` shows only errors and warnings), or:
-
-```bash
-ik-local-ai-cli logs                         # every engine: size and its last errors
-ik-local-ai-cli logs llama-cpp --errors      # one engine's error history
-ik-local-ai-cli logs xe-serve --source server --since "2026-12-18 09:00" -n 500 [--json]
-```
-
-How to read and interpret the logs (format, markers, levels, JSON, triage steps, common causes):
-[docs/ENGINE-LOGS.md](../docs/ENGINE-LOGS.md).
+`engines/<id>/logs/engine.log` keeps everything an engine did, across restarts: server output, builds, downloads and
+uninstalls. Read it in Logs (`e` shows only errors and warnings), or with `ik-local-ai-cli logs <engine> --errors`.
+Format, sizes, options and how to find a cause: [docs/ENGINE-LOGS.md](../docs/ENGINE-LOGS.md).
 
 When a server crashes or a job fails, the message names the cause (the most telling error line
 the engine printed) and points at the engine log. A helper that lost its executable bit (a copy
@@ -201,8 +182,8 @@ it runs until you pick another one (saved in `~/.local/share/ik-local-ai/cli-sta
   requirements are reinstalled if they changed and the new code must import. If any
   step fails, it goes back to the version you had.
 - **Refused:** a clone on a branch (a development checkout: use git, or
-  `--force-detach`) and a clone with modified tracked files. Your `_custom.toml`
-  presets and everything in `~/.config` and `~/.local/share` are untouched.
+  `--force-detach`) and a clone with modified tracked files. Your
+  profiles and everything in `~/.config` and `~/.local/share` are untouched.
 - **Releases** are published on GitHub from the same tags, with the changelog
   section as notes; beta and rc are marked as pre-releases.
 
@@ -591,47 +572,5 @@ its VRAM (about 18 GiB for the Agents preset) and host RAM.
 
 ## Layout
 
-```
-cli/
-├── ik-local-ai-cli        launcher (uses cli/.venv; linked into ~/.local/bin)
-├── requirements.txt       textual, textual-plotext (requirements.lock: exact versions and sha256)
-└── localai_cli/
-    ├── __main__.py        flags: UI, --headless, --list
-    ├── app.py             Textual UI (views, navigation)
-    ├── engines_ui.py      Engine settings view: app settings; per engine install, update, rollback, dependencies
-    ├── profiles.py        customize, copy, edit as text and reset profiles
-    ├── profiles_ui.py     Model profiles view
-    ├── screens.py         log view, confirm / pick / settings dialogs, idle picker
-    ├── config.py          user config, GPU registry, engine modules, profiles, manifests
-    ├── updates.py         GitHub releases, changelogs, install state
-    ├── models.py          manifest status, download, verify, delete
-    ├── jobs.py            background jobs (builds, downloads) with logs + progress
-    ├── enginelog.py       persistent per-engine log (capped, rotated) + error detection
-    ├── logs_cli.py        `logs` command: read the engine logs
-    ├── headless.py        --headless runner and --list
-    ├── provider.py        model provider: catalog + capabilities, routing, on-demand load/switch
-    ├── api_ollama.py      Ollama API on the provider (/api/*)
-    ├── api_lmstudio.py    LM Studio API on the provider (/api/v1/*, /api/v0/*)
-    ├── api_common.py      one generation through the engine's OpenAI stream (shared by both)
-    ├── httpio.py          small async HTTP/1.1 server + engine client helpers
-    ├── server.py          bound start/stop, unload, external server detection
-    ├── idle.py            auto-unload settings + wake-on-request proxy
-    ├── stats.py           /metrics, /proc, Windows GPU counters
-    ├── storage.py         model and engine storage
-    ├── recommend.py       Recommended view and --list recommend
-    ├── selfupdate.py      versions of the CLI: channels, update, rollback
-    ├── safeguards.py      the table of all safeguards, exceptions, watchdog, migration of older settings
-    ├── safeguards_ui.py   Safeguards view
-    ├── selftest.py        is the loaded model damaged? questions with known answers
-    ├── replies.py         the text of the last replies (memory only)
-    ├── output_ui.py       Live output view
-    ├── headroom.py        what a load would leave free, and the RAM an engine may use
-    ├── builds.py          side-by-side engine builds: sandbox, load test, switch, rollback
-    ├── sandbox.py         bubblewrap and memory-limited scopes
-    ├── health.py          reply checks (noise, stalls) and the crash-loop limit
-    └── bench/             benchmark web page (separate module, opened on demand)
-        ├── server.py      HTTP server bound to the UI, JSON API, sandboxed /artifact
-        ├── runner.py      runs through the provider, timing, grading
-        ├── prompts.toml   the prompt set
-        └── static/        index.html + app.js (plain HTML and JavaScript)
-```
+The code is in `cli/localai_cli/`: one module per subject, with what it does in its first lines. `*_ui.py` are the views,
+`*_cli.py` the commands, `api_*.py` the provider's dialects.

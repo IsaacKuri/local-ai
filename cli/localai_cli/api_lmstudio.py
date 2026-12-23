@@ -17,9 +17,10 @@ import secrets
 import time
 from collections import OrderedDict
 
+from . import api_openai
 from .api_common import Generation, run
 from .httpio import EngineError, Request, sse
-from .provider import ModelEntry
+from .entries import ModelEntry
 
 MAX_STORED_CHATS = 256
 NOT_MANAGED = "is not supported: ik-local-ai-cli downloads and manages the models (Models & storage)"
@@ -62,7 +63,7 @@ async def handle(router, req: Request, writer) -> bool:
             _err(router, req, writer, 400, "invalid_request", "the request body must be a JSON object")
         else:
             path = "/v1/" + p.split("/api/v0/", 1)[1]
-            await router.route_openai(req, writer, path, data, target=path + (f"?{req.query}" if req.query else ""))
+            await api_openai.route(router, req, writer, path, data, target=path + (f"?{req.query}" if req.query else ""))
     else:
         return False
     return True

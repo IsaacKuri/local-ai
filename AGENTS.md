@@ -198,7 +198,8 @@ downloads per vendor; `strata/` drives an upstream CLI) and keep
   `helpers/engine.sh catalog` and refresh the shipped `catalog.json` with
   `tools/update-catalogs.sh` before a release.
 - **Dependencies:** each one has `check`, `install` and `remove`, in
-  `lib/deps.sh` when two engines share it. Pin versions there.
+  `lib/deps.sh` when two engines share it. Install unversioned packages, so an
+  `apt upgrade` moves everything together.
 - **Versions:** `[source] github` releases are what users install, upgrade to
   and roll back to. Never track an unpinned branch silently.
 - **`[provider] features`:** declare only what was verified through the provider
@@ -253,7 +254,7 @@ The provider (port 18740) speaks four dialects to clients and one to engines:
 
 | Dialect | File |
 |---|---|
-| OpenAI `/v1/*` (chat, completions, responses), Anthropic `/v1/messages` | `provider.py` |
+| OpenAI `/v1/*` (chat, completions, responses), Anthropic `/v1/messages` | `api_openai.py` |
 | Ollama `/api/*` | `api_ollama.py` |
 | LM Studio `/api/v0/*`, `/api/v1/*` | `api_lmstudio.py` |
 | Shared generation, streaming, HTTP | `api_common.py`, `httpio.py`, `toolemu.py` |

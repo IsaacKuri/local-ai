@@ -91,7 +91,13 @@ class ServerState:
     unloaded_at: float = 0.0
     reloads: int = 0             # times the model was loaded again after an idle unload
     error: str = ""              # after a crash: the most telling error line of the engine output
+    edited: Preset | None = None # the preset as saved while it ran: the next load takes it
     ram_limit_gib: float = 0.0   # host RAM the engine may use (headroom.py), 0 = no limit
+
+    @property
+    def reload_preset(self) -> Preset | None:
+        """What loads again after an unload or a crash: the same settings, also those of this run only (--set)."""
+        return self.edited or self.preset
 
     @property
     def crash_text(self) -> str:
@@ -115,12 +121,15 @@ def _key_ok(req) -> bool:
     ks = security.store()
     return not lanwin.effective(Settings.load())[1] or bool(ks.check(ks.presented(req.header)))
 
+EXIT_WAIT_S = 20         # how long an engine that stopped answering may take to exit
+
 
 class ServerManager:
     def __init__(self, ctx: Context):
         self.ctx = ctx
         self.state = ServerState()
         self.proc: subprocess.Popen | None = None
+        self.lost_at = 0.0                    # when the engine stopped answering
         self.lines: deque[str] = deque(maxlen=5000)
         self._lock = threading.Lock()
         self._paths_cache: dict[tuple, dict[str, str]] = {}
@@ -128,8 +137,8 @@ class ServerManager:
         self.last_activity = time.time()
         # set by the app: blocking call that loads the model again (main-thread start)
         self.wake_cb = lambda: "not available"
-        # set by the app when safeguards are on: preset -> reason to refuse the load, or None
-        self.guard = lambda preset: None
+        self.watchdog = safeguards.Watchdog()
+        self.short: dict[str, str] = {}   # preset id -> what ran short when it last ran, until a safeguard changes
         self.limiter = CrashLimiter()   # automatic reloads of a preset that keeps failing
         self.sampler = None             # a stats.gpu_sampler when the owner runs one (VRAM in use)
         self.last_exit = 0.0            # when our last engine ended: older VRAM samples still contain it
@@ -202,6 +211,13 @@ class ServerManager:
         elif not st.owned:
             self.scan_external()
 
+    def died(self) -> bool:
+        """The engine of a ready model is gone and poll() hasn't seen it yet. Freeing tens of GiB keeps the process
+        there for seconds after it stopped answering (lost_at, set by the provider)."""
+        proc = self.proc
+        return (self.state.owned and self.state.phase == "ready" and proc is not None
+                and (proc.poll() is not None or time.time() - self.lost_at < EXIT_WAIT_S))
+
     def touch(self) -> None:
         self.last_activity = time.time()
 
@@ -216,9 +232,30 @@ class ServerManager:
             return None
         return s.vram_bytes / 2**30
 
+    def limits(self, preset: Preset | None) -> safeguards.Limits:
+        return safeguards.limits(Settings.load(), self.ctx, preset)
+
     def advise(self, preset: Preset) -> headroom.Advice | None:
         """What loading `preset` now would leave too little of (headroom.py), or None."""
-        return headroom.check(self.ctx, preset, safeguards.limits(Settings.load(), self.ctx, preset).room, self.vram_in_use())
+        return headroom.check(self.ctx, preset, self.limits(preset).room, self.vram_in_use())
+
+    def refusal(self, preset: Preset) -> str | None:
+        """Why the safeguards don't allow this load, or None. Only with Enforce the limits on."""
+        lim = self.limits(preset)
+        if not lim.enforce:
+            return None
+        if preset.id in self.short:
+            return (f"safeguard: {preset.name} ran short of memory when it last ran ({self.short[preset.id]}). "
+                    "Change a safeguard to allow it again.")
+        return safeguards.refusal(lim, self.advise(preset))
+
+    def check_memory(self, ram_used: float, ram_total: float, vram_used: float | None, vram_total: float | None) -> str | None:
+        """Call once a second. A message when memory stayed short: the caller then stops or unloads our model."""
+        st = self.state
+        msg = self.watchdog.feed(self.limits(st.preset), ram_used, ram_total, vram_used, vram_total)
+        if msg and st.owned and st.preset and st.phase in ("starting", "ready"):
+            self.short[st.preset.id] = msg      # its next load would run short again
+        return msg
 
     # --------------------------------------------------------------- start --
     def start(self, preset: Preset) -> str | None:
@@ -229,7 +266,7 @@ class ServerManager:
         """
         if self.state.phase in ("starting", "ready", "stopping"):
             return f"{self.state.engine.name if self.state.engine else 'A server'} is already running"
-        if err := self.guard(preset):
+        if err := self.refusal(preset):
             return err
         reload = self.state.phase == "unloaded"
         if reload and self.state.preset and self.state.preset.id != preset.id:
@@ -264,7 +301,7 @@ class ServerManager:
             self.proxy = proxy
         log_file = Path(p.get("LOG_FILE") or (engine.log_dir / "server.log"))
         log_file.parent.mkdir(parents=True, exist_ok=True)
-        room = safeguards.limits(Settings.load(), self.ctx, preset).room
+        room = self.limits(preset).room
         limit = headroom.ram_limit(room.ram_gib)
         scope = sandbox.memory_scope(limit)
         limit = limit if scope else 0.0
@@ -274,6 +311,7 @@ class ServerManager:
         if advice := self.advise(preset):
             elog.write("server", f"headroom: {advice.text}", "W")
         try:
+            self.lost_at = 0.0
             self.proc = subprocess.Popen(
                 [*scope, *helper_argv([str(engine.helper), "serve"])], cwd=engine.dir, env=env,
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -351,7 +389,7 @@ class ServerManager:
                 return False
             st.phase = "stopping"
             rc = self._terminate(timeout)
-            self.state = ServerState(engine=st.engine, preset=st.preset, port=st.port, public_port=st.public_port,
+            self.state = ServerState(engine=st.engine, preset=st.reload_preset, port=st.port, public_port=st.public_port,
                                      host=st.host, owned=True, phase="unloaded", exit_code=rc,
                                      log_file=st.log_file, unloaded_at=time.time(), reloads=st.reloads)
             return True
@@ -404,3 +442,21 @@ def _proc_start_time(pid: int) -> float:
         return time.time() - uptime + start_ticks / os.sysconf("SC_CLK_TCK")
     except (OSError, ValueError, IndexError):
         return 0.0
+
+
+def running_engines(ctx: Context) -> list[dict]:
+    """Engines listening on their ports (the UI's, a headless run, or one started by hand)."""
+    mgr = ServerManager(ctx)
+    out = []
+    for e in ctx.engines.values():
+        if e.scaffold:
+            continue
+        try:
+            port = int(mgr.engine_paths(e).get("PORT", 0) or 0)
+        except (ValueError, OSError):
+            port = 0
+        for p in {port, port + 1} - {0, 1}:
+            pid = port_pid(p)
+            if pid:
+                out.append({"engine": e.id, "port": p, "pid": pid})
+    return out

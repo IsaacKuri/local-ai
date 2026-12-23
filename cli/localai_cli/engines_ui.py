@@ -22,7 +22,9 @@ from . import builds, patches
 from . import safeguards as sg
 from .updates import EngineState
 from .config import EXPERIMENTAL, SUPPORTED, DepSpec, Engine, PatchSpec, platform_label
-from .idle import Settings, fmt_minutes
+from .idle import fmt_minutes
+from .storage import human
+from .views import MenuPane
 from .screens import ConfirmScreen, PickScreen
 
 SUPPORT_STYLE = {SUPPORTED: ("✓ supported", "green"), EXPERIMENTAL: ("⚠ experimental", "yellow"),
@@ -89,7 +91,7 @@ class EnginesMixin:
 
     def _engines_refreshed(self, out: dict[str, EngineInfo]) -> None:
         self.engine_info = out
-        self._engines_built_for = None
+        self.rebuild_menus()
         ups = [f"{e} {i.updates[0].tag}" for e, i in out.items() if i.updates and i.version]
         if ups and not self._told_updates:
             self._told_updates = True
@@ -97,6 +99,16 @@ class EnginesMixin:
         self.tick()
 
     # ---------------------------------------------------------- the menu --
+    def engines_view(self) -> MenuPane:
+        return MenuPane("engines", "engines", 54, key=self.engines_key, build=self.build_engines_menu, detail=self.engine_detail,
+                        act=self.engine_action, rescan=lambda: self.refresh_engines(releases=False))
+
+    def engines_key(self) -> tuple:
+        return (tuple((e, i.version, len(i.updates), i.deps_ok, i.checked, sum(1 for s in i.models.values() if s.present))
+                      for e, i in self.engine_info.items()),
+                tuple((j.id, j.status, int((j.progress or 0) * 100)) for j in self.jobs.jobs[-5:]),
+                self.ctx.gpu.id if self.ctx.gpu else None, self.settings.idle_unload_minutes)
+
     def build_engines_menu(self) -> list:
         """What concerns the whole app, then one row per engine; Enter on an engine lists its actions."""
         from textual.widgets.option_list import Option
@@ -231,6 +243,7 @@ class EnginesMixin:
             return t
         if act == "menu":
             self._engine_overview(t, eng, info)
+            self._last_job(t, eng)
         elif act == "limits":
             t.append("Safeguards for this engine\n", style="bold")
             t.append("Values that win over the ones for all models. The same as in Safeguards → Exceptions.\n\n", style="dim")
@@ -309,6 +322,15 @@ class EnginesMixin:
                      f"  {eng.src_dir(self.ctx.cfg)}\n"
                      "Models and system packages stay.", style="")
         return t
+
+    def _last_job(self, t: Text, eng: Engine) -> None:
+        for j in [j for j in self.jobs.jobs if j.engine == eng.id][-1:]:
+            t.append(f"\n\nLast job: {j.title} — {j.status}", style="bold")
+            if j.progress is not None:
+                t.append(f"  {human(j.done_bytes)} / {human(j.total_bytes)} ({j.progress * 100:.0f}%)")
+            if j.message:
+                t.append(f"\n  {j.message}", style="red" if j.status == "failed" else "")
+            t.append("\n" + "\n".join("  " + x for x in list(j.lines)[-8:]), style="dim")
 
     def _engine_overview(self, t: Text, eng: Engine, info: EngineInfo) -> None:
         def row(label: str, value: str, style: str = "") -> None:
@@ -435,7 +457,7 @@ class EnginesMixin:
         def after() -> None:
             if su.code_version() == str(target):
                 self.cli_restart_needed = str(target)
-                self._engines_built_for = None
+                self.rebuild_menus()
                 self.notify(f"ik-local-ai-cli {target} installed: quit (q) and start it again to use it.",
                             severity="warning", timeout=30)
         self.push_screen(ConfirmScreen(f"{verb} ik-local-ai-cli", body,
@@ -621,7 +643,6 @@ class EnginesMixin:
                 go(next(i for i, row in enumerate(rows) if row[0] == r))
             elif r == "accept":
                 patches.set_off(eng, off)
-                self.settings.patches_off = Settings.load().patches_off      # the app saves its own copy
                 self._start_install(eng, rel.tag)
         self.with_support_check(eng, "install", go)
 
@@ -633,7 +654,7 @@ class EnginesMixin:
         log = eng.log_dir / "install.log"
         if log.exists():
             log.rename(log.with_suffix(".log.1"))
-        res = self.jobs.start(eng.id, f"build {ref}", log, lambda job: updates.install(self.ctx, eng, ref, job))
+        res = self.jobs.start(eng.id, f"build {ref}", log, lambda job: builds.install(self.ctx, eng, ref, job))
         if isinstance(res, str):
             self.notify(res, severity="error")
         else:

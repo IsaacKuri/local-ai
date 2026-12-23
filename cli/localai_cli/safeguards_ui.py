@@ -6,33 +6,19 @@ from textual.widgets.option_list import Option
 
 from . import headroom as hr
 from . import safeguards as sg
-from .config import Preset
 from .screens import CycleScreen, InputScreen, PickScreen
+from .views import MenuPane
 
 
 class SafeguardsMixin:
     """Part of LocalAIApp: #sg-menu and #sg-detail."""
 
     # ------------------------------------------------------------ applying --
-    def _limits(self, preset: Preset | None) -> sg.Limits:
-        return sg.limits(self.settings, self.ctx, preset)
-
-    def _guard_check(self, preset: Preset) -> str | None:
-        """ServerManager.guard: the reason to refuse a load, with Enforce the limits on."""
-        lim = self._limits(preset)
-        if lim.enforce and preset.id in self._sg_blocked:
-            return (f"safeguard: {preset.name} ran short of memory when it last ran ({self._sg_blocked[preset.id]}). "
-                    "Change a safeguard to allow it again.")
-        return sg.refusal(lim, self.manager.advise(preset) if lim.enforce else None)
-
     def _check_safeguards(self) -> None:
         snap, st = self.stats.snap, self.manager.state
-        msg = self.watchdog.feed(self._limits(st.preset), snap.ram_used_gib, snap.ram_total_gib,
-                                 snap.vram_used_gib, snap.vram_total_gib)
+        msg = self.manager.check_memory(snap.ram_used_gib, snap.ram_total_gib, snap.vram_used_gib, snap.vram_total_gib)
         if not msg:
             return
-        if st.owned and st.preset and st.phase in ("starting", "ready"):
-            self._sg_blocked[st.preset.id] = msg      # its next load would run short again
         if st.owned and st.phase == "starting":
             self.notify(f"Safeguard: {msg}. Stopped loading {st.preset.name if st.preset else 'the model'}.",
                         severity="error", timeout=20)
@@ -51,8 +37,9 @@ class SafeguardsMixin:
             return eng.name if eng else eid
         return eng.models[mid].name if eng and mid in eng.models else f"{mid} (removed)"
 
-    def safeguards_menu_key(self) -> tuple:
-        return repr(self.settings.guards), len(self.ctx.engines)
+    def safeguards_view(self) -> MenuPane:
+        return MenuPane("safeguards", "sg", 56, key=lambda: (repr(self.settings.guards), len(self.ctx.engines)),
+                        build=self.build_safeguards_menu, detail=self.safeguards_detail, act=self.safeguards_action)
 
     def build_safeguards_menu(self) -> list:
         now = sg.effective(self.settings, self.ctx, "")
@@ -102,7 +89,7 @@ class SafeguardsMixin:
         return t
 
     def _low_marks(self, t: Text) -> None:
-        lim = self._limits(None)
+        lim = self.manager.limits(None)
         t.append("\n\nToo low is\n", style="bold")
         if not lim.enforce:
             t.append("  not used: Enforce the limits is off\n", style="yellow")
@@ -138,7 +125,7 @@ class SafeguardsMixin:
 
     def _set_safeguards(self, scope: str, values: dict, said: str) -> None:
         sg.save(self.settings, scope, values)
-        self._sg_blocked.clear()
+        self.manager.short.clear()
         self._save_setting(said)
 
     def _change_safeguard(self, s: sg.Setting) -> None:

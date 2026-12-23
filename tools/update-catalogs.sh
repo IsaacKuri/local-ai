@@ -27,7 +27,7 @@ for toml in engines/*/engine.toml; do
     echo "$id: $file updated (${n% *} models, build ${n#* })"
   else
     rm -f "$tmp"
-    echo "$id: catalog failed (is the engine installed? ./install.sh or the CLI's Engines view)" >&2
+    echo "$id: catalog failed (is the engine installed? ./install.sh or the CLI's Engine settings)" >&2
     status=1
   fi
 done

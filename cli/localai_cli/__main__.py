@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import sys
 
 from . import __version__
@@ -75,26 +76,15 @@ def parse(argv: list[str]) -> argparse.Namespace:
     return a
 
 
+# the first word -> the module that runs it; each is imported only when used
+COMMANDS = {"provider": "provider_cli", "tune": "tune_cli", "engine": "engine_cli", "bench": "bench_cli", "logs": "logs_cli",
+            "model": "setup_cli", "profile": "setup_cli", "settings": "setup_cli"}
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if argv and argv[0] == "provider":                  # API keys and LAN access (provider_cli.py)
-        from .provider_cli import run as provider_run
-        return provider_run(argv)
-    if argv and argv[0] == "tune":                      # AI tuning trials and AI-tuned presets (tune_cli.py)
-        from .tune_cli import run as tune_run
-        return tune_run(argv)
-    if argv and argv[0] == "engine":                    # engines without the UI (engine_cli.py)
-        from .engine_cli import run as engine_run
-        return engine_run(argv)
-    if argv and argv[0] == "bench":                     # memory speed (bench_cli.py)
-        from .bench_cli import run as bench_run
-        return bench_run(argv[1:])
-    if argv and argv[0] == "logs":                      # persistent engine logs (logs_cli.py)
-        from .logs_cli import run as logs_run
-        return logs_run(argv)
-    if argv and argv[0] in ("model", "profile", "settings"):   # model setup, profiles, settings (setup_cli.py)
-        from .setup_cli import run as setup_run
-        return setup_run(argv)
+    if argv and argv[0] in COMMANDS:
+        return importlib.import_module(f".{COMMANDS[argv[0]]}", __package__).run(argv)
     args = parse(argv)
     if args.versions or args.update is not None or args.rollback is not None:
         from .selfupdate import run_cli

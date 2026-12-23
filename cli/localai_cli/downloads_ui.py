@@ -13,6 +13,7 @@ from rich.text import Text
 from . import models as mdl
 from .idle import Settings
 from .screens import ConfirmScreen
+from .views import MenuPane
 
 KINDS = ("download", "verify")
 ICON = {"running": ("⇣", "yellow"), "ok": ("✓", "green"), "failed": ("✖", "red"), "cancelled": ("■", "grey62")}
@@ -64,6 +65,14 @@ class DownloadsMixin:
         e = self.ctx.engines.get(eng_id)
         m = e.models.get(mid) if e else None
         return m.name if m else mid
+
+    def downloads_view(self) -> MenuPane:
+        # rebuilt when the view opens: that looks for half-downloaded models
+        return MenuPane("downloads", "dl", 46, key=self.downloads_key, build=self.build_downloads_menu,
+                        detail=self.downloads_detail, act=self.downloads_action, opened=self.rebuild_menus)
+
+    def downloads_key(self) -> tuple:
+        return tuple((j.id, j.status, int((j.progress or 0) * 100)) for j in self.download_jobs())
 
     def build_downloads_menu(self) -> list:
         from textual.widgets.option_list import Option
@@ -191,7 +200,7 @@ class DownloadsMixin:
             st.downloads_hidden = sorted(set(st.downloads_hidden) | {f"{e.id}:{m.id}:{mdl.own_size(self.ctx, m)}"})
             st.save()
             self.notify(f"{m.name} hidden from Downloads (it comes back if its files change)")
-        self._dl_built_for = None
+        self.rebuild_menus()
 
     def _clear_files(self, e, m) -> None:
         """Delete a not-finished model's files (models.delete keeps files another present model uses)."""
@@ -203,7 +212,7 @@ class DownloadsMixin:
         left = mdl.status(m, self.ctx.cfg.models_dir).size
         self.notify(f"{m.name}: cleared {len(removed)} file{'s' if len(removed) != 1 else ''}"
                     + (f" ({mdl.fmt_size(left)} shared with other models kept)" if left else ""))
-        self._dl_built_for = None
+        self.rebuild_menus()
         self.disk_changed()
 
     def _clear_after_stop(self, j, e, m) -> None:
@@ -239,4 +248,4 @@ class DownloadsMixin:
         elif r == "log":
             from .screens import LogScreen
             self.push_screen(LogScreen([(f"{j.engine} {j.kind}", j.log_file)]))
-        self._dl_built_for = None
+        self.rebuild_menus()

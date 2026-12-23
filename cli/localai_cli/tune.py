@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import base64
 import contextlib
-import dataclasses
 import json
 import os
 import re
@@ -30,7 +29,7 @@ from pathlib import Path
 
 from . import activity, enginelog
 from . import modelsetup as ms
-from .config import AI_TUNED, CLI_DIR, DATA_DIR, Context, Engine, Preset, _name_preset, slug
+from .config import AI_TUNED, CLI_DIR, DATA_DIR, Context, Preset, slug
 
 TRIALS_DIR = DATA_DIR / "tuning" / "trials"
 TESTS = ("speed", "needle", "tools", "json", "math", "vision")
@@ -39,41 +38,8 @@ TEST_PORTS = (28741, 28742)            # provider, engine (the engine itself lis
 CHARS_PER_TOKEN = 3.6                  # filler sizing only; the reports use the engine's own token counts
 
 
-class TrialError(Exception):
+class TrialError(ValueError):
     pass
-
-
-# ---------------------------------------------------------------- overrides --
-def apply_overrides(ctx: Context, eng: Engine, p: Preset, sets: dict[str, str]) -> tuple[Preset, dict[str, str]]:
-    """A copy of the preset with settings changed. Keys are setting ids (`model params`) or env vars.
-    Returns the preset and the overrides as env vars."""
-    m = eng.models.get(p.model)
-    ps = ms.params(eng, m, ctx.cfg.models_dir) if m else []
-    env, done = dict(p.env), {}
-    for k, v in sets.items():
-        prm = next((x for x in ps if k in (x.id, x.env)), None)
-        if prm:
-            if prm.kind == "choice" and prm.choices and v not in prm.choices:
-                raise TrialError(f"{prm.id} must be one of {prm.choices}")
-            if prm.kind in ("int", "context", "bool"):
-                if not v.isdigit():
-                    raise TrialError(f"{prm.id} must be a whole number")
-                if prm.max and not prm.min <= int(v) <= prm.max:
-                    raise TrialError(f"{prm.id} must be {prm.min}..{prm.max}")
-            key = prm.env
-        elif re.fullmatch(r"[A-Z][A-Z0-9_]*", k):
-            key = k                     # an engine env var the setup doesn't list (EXTRA_ARGS, GGML_*, …)
-        else:
-            raise TrialError(f"'{k}' is not a setting of {p.model or p.id} (have: {', '.join(x.id for x in ps)};"
-                             " or give an engine env var in CAPITALS)")
-        if v == "":
-            env.pop(key, None)
-        else:
-            env[key] = v
-        done[key] = v
-    q = dataclasses.replace(p, env=env, tuning=dict(p.tuning), name=p.variant or p.name)
-    _name_preset(eng, q)
-    return q, done
 
 
 # -------------------------------------------------------------------- HTTP ---
@@ -284,7 +250,7 @@ def run_trial(ctx: Context, preset_id: str, sets: dict[str, str], tests: list[st
     if not found:
         raise TrialError(f"unknown preset '{preset_id}' (see: ik-local-ai-cli --list presets)")
     eng, _prof, base = found
-    trial_p, overrides = apply_overrides(ctx, eng, base, sets)
+    trial_p, overrides = ms.apply_overrides(ctx, eng, base, sets)
     from .headless import preflight
     with contextlib.redirect_stdout(sys.stderr):
         if err := preflight(ctx, eng, base, force=False):
@@ -293,7 +259,7 @@ def run_trial(ctx: Context, preset_id: str, sets: dict[str, str], tests: list[st
     for port in (pport, eport, eport + 1):
         if not _port_free(port):
             raise TrialError(f"test port {port} is busy; pick others with --ports PROVIDER,ENGINE")
-    from .engine_cli import running_engines
+    from .server import running_engines
     busy = running_engines(ctx)
     if busy and not allow_busy_gpu:
         b = busy[0]
@@ -518,13 +484,7 @@ def remove(ctx: Context, pid: str) -> Path:
     eng, _prof, p = found
     if not p.ai_tuned:
         raise TrialError(f"preset '{pid}' is not AI-tuned; remove it in the UI (Model profiles) or with `profile reset`")
-    from .config import USER_PROFILES_DIR
-    path = USER_PROFILES_DIR / eng.id / f"{ms.card_id(ctx, eng)}.toml"
-    text = path.read_text()
-    kept = [b for b in ms._blocks(text) if not re.search(rf'(?m)^id\s*=\s*"{re.escape(pid)}"\s*$', b)]
-    if len(kept) == len(ms._blocks(text)):
-        raise TrialError(f"preset '{pid}' is not in {path}")
-    path.write_text("".join(kept).rstrip("\n") + "\n")
-    activity.record("remove", f"AI-tuned preset {pid}", engine=eng.id, path=path, source="ai")
-    ctx.reload()
+    from . import profiles
+    path = _prof.custom_file
+    profiles.reset(ctx, pid, source="ai")
     return path

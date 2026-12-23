@@ -16,7 +16,7 @@ VRAM in use is only known where the stats sampler can read it (WSL); elsewhere o
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 
 from . import headroom as hr
 from .health import FIRST_CHOICES, STALL_CHOICES, Watch
@@ -184,7 +184,8 @@ def limits(settings, ctx=None, preset=None, engine: str = "") -> Limits:
 
 def watch(settings, ctx, preset) -> Watch:
     """The reply checks for a preset's model."""
-    return Watch.from_dict(_values(settings, ctx, preset, ""))
+    v = _values(settings, ctx, preset, "")
+    return Watch(**{f.name: v[f.name] for f in fields(Watch)})
 
 
 def low_marks(lim: Limits, ram_total: float | None = None) -> dict[str, float]:

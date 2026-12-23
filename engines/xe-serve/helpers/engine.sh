@@ -260,7 +260,7 @@ server_args() {
 }
 
 cmd_serve() {
-  [[ -f "$MODEL_DIR/config.json" ]] || die "model missing: $MODEL_DIR (download it from the CLI: Engines -> xe-serve -> Models)"
+  [[ -f "$MODEL_DIR/config.json" ]] || die "model missing: $MODEL_DIR (download it from the CLI: Models & storage)"
   if is_qwen4; then
     [[ -f "$PLE_DIR/$PLE_FILE" ]] || die "PLE table missing: $PLE_DIR/$PLE_FILE (download the model from the CLI)"
   fi
@@ -277,17 +277,7 @@ cmd_serve() {
 
 cmd_args() { echo "$(find_bin) $(server_args | tr '\n' ' ')"; }
 
-cmd_start() {
-  [[ -n "$(gui_pids)" ]] && { gui_owned_note "$(gui_pids)"; exit 1; }
-  server_running && die "already running on port $PORT (./engine.sh status / stop)"
-  local vars; vars="$(env | grep -E '^(TIER|MODEL_DIR|PLE_DIR|PLE_FILE|HOST|PORT|MAX_SEQ|MAX_CONCURRENT|MTP_K|PREFILL_SLICE|KV_QUANT|KV_DTYPE|SUFFIX_DRAFT|DSPARK|DFLASH|DFLASH_K|MOE_HOST_GB|VRAM_RESERVE_MB|ENGRAM_DIR|HOT_PROFILE|VISION|REASONING|MAX_ALLOC_MB|EXTRA_ARGS|XS_DIR|XS_BIN|MODELS_DIR|GPU_VENDOR|GPU_ARCH|GPU_PCI|DEVICE)=' \
-                      | sed "s/'/'\\\\''/g; s/^\([^=]*\)=\(.*\)$/export \1='\2';/" | tr '\n' ' ' || true)"
-  mkdir -p "$LOG_DIR"
-  tmux new-session -d -s "$SESSION" \
-    "$vars IK_ENGINE_LOGGED=1 \"$SCRIPT_DIR/engine.sh\" serve 2>&1 | tee \"$LOG_DIR/server.log\" | $(ik_engine_log_cmd server)"
-  log "Started in tmux session '$SESSION' -> http://$HOST:$PORT/v1  (log: $LOG_DIR/server.log)"
-}
-
+cmd_start() { ik_start 'TIER|MODEL_DIR|PLE_DIR|PLE_FILE|MAX_SEQ|MAX_CONCURRENT|MTP_K|PREFILL_SLICE|KV_QUANT|KV_DTYPE|SUFFIX_DRAFT|DSPARK|DFLASH|DFLASH_K|MOE_HOST_GB|VRAM_RESERVE_MB|ENGRAM_DIR|HOT_PROFILE|VISION|REASONING|MAX_ALLOC_MB|EXTRA_ARGS|XS_DIR|XS_BIN|DEVICE'; }
 cmd_stop()    { stop_server; }
 cmd_status()  { status_server; }
 cmd_restart() { stop_server; sleep 1; cmd_start; }
@@ -333,7 +323,6 @@ cmd_info() {
     "MODEL_DIRS=$MODEL_DIR$(is_qwen4 && echo ":$PLE_DIR")" "LOG_FILE=$LOG_DIR/server.log" \
     "MODEL=$(basename "$MODEL_DIR")"
 }
-cmd_paths() { cmd_info; }   # old name
 
 # ------------------------------------------------------- storage / removal --
 cmd_models() {
@@ -351,7 +340,7 @@ cmd_models() {
     verify)
       TIER="$TIER" MODEL_DIR="$MODEL_DIR" PLE_DIR="$PLE_DIR" PLE_FILE="$PLE_FILE" \
         python3 "$SCRIPT_DIR/verify-download.py" --sha ;;
-    *) die "usage: $0 models [list|verify]  (download/delete: ik-local-ai-cli -> Engines)" ;;
+    *) die "usage: $0 models [list|verify]  (download/delete: ik-local-ai-cli -> Models & storage)" ;;
   esac
 }
 
@@ -362,30 +351,14 @@ cmd_uninstall() {
   echo "  - deletes the xe-serve checkout + build: $XS_DIR"
   echo "  - deletes $link (if it points into $XS_DIR), ~/.cache/xe-serve, ~/.local/share/xe-serve"
   echo "  - deletes logs: $LOG_DIR"
-  echo "Models stay in $MODELS_ROOT (delete them from the CLI: Engines -> xe-serve -> Models)."
+  echo "Models stay in $MODELS_ROOT (delete them from the CLI: Models & storage)."
   echo "System packages stay; they may be shared with other engines."
   confirm "Continue?" || die "aborted"
-  stop_server || true
+  stop_server || die "nothing was removed: the server is still running"
   if [[ -L "$link" && "$(readlink -f "$link")" == "$XS_DIR"/* ]]; then rm -f "$link" && log "Removed $link"; fi
   safe_rm "$XS_DIR" "$HOME/.cache/xe-serve" "$HOME/.local/share/xe-serve" "$LOG_DIR"
   log "xe-serve uninstalled."
 }
 
-# -y / --yes anywhere on the command line answers every confirmation
-_args=()
-for a in "$@"; do
-  # shellcheck disable=SC2034  # YES is read by confirm() in lib/common.sh
-  case "$a" in -y|--yes) YES=1 ;; *) _args+=("$a") ;; esac
-done
-set -- "${_args[@]}"
-case "${1:-}" in
-  install|activate|version|info|download|check|serve|args|start|stop|restart|status|bench|paths|models|uninstall|catalog)
-     c="$1"; shift
-     case "$c" in
-       install)   ik_log_on_exit install xe-serve "${1:-latest}" ;;
-       uninstall) ik_log_on_exit uninstall xe-serve "$XS_DIR" ;;
-       download)          ik_log_on_exit download xe-serve "${MODEL_DIR:-$TIER}" ;;
-     esac
-     "cmd_$c" "$@" ;;
-  *) sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
-esac
+ik_main xe-serve "install activate version info download check serve args start stop restart status bench models uninstall catalog" \
+  "$XS_DIR" "${MODEL_DIR:-$TIER}" "$@"

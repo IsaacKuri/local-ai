@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import __version__, activity
-from .config import CONFIG_DIR, DATA_DIR, ENGINES_DIR, USER_PROFILES_DIR
+from .config import CONFIG_DIR, DATA_DIR, ENGINES_DIR, USER_PROFILES_DIR, write_atomic
 
 MANIFEST = "ik-local-ai-export.json"
 MACHINE_FILES = {"config/config.toml", "config/gpus.toml"}
@@ -188,7 +188,6 @@ def _merge_presets(text: str, dest: Path) -> list[str]:
     new = [b for b in _blocks(text) if (m := re.search(r'(?m)^id\s*=\s*"([^"]+)"', b)) and m.group(1) not in have]
     if not new:
         return []
-    dest.parent.mkdir(parents=True, exist_ok=True)
     head = dest.read_text().rstrip("\n") + "\n\n" if dest.exists() else "# Your presets (moved from _custom.toml by settings import).\n\n"
-    dest.write_text(head + "".join(new))
+    write_atomic(dest, head + "".join(new))
     return [re.search(r'(?m)^id\s*=\s*"([^"]+)"', b).group(1) for b in new]

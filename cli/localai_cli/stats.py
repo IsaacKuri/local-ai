@@ -14,7 +14,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .config import is_wsl
+from .config import is_wsl, mem_gib
 from .server import _bind_to_parent
 
 HISTORY = 180  # samples kept per series (1 per second -> 3 minutes)
@@ -307,6 +307,19 @@ def _weighted(pairs) -> float | None:
     return sum(v * n for v, n in pairs) / tot if tot else None
 
 
+def scrape(st) -> dict[str, float] | None:
+    """The engine's metrics under our names (engine.toml [metrics]); None when it has none or doesn't answer."""
+    names = st.engine.metric_names if st.engine else {}
+    if not names or not st.port:
+        return None
+    try:
+        with urllib.request.urlopen(f"http://{st.host}:{st.port}{st.engine.metrics_path}", timeout=2) as r:
+            raw = parse_prometheus(r.read().decode())
+    except Exception:       # busy or gone: the caller tries again
+        return None
+    return {k: raw.get(v, 0.0) for k, v in names.items()}
+
+
 class StatsCollector:
     """Background thread sampling once a second."""
 
@@ -395,12 +408,8 @@ class StatsCollector:
         st = self.manager.state
         s = Snapshot(t=time.time())
         # ---- host memory
-        mi = {}
-        for line in Path("/proc/meminfo").read_text().splitlines():
-            k, v = line.split(":", 1)
-            mi[k] = int(v.split()[0]) * 1024
-        s.ram_total_gib = mi["MemTotal"] / 2**30
-        s.ram_used_gib = (mi["MemTotal"] - mi["MemAvailable"]) / 2**30
+        available, s.ram_total_gib = mem_gib()
+        s.ram_used_gib = s.ram_total_gib - available
         # ---- server process
         if st.pid:
             try:

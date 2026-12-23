@@ -44,6 +44,16 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
   `--ram-max` still work. Their `--json` output has a new shape.
 
 ### Fixed
+- **An open UI no longer undoes settings changed from the command line**, or the other way round: each saves only what it changed.
+- Settings given for one run (`--set`, or the smaller context offered when memory is short) stay when the model is
+  unloaded and loaded again. Before, the reload silently used the saved profile.
+- `engine install` without `--yes` shows the release notes again, not just the word "upgrade".
+- `--headless --set NAME` without a value, or `--set` without a profile, is an error instead of being ignored.
+- **An engine that dies in the middle of a reply** is reported to the client as an error, in every API. With xe-serve
+  the reply used to look finished. The next request loads the model again, also when it arrives at once.
+- Ollama's `raw` and `suffix` are refused before a model is loaded when its engine can't do them.
+- `engine.sh start` keeps settings that contain spaces. `stop` and `uninstall` of an engine leave a server alone that
+  the UI manages, and uninstall then removes nothing.
 - **A model damaged in GPU memory is noticed and restarted.** Under WSL2, another program filling the card (a Blender
   render, a game) can damage the loaded model. It then generated tokens without any text and clients waited forever.
   The provider now ends such a reply with an error and starts the engine fresh. The Mistral 5 Nano presets leave 7 GB

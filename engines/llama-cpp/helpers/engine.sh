@@ -46,6 +46,7 @@ MODULE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$MODULE_DIR/../.." && pwd)"
 # shellcheck source=../../../lib/common.sh
 source "$REPO_ROOT/lib/common.sh"
+source "$SCRIPT_DIR/oneapi.sh"
 SESSION="${SESSION:-ik-llama-cpp}"   # tmux session used by start/stop
 LOG_DIR="${LOG_DIR:-$MODULE_DIR/logs}"
 
@@ -126,7 +127,7 @@ mmproj_file() {   # Qwen4: own folder, deleted with the model
 vision_on() { [[ "$VISION" != 0 && -n "$(mmproj_file)" && -f "$(mmproj_file)" ]]; }
 
 load_oneapi() {
-  [[ -f "$IK_ONEAPI_DIR/setvars.sh" ]] || die "oneAPI not installed (dependency 'oneapi': ik-local-ai-cli -> Engines -> llama-cpp)"
+  [[ -f "$IK_ONEAPI_DIR/setvars.sh" ]] || die "oneAPI not installed (dependency 'oneapi': ik-local-ai-cli -> Engine settings -> llama-cpp)"
   # Use the newest versions that can build, for builds and runs alike; MKL of the compiler's release
   # when there is one. `latest` may point at a runtime-only version. ONEAPI_VER=2026.2 forces one.
   local cfg cc mkl dnn sv=(--force)
@@ -297,7 +298,7 @@ cmd_install() {
   fi
   if [[ "$BACKEND" == sycl ]]; then
     load_oneapi
-    command -v icpx >/dev/null || die "no oneAPI compiler (icpx) found, only its runtime. Install it: Engines -> llama-cpp -> Dependencies, or: sudo apt install intel-oneapi-compiler-dpcpp-cpp"
+    command -v icpx >/dev/null || die "no oneAPI compiler (icpx) found, only its runtime. Install it: Engine settings -> llama-cpp -> Dependencies, or: sudo apt install intel-oneapi-compiler-dpcpp-cpp"
     log "Compiler: $(icpx --version 2>/dev/null | head -n 1)"
   fi
   ik_git_checkout https://github.com/ggml-org/llama.cpp "$LLAMA_DIR" "$ref"
@@ -357,7 +358,6 @@ cmd_install() {
   git -C "$LLAMA_DIR" describe --tags --always > "$BUILD_DIR/.ik-built"
   log "Built: $BUILD_DIR/bin"
 }
-cmd_build() { cmd_install "$@"; }   # old name
 
 cmd_version() {
   [[ -x "$BUILD_DIR/bin/llama-server" ]] || { echo "not installed" >&2; return 1; }
@@ -375,7 +375,7 @@ fetch() {  # fetch <repo-path> <dest>   (resumable)
 }
 
 cmd_download() {
-  qwen4_helper_model || die "this model is downloaded by the CLI from Hugging Face (Engines -> llama.cpp -> Models)"
+  qwen4_helper_model || die "this model is downloaded by the CLI from Hugging Face (Models & storage)"
   local main_shard table
   main_shard="$(model_file)"
   table="$MODEL_DIR/$QUANT/Qwen4-35B-A3B-$QUANT-00002-of-00002.gguf"
@@ -442,14 +442,14 @@ server_args() {
 cmd_args() { mapfile -t args < <(server_args); echo "$BUILD_DIR/bin/llama-server ${args[*]}"; }
 
 cmd_serve() {
-  [[ -f "$(model_file)" ]] || die "model missing: $(model_file) (download it from the CLI: Engines -> llama-cpp -> Models)"
+  [[ -f "$(model_file)" ]] || die "model missing: $(model_file) (download it from the CLI: Models & storage)"
   [[ -x "$BUILD_DIR/bin/llama-server" ]] || die "llama-server not installed in $BUILD_DIR; install the engine first"
   runtime_env
   # a system upgrade can remove libraries this build was linked with (a new oneAPI major release)
   if [[ "$BACKEND" == sycl ]]; then
     local gone
     gone="$(ldd "$BUILD_DIR/bin/llama-server" 2>/dev/null | awk '/not found/ {print $1}' | sort -u | tr '\n' ' ' || true)"
-    [[ -z "$gone" ]] || die "llama.cpp was built with libraries that are gone after a system upgrade: ${gone}- rebuild it: Engines -> llama-cpp -> Versions -> $(cmd_version)"
+    [[ -z "$gone" ]] || die "llama.cpp was built with libraries that are gone after a system upgrade: ${gone}- rebuild it: Engine settings -> llama-cpp -> Versions -> $(cmd_version)"
   fi
   mapfile -t args < <(server_args)
   log "backend=$BACKEND ${ONEAPI_DEVICE_SELECTOR:+ONEAPI_DEVICE_SELECTOR=$ONEAPI_DEVICE_SELECTOR}${CUDA_VISIBLE_DEVICES:+CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES}${HIP_VISIBLE_DEVICES:+HIP_VISIBLE_DEVICES=$HIP_VISIBLE_DEVICES}${GGML_VK_VISIBLE_DEVICES:+GGML_VK_VISIBLE_DEVICES=$GGML_VK_VISIBLE_DEVICES}  CTX=$CTX  PARALLEL=$PARALLEL  MTP=$MTP  vision=$(vision_on && echo on || echo off)"
@@ -463,16 +463,7 @@ cmd_serve() {
   exec "$BUILD_DIR/bin/llama-server" "${args[@]}" "$@"
 }
 
-cmd_start() {
-  [[ -n "$(gui_pids)" ]] && { gui_owned_note "$(gui_pids)"; exit 1; }
-  server_running && die "already running on port $PORT (./engine.sh status / stop)"
-  local vars; vars="$(env | grep -E '^(CTX|PARALLEL|BATCH|UBATCH|KV_TYPE|CPU_MOE|MTP|MTP_DEPTH|MTP_FILE|REASONING|SAMPLING|SPARSE_FA|QUANT|ENGRAM|VISION|MMPROJ|MMPROJ_FILE|MODEL_FILE|EXTRA_ARGS|MMPROJ_OFFLOAD|PORT|HOST|THREADS|MODEL_DIR|LLAMA_DIR|BUILD_DIR|BACKEND|INSTALL_METHOD|MODELS_DIR|GPU_VENDOR|GPU_ARCH|GPU_PCI|GPU_NAME)=' | sed 's/^/export /; s/$/;/' | tr '\n' ' ' || true)"
-  mkdir -p "$LOG_DIR"
-  tmux new-session -d -s "$SESSION" \
-    "$vars IK_ENGINE_LOGGED=1 \"$SCRIPT_DIR/engine.sh\" serve 2>&1 | tee \"$LOG_DIR/server.log\" | $(ik_engine_log_cmd server)"
-  log "Started in tmux session '$SESSION' -> http://$HOST:$PORT  (log: $LOG_DIR/server.log)"
-}
-
+cmd_start() { ik_start 'CTX|PARALLEL|BATCH|UBATCH|KV_TYPE|CPU_MOE|MTP|MTP_DEPTH|MTP_FILE|REASONING|SAMPLING|SPARSE_FA|QUANT|ENGRAM|VISION|MMPROJ|MMPROJ_FILE|MODEL_FILE|EXTRA_ARGS|MMPROJ_OFFLOAD|THREADS|MODEL_DIR|LLAMA_DIR|BUILD_DIR|BACKEND|INSTALL_METHOD'; }
 cmd_stop()    { stop_server; }
 cmd_status()  { status_server; }
 cmd_restart() { stop_server; sleep 1; cmd_start; }
@@ -495,7 +486,6 @@ cmd_info() {
     "INSTALL_METHOD=$INSTALL_METHOD" "MODEL_DIRS=$(qwen4_helper_model && echo "$MODEL_DIR" || dirname "$MODEL_FILE")" \
     "LOG_FILE=$LOG_DIR/server.log" "MODEL=$(qwen4_helper_model && echo "Qwen4-35B-A3B $QUANT" || basename "$MODEL_FILE")"
 }
-cmd_paths() { cmd_info; }   # old name
 
 cmd_env() { runtime_env; env | grep -E '^(ONEAPI_DEVICE_SELECTOR|SYCL_|ZES_|GGML_|CUDA_|HIP_)' | sort; }
 
@@ -544,7 +534,7 @@ else:
 print("ALL GOOD" if not bad else f"{bad} PROBLEM(S)"); sys.exit(1 if bad else 0)
 PY
       ;;
-    *) die "usage: $0 models [list|verify]  (download/delete: ik-local-ai-cli -> Engines)" ;;
+    *) die "usage: $0 models [list|verify]  (download/delete: ik-local-ai-cli -> Models & storage)" ;;
   esac
 }
 
@@ -553,31 +543,15 @@ cmd_uninstall() {
   echo "  - stops the server (tmux '$SESSION' / port $PORT)"
   echo "  - deletes the llama.cpp checkout + builds: $LLAMA_DIR"
   echo "  - deletes logs: $LOG_DIR"
-  echo "Models stay in $(ik_models_dir) (delete them from the CLI: Engines -> llama-cpp -> Models)."
+  echo "Models stay in $(ik_models_dir) (delete them from the CLI: Models & storage)."
   echo "System packages (oneAPI, GPU runtime) stay; remove them from the CLI's dependency list."
   confirm "Continue?" || die "aborted"
-  stop_server || true
+  stop_server || die "nothing was removed: the server is still running"
   safe_rm "$LLAMA_DIR"
   [[ "$BUILD_DIR" != "$LLAMA_DIR"/* ]] && safe_rm "$BUILD_DIR"
   safe_rm "$LOG_DIR"
   log "llama.cpp uninstalled."
 }
 
-# -y / --yes anywhere on the command line answers every confirmation
-_args=()
-for a in "$@"; do
-  # shellcheck disable=SC2034  # YES is read by confirm() in lib/common.sh
-  case "$a" in -y|--yes) YES=1 ;; *) _args+=("$a") ;; esac
-done
-set -- "${_args[@]}"
-case "${1:-}" in
-  install|build|version|info|check|args|download|serve|start|stop|restart|status|bench|env|paths|models|uninstall)
-     c="$1"; shift
-     case "$c" in
-       install)   ik_log_on_exit install llama-cpp "${1:-latest}" ;;
-       uninstall) ik_log_on_exit uninstall llama-cpp "$LLAMA_DIR" ;;
-       download)          ik_log_on_exit download llama-cpp "${MODEL_FILE:-Qwen4-35B-A3B $QUANT}" ;;
-     esac
-     "cmd_$c" "$@" ;;
-  *) sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
-esac
+ik_main llama-cpp "install version info check args download serve start stop restart status bench env models uninstall" \
+  "$LLAMA_DIR" "${MODEL_FILE:-Qwen4-35B-A3B $QUANT}" "$@"
