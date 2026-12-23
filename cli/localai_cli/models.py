@@ -155,6 +155,8 @@ def download(ctx: Context, eng: Engine, m: ModelManifest, job: Job) -> str | Non
     for repo, dest, path, size, _, rev in files:
         job.log(f"{repo}/{path}{'@' + rev if rev != 'main' else ''}  ({size / 2**30:.2f} GiB)")
         _fetch(job, f"{HF}/{repo}/resolve/{urllib.parse.quote(rev, safe='')}/{path}", md / dest / path, size)
+    if eng.setup_prepare and job.run_cmd([str(eng.helper), "prepare"], ctx.env_for(eng, _preset_like(m)), cwd=eng.dir):
+        return f"downloaded, but {eng.name} can't use it yet: preparing the files failed (see the log)"
     _write_marker(m, md)
     job.log(f"Done: {len(files)} files in {', '.join(sorted({str(md / d) for _, d, _, _, _, _ in files}))}")
     return None

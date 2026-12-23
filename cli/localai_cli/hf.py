@@ -19,6 +19,7 @@ from .config import CACHE_DIR
 API = "https://huggingface.co/api"
 UA = {"User-Agent": "ik-local-ai-cli"}
 CACHE_TTL = 3600
+KINDS = {"exl3": "EXL3", "gguf": "GGUF", "lora": "LoRA", "safetensors": "safetensors"}   # tags worth showing
 SHARD_RE = re.compile(r"^(?P<base>.+)-(?P<i>\d{5})-of-(?P<n>\d{5})\.gguf$")
 # quantization names as publishers write them: Q4_K_M, UD-Q4_K_XL, IQ4_XS, MXFP4, BF16, F16, Q8_0, TQ1_0 ...
 QUANT_RE = re.compile(r"(?:^|[-_.])((?:UD-)?(?:I?Q\d[\w]*|TQ\d[\w]*|MXFP\d[\w]*|NVFP\d[\w]*|BF16|F16|F32))$", re.I)
@@ -33,6 +34,7 @@ class RepoHit:
     likes: int = 0
     updated: str = ""
     pipeline: str = ""
+    kind: str = ""                        # KINDS found in its tags
 
 
 @dataclass
@@ -88,14 +90,23 @@ def _key(*parts: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", "__".join(parts))[:180]
 
 
-def search(query: str, limit: int = 20, gguf: bool = True) -> list[RepoHit]:
-    """Repos matching `query`, most downloaded first (GGUF repos only by default)."""
-    q = {"search": query, "sort": "downloads", "direction": "-1", "limit": str(limit)}
-    if gguf:
-        q["filter"] = "gguf"
-    data = _get(f"{API}/models?{urllib.parse.urlencode(q)}", _key("search", query, str(limit), str(gguf)))
-    return [RepoHit(d["id"], int(d.get("downloads", 0) or 0), int(d.get("likes", 0) or 0),
-                    str(d.get("lastModified", ""))[:10], str(d.get("pipeline_tag", "") or "")) for d in data]
+def search(query: str, limit: int = 20, tags: list[str] | None = None) -> list[RepoHit]:
+    """Repos matching `query`, most downloaded first: those with the first tag, then with the next ("" = any)."""
+    hits: dict[str, RepoHit] = {}
+    for tag in tags or ["gguf"]:
+        q = {"search": query, "sort": "downloads", "direction": "-1", "limit": str(limit)} | ({"filter": tag} if tag else {})
+        for d in _get(f"{API}/models?{urllib.parse.urlencode(q)}", _key("search2", query, str(limit), tag)):
+            have = {str(t).lower() for t in d.get("tags", [])}
+            hits.setdefault(d["id"], RepoHit(d["id"], int(d.get("downloads", 0) or 0), int(d.get("likes", 0) or 0),
+                                             str(d.get("lastModified", ""))[:10], str(d.get("pipeline_tag", "") or ""),
+                                             " ".join(label for t, label in KINDS.items() if t in have)))
+    return list(hits.values())
+
+
+def repo_id(text: str) -> str:
+    """owner/name from an id or a Hugging Face link; "" when it is neither."""
+    m = re.fullmatch(r"(?:https?://)?(?:huggingface\.co/|hf\.co/)?([\w.-]+/[\w.-]+)(?:/(?:tree|blob|resolve)/.*)?/?", text.strip())
+    return m.group(1) if m else ""
 
 
 def branches(repo: str) -> list[str]:

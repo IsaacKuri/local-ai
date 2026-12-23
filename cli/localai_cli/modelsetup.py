@@ -1,7 +1,8 @@
 """Guided model setup, shared by the UI (setup_ui.py) and the agent CLI (setup_cli.py).
 
   1. engine     engine.toml [setup] models: "catalog" (only what the build lists: catalog.py),
-                "gguf" (any GGUF on Hugging Face: hf.py) or "manifests" (curated ones only)
+                "gguf" (any GGUF on Hugging Face: hf.py) or "manifests" (curated ones only);
+                repos = true: the engine's helper also reads Hugging Face repositories
   2. model      a candidate per quantization, with its fit on the selected GPU (recommend.evaluate)
   3. options    companion files: n-gram/engram tables, vision projector, MTP drafter
   4. add        writes ~/.config/ik-local-ai/models/<engine>/<id>.toml (same format as curated ones)
@@ -188,7 +189,7 @@ def _fit(eng: Engine, info: modelinfo.ArchInfo | None, file_gib: float, host_gib
     return fd
 
 
-def from_catalog(eng: Engine, e: dict) -> Candidate:
+def from_catalog(eng: Engine, e: dict, origin: str = "catalog") -> Candidate:
     fit = e.get("fit") or {}
     srcs = _sources(e.get("sources", []))
     gpu = float(fit.get("file_gib", 0) or sum(float(s.get("size_gib", 0)) for s in e.get("sources", [])))
@@ -206,7 +207,7 @@ def from_catalog(eng: Engine, e: dict) -> Candidate:
         modelinfo.config_remote(first.repo, first.revision or "main"))) if first else None
     caps = [str(x) for x in e.get("capabilities", [])]
     c = Candidate(engine=eng.id, id=str(e["id"]), name=str(e.get("name", e["id"])), family=str(e.get("family", "")),
-                  quant=str(e.get("quant", "")), origin="catalog", description=str(e.get("description", "")),
+                  quant=str(e.get("quant", "")), origin=origin, description=str(e.get("description", "")),
                   params=str(e.get("params", "")), format=str(e.get("format", "")),
                   publisher=str(e.get("publisher", first.repo.split("/")[0] if first else "")),
                   license=str(e.get("license", "")), badge=str(e.get("badge", "")), sources=srcs,
@@ -271,6 +272,39 @@ def repo_info(repo: hf.GgufRepo) -> modelinfo.ArchInfo | None:
 def gguf_candidates(ctx: Context, eng: Engine, repo: hf.GgufRepo) -> list[Candidate]:
     info = repo_info(repo)
     return [from_gguf(ctx, eng, repo, q, info) for q in repo.quants]
+
+
+class PickBranch(ValueError):
+    """The repository keeps each size on its own branch: one of them has to be named."""
+
+    def __init__(self, repo: str, branches: list[dict]) -> None:
+        self.branches = branches
+        super().__init__(f"{repo} keeps each size on its own branch: " + ", ".join(f"{b['name']} ({b['size_gib']} GiB)" for b in branches))
+
+
+def repo_candidates(ctx: Context, eng: Engine, repo: str, revision: str = "main") -> list[Candidate]:
+    """What the engine can run from a Hugging Face repository. ValueError says why nothing."""
+    if eng.setup_models == "gguf":
+        found = gguf_candidates(ctx, eng, hf.gguf_repo(repo, revision))
+        if not found:
+            raise ValueError(f"{repo} has no GGUF files")
+        return found
+    if not eng.setup_repos:
+        raise ValueError(f"{eng.name} doesn't take models from Hugging Face repositories")
+    r = eng.run(["repo", repo, revision], ctx.env_for(eng), timeout=300)
+    try:
+        d = json.loads(r.stdout)
+    except ValueError:
+        raise ValueError(f"{eng.name} could not read {repo}: {(r.stderr or r.stdout).strip()[-300:]}") from None
+    if d.get("error"):
+        raise ValueError(f"{repo}: {d['error']}")
+    if d.get("branches"):
+        raise PickBranch(repo, d["branches"])
+    out = []
+    for e in d.get("models", []):
+        known = eng.models.get(str(e["id"]))
+        out.append(from_catalog(eng, {**e, "id": f"{e['id']}-hf"} if known and known.origin == "repo" else e, "huggingface"))
+    return out
 
 
 def from_gguf(ctx: Context, eng: Engine, repo: hf.GgufRepo, q: hf.GgufQuant,
@@ -362,7 +396,7 @@ def manifest_text(c: Candidate, picks: dict[str, str] | None = None) -> str:
         if s.exclude:
             lines.append(f"exclude = {_tv(s.exclude)}")
         if s.size_gib:
-            lines.append(f"size_gib = {_tv(round(s.size_gib, 2))}")
+            lines.append(f"size_gib = {_tv(round(s.size_gib, 3))}")
     if env:
         lines += ["", "[env]"] + [f"{_tk(k)} = {_tv(v)}" for k, v in env.items()]
     if c.defaults:
@@ -396,9 +430,10 @@ MIN_WEIGHTS = 50 << 20   # a weights file smaller than this is a calibration tra
 
 
 def _remote(s: ModelSource, revision: str) -> tuple[float, bool]:
+    least = min(MIN_WEIGHTS, s.size_gib * 2**30 / 2) if s.size_gib else MIN_WEIGHTS       # a LoRA can be small
     files = [f for f in hf.tree(s.repo, revision or "main") if s.wants(f["path"])]
     size = sum(int(f.get("size", 0) or 0) for f in files)
-    weights = any(hf.WEIGHTS_RE.search(f["path"]) and int(f.get("size", 0) or 0) >= MIN_WEIGHTS for f in files)
+    weights = any(hf.WEIGHTS_RE.search(f["path"]) and int(f.get("size", 0) or 0) >= least for f in files)
     return size / 2**30, weights
 
 

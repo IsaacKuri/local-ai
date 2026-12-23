@@ -17,6 +17,13 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
 ## [Unreleased]
 
+### Added
+- **Custom models for xe-serve from Hugging Face.** Model setup → Search Hugging Face, or
+  `model search|files|add … --engine xe-serve`, takes a repository or its link and says whether xe-serve can run it, and
+  why not. Works for EXL3 and XeBit weights and for LoRAs made for Qwen4-35B-A3B, which run on the XeBit4.3 weights.
+  *LoRA strength* sets how much a LoRA changes the model.
+- `model search` shows the format of each repository; `--engine` searches for what that engine can run.
+
 ## [0.1.0-beta.4] - 2026-12-23
 
 ### Breaking

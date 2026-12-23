@@ -23,6 +23,8 @@
 #   bench            quick end-to-end speed test through the running server
 #   download         download the XeBit4.3 checkpoint + PLE table (resumable)
 #   catalog          the models this build lists for the selected card, as JSON (guided model setup)
+#   repo <id> [rev]  what it can run from a Hugging Face repository, as JSON (guided model setup)
+#   prepare          convert what needs converting after a download (a LoRA, DeepSeek's Engram hash data)
 #   models [list]    model files, sizes, free disk space
 #   models verify    check every file against Hugging Face (size + sha256)
 #   uninstall        stop the server and delete the xe-serve checkout/build,
@@ -87,6 +89,9 @@ ENGRAM_DIR="${ENGRAM_DIR:-}"       # folder with the official checkpoint's Engra
 VRAM_RESERVE_MB="${VRAM_RESERVE_MB:-}"   # least VRAM a preset leaves free; a larger Headroom wins. xe-serve doesn't see what other
                                    # programs use, and under WSL Windows then moves its memory to RAM: 6x slower [ref: m-xe-b60-nano]
 HOT_PROFILE="${HOT_PROFILE:-}"     # file that remembers the most used experts, for a warm restart
+LORA="${LORA:-}"                   # Qwen4: a LoRA as published (GGUF adapter or PEFT folder) ...
+LORA_DIR="${LORA_DIR:-}"           # ... and the folder for the form xe-serve loads (lora.py)
+LORA_SCALE="${LORA_SCALE:-}"       # its strength; empty = 1, 0 = the original model
 VISION="${VISION:-1}"              # 0 = --no-vision (frees the vision tower's VRAM); 1 = engine default (on when the checkpoint has one)
 REASONING="${REASONING:-on}"       # off = --no-think (no reasoning unless a request asks); on = engine default
 EXTRA_ARGS="${EXTRA_ARGS:-}"       # anything else, passed through verbatim
@@ -240,6 +245,7 @@ server_args() {
     a+=(--moe-host-gb "$gb")
   fi
   [[ -n "$ENGRAM_DIR" ]] && a+=(--engram-dir "$ENGRAM_DIR")
+  [[ -n "$LORA_DIR" ]] && a+=(--lora "$LORA_DIR" --lora-scale "${LORA_SCALE:-1}")
   if [[ -n "$HOT_PROFILE" ]]; then     # its size depends on drafting; xe-serve refuses to start on the wrong one
     [[ "$DSPARK" == 0 ]] && HOT_PROFILE="${HOT_PROFILE%.xeh1}-nodraft.xeh1"
     a+=(--moe-hot-profile "$HOT_PROFILE")
@@ -259,15 +265,25 @@ server_args() {
   printf '%s\n' "${a[@]}"
 }
 
+cmd_repo() { python3 "$SCRIPT_DIR/repo.py" "${1:?usage: $0 repo <owner/name> [revision]}" "${2:-main}" "$XS_DIR"; }
+
+cmd_prepare() {
+  if [[ -n "$ENGRAM_DIR" && ! -f "$MODEL_DIR/engram_meta.safetensors" ]]; then
+    log "Preparing the Engram hash data (once)"
+    "$SCRIPT_DIR/engram-meta.sh" "$MODEL_DIR" "$ENGRAM_DIR" || die "could not prepare the Engram hash data"
+  fi
+  if [[ -n "$LORA_DIR" && ! -f "$LORA_DIR/adapter_model.safetensors" ]]; then
+    log "Converting the LoRA for xe-serve (once)"
+    python3 "$SCRIPT_DIR/lora.py" "$LORA" "$LORA_DIR" || die "could not convert the LoRA"
+  fi
+}
+
 cmd_serve() {
   [[ -f "$MODEL_DIR/config.json" ]] || die "model missing: $MODEL_DIR (download it from the CLI: Models & storage)"
   if is_qwen4; then
     [[ -f "$PLE_DIR/$PLE_FILE" ]] || die "PLE table missing: $PLE_DIR/$PLE_FILE (download the model from the CLI)"
   fi
-  if [[ -n "$ENGRAM_DIR" && ! -f "$MODEL_DIR/engram_meta.safetensors" ]]; then
-    log "Preparing the Engram hash data (once)"
-    "$SCRIPT_DIR/engram-meta.sh" "$MODEL_DIR" "$ENGRAM_DIR" || die "could not prepare the Engram hash data"
-  fi
+  cmd_prepare
   [[ -n "$HOT_PROFILE" ]] && mkdir -p "$(dirname "$HOT_PROFILE")"
   local bin; bin="$(find_bin)"
   mapfile -t args < <(server_args)
@@ -277,7 +293,7 @@ cmd_serve() {
 
 cmd_args() { echo "$(find_bin) $(server_args | tr '\n' ' ')"; }
 
-cmd_start() { ik_start 'TIER|MODEL_DIR|PLE_DIR|PLE_FILE|MAX_SEQ|MAX_CONCURRENT|MTP_K|PREFILL_SLICE|KV_QUANT|KV_DTYPE|SUFFIX_DRAFT|DSPARK|DFLASH|DFLASH_K|MOE_HOST_GB|VRAM_RESERVE_MB|ENGRAM_DIR|HOT_PROFILE|VISION|REASONING|MAX_ALLOC_MB|EXTRA_ARGS|XS_DIR|XS_BIN|DEVICE'; }
+cmd_start() { ik_start 'TIER|MODEL_DIR|PLE_DIR|PLE_FILE|MAX_SEQ|MAX_CONCURRENT|MTP_K|PREFILL_SLICE|KV_QUANT|KV_DTYPE|SUFFIX_DRAFT|DSPARK|DFLASH|DFLASH_K|MOE_HOST_GB|VRAM_RESERVE_MB|ENGRAM_DIR|HOT_PROFILE|LORA|LORA_DIR|LORA_SCALE|VISION|REASONING|MAX_ALLOC_MB|EXTRA_ARGS|XS_DIR|XS_BIN|DEVICE'; }
 cmd_stop()    { stop_server; }
 cmd_status()  { status_server; }
 cmd_restart() { stop_server; sleep 1; cmd_start; }
@@ -360,5 +376,5 @@ cmd_uninstall() {
   log "xe-serve uninstalled."
 }
 
-ik_main xe-serve "install activate version info download check serve args start stop restart status bench models uninstall catalog" \
+ik_main xe-serve "install activate version info download check serve args start stop restart status bench models uninstall catalog repo prepare" \
   "$XS_DIR" "${MODEL_DIR:-$TIER}" "$@"

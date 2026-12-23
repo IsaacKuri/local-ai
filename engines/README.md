@@ -101,6 +101,8 @@ The CLI calls the helper with this environment:
 | `serve` | Run the server in the foreground on `HOST:PORT`, `exec`'d so signals reach it. |
 | `uninstall [-y]` | Delete the source, build and logs. Never models or system packages. |
 | `start` `stop` `status` `check` `bench` `download` `models verify` | Optional, for standalone use and `method = "helper"` models. |
+| `repo <owner/name> <revision>` | Engines with `[setup] repos = true`: print what the engine can run from a Hugging Face repository as JSON (*Repositories* below). Reads headers, never weights. |
+| `prepare` | Engines with `[setup] prepare = true`: runs after a model's download with the model's env. Converts what the engine can't load as published; does nothing when there is nothing to do. Non-zero exit: the download counts as failed. |
 | `catalog` | Engines with `[setup] models = "catalog"`: print the installed build's model list as JSON (format below). Loopback only; leaves nothing running. |
 
 The helpers also read `~/.config/ik-local-ai/{config,gpus}.toml` through
@@ -299,6 +301,9 @@ How an engine finds models and which settings the setup offers (steps for people
 [setup]
 models  = "gguf"          # gguf: any GGUF on Hugging Face · catalog: the build's own list · manifests: curated only
 catalog = "catalog.json"  # models = "catalog": the shipped list (helper `catalog` refreshes it)
+repos   = true            # also takes Hugging Face repositories: the helper's `repo` says what runs
+search  = ["exl3", ""]    # Hugging Face tags to search for, best first ("" = any; default "gguf")
+prepare = true            # run the helper's `prepare` after a download
 
 [setup.model_env]         # models = "gguf": env var that receives each downloaded file
 model  = "MODEL_FILE"
@@ -345,6 +350,20 @@ affects = "context"       # context | slots | kv | offload: what the memory esti
 `fit.vram_gib` at `fit.at_context` is the engine's own number; with the KV estimate from the
 model's `config.json` it gives the overhead. `options` are files the user chooses between (an
 n-gram/engram table size); each choice adds its sources, env and memory. Paths use `{models}`.
+
+### Repositories
+
+`engine.sh repo <owner/name> <revision>` prints one of:
+
+```json
+{"models": [{"id": "…", "name": "…", "quant": "…", "sources": […], "env": {…}, "fit": {"file_gib": 15.3}, "notes": ["…"]}]}
+{"branches": [{"name": "4.00bpw", "size_gib": 7.8}]}
+{"error": "it holds GGUF files, which this engine can't read"}
+```
+
+`models` entries have the format of the catalog; `notes` are shown before anything is downloaded. `branches`: the
+repository keeps each size on its own branch, and the user picks one. `error` is shown to the user after the
+repository's name, so say what to do instead.
 
 ## xe-serve: models other than Qwen4
 

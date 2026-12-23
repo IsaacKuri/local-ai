@@ -25,9 +25,24 @@ from .views import MenuPane
 
 MODE_TEXT = {
     "catalog": "runs the checkpoints its build lists (its own catalog), plus the curated ones",
+    "repos": "runs the checkpoints its build lists, and versions of them you find on Hugging Face",
     "gguf": "runs any GGUF: search Hugging Face, or pick a curated model",
     "manifests": "runs its curated models",
 }
+
+
+def _mode_text(e: Engine) -> str:
+    return MODE_TEXT.get("repos" if e.setup_repos else e.setup_models, e.setup_models)
+
+
+def _search_help(e: Engine) -> str:
+    if e.setup_models == "gguf":
+        return ("Type a name (gemma-4-E4B, qwen3, gpt-oss…). Repos come most-downloaded first; each\n"
+                "quantization is checked against this GPU before you pick it. Companion files are\n"
+                "offered as options: mmproj-*.gguf (vision), mtp-*.gguf (MTP drafter).")
+    return (f"Type a name, or paste a repository (owner/name or its link). {e.name} doesn't run every\n"
+            f"format: matching ones come first, and it checks a repository before you can add it.\n"
+            "If it can't run one, you are told why.")
 
 
 def _fit_line(r: rec.QuantResult | None, base: float) -> Text:
@@ -62,8 +77,7 @@ class SetupMixin:
         from textual.widgets.option_list import Option
         added = [(e, m) for e in self.ctx.engines.values() for m in e.models.values() if m.origin == "user"]
         opts = [Option(Text("✚ Set up a model (guided)…", style="bold green"), id="setup:wizard")]
-        gguf = [e for e in self.ctx.engines.values() if e.setup_models == "gguf" and not e.scaffold]
-        for e in gguf:
+        for e in [e for e in self.ctx.engines.values() if e.takes_repos and not e.scaffold]:
             opts.append(Option(f"⌕ Search Hugging Face ({e.name})…", id=f"setup:search:{e.id}"))
         opts.append(None)
         opts.append(Option(Text(f"Models you added ({len(added)})", style="bold"), id="setup:hdr", disabled=True))
@@ -92,16 +106,15 @@ class SetupMixin:
             for e in self.ctx.engines.values():
                 if not e.scaffold:
                     t.append(f"\n\n{e.name}", style="bold")
-                    t.append(f" — {MODE_TEXT.get(e.setup_models, e.setup_models)}", style="dim")
+                    t.append(f" — {_mode_text(e)}", style="dim")
                     c = cat.load(e) if e.setup_models == "catalog" else None
                     if c:
                         t.append(f"\n  catalog: {len(c.models)} models from {c.engine_version} "
                                  f"({'your build' if c.live else 'shipped list'}, {c.generated})", style="dim")
         elif oid.startswith("setup:search:"):
-            t.append("Search Hugging Face for GGUF models\n\n", style="bold")
-            t.append("Type a name (gemma-4-E4B, qwen3, gpt-oss…). Repos come most-downloaded first; each\n"
-                     "quantization is checked against this GPU before you pick it. Companion files are\n"
-                     "offered as options: mmproj-*.gguf (vision), mtp-*.gguf (MTP drafter).")
+            e = self.ctx.engines[oid.split(":", 2)[2]]
+            t.append(f"Search Hugging Face for {e.name}\n\n", style="bold")
+            t.append(_search_help(e))
         elif oid.startswith("setup:m:"):
             _, _, eid, mid = oid.split(":", 3)
             e = self.ctx.engines.get(eid)
@@ -172,7 +185,7 @@ class SetupMixin:
             e = self.ctx.engines[eid]
             s = e.support_for(self.ctx.gpu)
             t = Text.assemble((f"{e.name}\n", "bold"), (e.summary + "\n\n", ""),
-                              (f"Models: {MODE_TEXT.get(e.setup_models, e.setup_models)}\n", ""),
+                              (f"Models: {_mode_text(e)}\n", ""),
                               (f"On this GPU: {s.status}. {s.notes}\n", "dim"))
             t.append(f"Settings it offers: {', '.join(p.label for p in e.setup_params) or 'context, slots'}\n", style="dim")
             info = self.engine_info.get(e.id)
@@ -207,7 +220,7 @@ class SetupMixin:
     def _setup_show_candidates(self, e: Engine, cands: list, fits: dict, title: str, offer_search: bool) -> None:
         by_id = {c.id: c for c in cands}
         items: list = []
-        if offer_search and e.setup_models == "gguf":
+        if offer_search and e.takes_repos:
             items.append(("search", Text("⌕ Search Hugging Face…", style="bold cyan"), False))
             items.append((None, Text(""), True))
         order = sorted(cands, key=lambda c: (c.origin not in ("added", "curated"), rec.FIT_RANK.get(
@@ -230,7 +243,7 @@ class SetupMixin:
 
         def detail(cid: str) -> Text:
             if cid == "search":
-                return Text("Find any GGUF model on Hugging Face and check each quantization against this GPU.")
+                return Text(_search_help(e))
             c = by_id[cid]
             r, base = fits[cid]
             t = Text.assemble((f"{c.name}\n", "bold"), (f"{c.description}\n\n" if c.description else "\n", "dim"))
@@ -256,14 +269,17 @@ class SetupMixin:
         self.push_screen(PickScreen(title, items, detail, hint="↑/↓ move · Enter pick · Esc back"), picked)
 
     def setup_search(self, e: Engine) -> None:
-        self.push_screen(InputScreen(f"Search Hugging Face — GGUF models for {e.name}",
-                                     "A model name: gemma-4-E4B, qwen3, gpt-oss, phi…", placeholder="model name"),
+        self.push_screen(InputScreen(f"Search Hugging Face — models for {e.name}", "A model name, or a repository: owner/name",
+                                     placeholder="model name or owner/name"),
                          lambda q: q and self._setup_search(e, q))
 
     @work(thread=True, group="setup")
     def _setup_search(self, e: Engine, query: str) -> None:
+        if repo := hf.repo_id(query):
+            self._setup_open_repo(e, repo)
+            return
         try:
-            hits = hf.search(query, 25)
+            hits = hf.search(query, 25, e.setup_search)
         except Exception as exc:
             self._on_ui(self.notify, f"Hugging Face search failed: {exc}", severity="error")
             return
@@ -271,32 +287,38 @@ class SetupMixin:
 
     def _setup_show_hits(self, e: Engine, query: str, hits: list) -> None:
         if not hits:
-            self.notify(f"No GGUF repos match '{query}'", severity="warning")
+            self.notify(f"No repositories match '{query}'", severity="warning")
             return
-        items = [(h.id, Text.assemble((h.id, "bold"), (f"   {h.downloads:,} downloads · {h.likes} likes", "dim")), False)
+        items = [(h.id, Text.assemble((h.id, "bold"), (f"   {h.kind}" if h.kind else "", "cyan"),
+                                      (f"   {h.downloads:,} downloads · {h.likes} likes", "dim")), False)
                  for h in hits]
 
         def detail(rid: str) -> Text:
             h = next(x for x in hits if x.id == rid)
             return Text(f"{h.id}\n{h.downloads:,} downloads · {h.likes} likes · updated {h.updated or '?'}\n"
-                        f"{h.pipeline or ''}\n\nEnter: list its quantizations and check them against this GPU.")
+                        f"{h.pipeline or ''}\n\nEnter: see what {e.name} can run from it, checked against this GPU.")
         self.push_screen(PickScreen(f"Hugging Face: {query}", items, detail),
                          lambda rid: rid and self._setup_open_repo(e, rid))
 
     @work(thread=True, group="setup")
-    def _setup_open_repo(self, e: Engine, repo_id: str) -> None:
-        self._on_ui(self.notify, f"Reading {repo_id} (file list and the model's header)…", timeout=4)
+    def _setup_open_repo(self, e: Engine, repo_id: str, revision: str = "main") -> None:
+        self._on_ui(self.notify, f"Reading {repo_id} (file list and headers)…", timeout=4)
         try:
-            repo = hf.gguf_repo(repo_id)
-            cands = ms.gguf_candidates(self.ctx, e, repo)
+            cands = ms.repo_candidates(self.ctx, e, repo_id, revision)
             fits = {c.id: (ms.evaluate(self.ctx, e, c), ms.base_gib(c)) for c in cands}
-        except Exception as exc:
-            self._on_ui(self.notify, f"Could not read {repo_id}: {exc}", severity="error")
+        except ms.PickBranch as exc:
+            self._on_ui(self._setup_pick_branch, e, repo_id, exc.branches)
             return
-        if not cands:
-            self._on_ui(self.notify, f"{repo_id} has no GGUF quantizations", severity="warning")
+        except Exception as exc:
+            self._on_ui(self.push_screen, ConfirmScreen(f"{e.name} can't run this", str(exc), [("ok", "Close", "bold")]))
             return
         self._on_ui(self._setup_show_candidates, e, cands, fits, f"{repo_id} — 3. Quantization", False)
+
+    def _setup_pick_branch(self, e: Engine, repo_id: str, branches: list[dict]) -> None:
+        items = [(b["name"], Text.assemble((b["name"], "bold"), (f"   {b['size_gib']} GiB", "dim")), False) for b in branches]
+        self.push_screen(PickScreen(f"{repo_id} — size (branch)", items,
+                                    lambda b: Text(f"{b}\n\nThis repository keeps each size on its own branch.\nEnter: check it for {e.name}.")),
+                         lambda b: b and self._setup_open_repo(e, repo_id, b))
 
     # --------------------------------------------------------- 3. options --
     def setup_options(self, e: Engine, c: ms.Candidate, picks: dict[str, str]) -> None:

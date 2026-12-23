@@ -3,9 +3,9 @@
   ik-local-ai-cli model guide                         the steps, for people and agents
   ik-local-ai-cli model engines                       engines and how each one finds models
   ik-local-ai-cli model list ENGINE                   models it can set up, with their fit here
-  ik-local-ai-cli model search QUERY                  GGUF repos on Hugging Face (gguf engines)
-  ik-local-ai-cli model files REPO                    a repo's quantizations, options and fit
-  ik-local-ai-cli model add ENGINE ID|REPO:QUANT      add a model (manifest) [--option k=v] [--download]
+  ik-local-ai-cli model search QUERY [--engine E]     repos on Hugging Face (default: GGUF)
+  ik-local-ai-cli model files REPO [--engine E]       what the engine can run from a repo, options and fit
+  ik-local-ai-cli model add ENGINE ID|REPO[:QUANT]    add a model (manifest) [--option k=v] [--download]
   ik-local-ai-cli model download ENGINE MODEL         download it (resumable, size-checked)
   ik-local-ai-cli model check ENGINE [MODEL] [--fix]  do the sources hold the weights? (repairs branches)
   ik-local-ai-cli model params ENGINE MODEL           its settings, the safe defaults and the memory plan
@@ -45,6 +45,7 @@ GUIDE = """Guided model setup — the same steps as the UI (Model setup view). A
 
  1. Pick an engine:      ik-local-ai-cli model engines
       mode catalog   = the engine runs particular checkpoints: choose from `model list ENGINE`
+                       custom versions (repos: yes): `model search QUERY --engine E`, then `model files REPO --engine E`
       mode gguf      = any GGUF on Hugging Face: `model search QUERY`, then `model files REPO`
       mode manifests = curated models only: `model list ENGINE`
  2. Check the fit:       `model list ENGINE` / `model files REPO` show for each quantization
@@ -52,6 +53,7 @@ GUIDE = """Guided model setup — the same steps as the UI (Model setup view). A
       Options (n-gram/engram table, vision projector, MTP drafter) are listed with their choices.
  3. Add it:              ik-local-ai-cli model add ENGINE <id>              (catalog / curated)
                          ik-local-ai-cli model add llama-cpp <repo>:<QUANT>  (Hugging Face GGUF)
+                         ik-local-ai-cli model add xe-serve <repo>           (EXL3, XeBit or a Qwen4 LoRA)
       add --option <group>=<choice> to change an option, --download to download right away.
       add checks the files on Hugging Face first; `model check ENGINE [--fix]` audits every model.
  4. Download:            ik-local-ai-cli model download ENGINE <model-id>
@@ -111,22 +113,15 @@ def _cand_text(ctx: Context, eng: Engine, c: ms.Candidate) -> str:
     return "\n".join(lines)
 
 
-def _gguf_candidate(ctx: Context, eng: Engine, spec: str, revision: str = "main") -> ms.Candidate:
-    repo, _, quant = spec.partition(":")
-    r = hf.gguf_repo(repo, revision)
-    if not r.quants:
-        raise SystemExit(f"{repo}: no GGUF files")
-    q = next((x for x in r.quants if x.name.lower() == quant.lower()), None)
-    if not q:
-        raise SystemExit(f"{repo}: no quantization '{quant}' (have: {', '.join(x.name for x in r.quants)})")
-    return ms.from_gguf(ctx, eng, r, q)
-
-
 def _find(ctx: Context, eng: Engine, spec: str, revision: str = "main") -> ms.Candidate:
-    if ":" in spec and "/" in spec:
-        if eng.setup_models != "gguf":
-            raise SystemExit(f"{eng.name} doesn't take GGUFs from Hugging Face (mode {eng.setup_models})")
-        return _gguf_candidate(ctx, eng, spec, revision)
+    """An id from `model list`, or REPO[:QUANT] on Hugging Face."""
+    repo, _, quant = spec.removeprefix("https://").partition(":")
+    if repo := hf.repo_id(repo):
+        found = ms.repo_candidates(ctx, eng, repo, revision)
+        c = found[0] if len(found) == 1 and not quant else next((x for x in found if quant.lower() in (x.quant.lower(), x.id)), None)
+        if not c:
+            raise SystemExit(f"{repo}: " + (f"no '{quant}'" if quant else "name one, as REPO:QUANT") + f" (have: {', '.join(x.quant for x in found)})")
+        return c
     c = next((x for x in ms.candidates(ctx, eng) if x.id == spec), None)
     if not c:
         raise SystemExit(f"{eng.name}: no model '{spec}' (see: ik-local-ai-cli model list {eng.id})")
@@ -206,16 +201,17 @@ def run(argv: list[str]) -> int:
     cmd(mp, "engines", "engines and their setup mode")
     p = cmd(mp, "list", "models an engine can set up")
     p.add_argument("engine")
-    p = cmd(mp, "search", "search GGUF repos on Hugging Face")
+    p = cmd(mp, "search", "search Hugging Face")
     p.add_argument("query")
     p.add_argument("--limit", type=int, default=15)
-    p = cmd(mp, "files", "quantizations in a GGUF repo, with their fit")
+    p.add_argument("--engine", default="", help="what this engine can run (default: GGUF)")
+    p = cmd(mp, "files", "what an engine can run from a repo, with its fit")
     p.add_argument("repo")
     p.add_argument("--engine", default="")
     p.add_argument("--revision", default="main")
     p = cmd(mp, "add", "add a model")
     p.add_argument("engine")
-    p.add_argument("model", help="id from `model list`, or REPO:QUANT for a Hugging Face GGUF")
+    p.add_argument("model", help="id from `model list`, or REPO[:QUANT] on Hugging Face")
     p.add_argument("--option", action="append", metavar="GROUP=CHOICE")
     p.add_argument("--revision", default="main")
     p.add_argument("--download", action="store_true")
@@ -378,33 +374,35 @@ def _run(a) -> int:
         return 0
     ctx = Context()
     if a.cmd == "engines":
-        rows = [{"id": e.id, "name": e.name, "mode": e.setup_models, "support": e.support_for(ctx.gpu).status,
+        rows = [{"id": e.id, "name": e.name, "mode": e.setup_models, "repos": e.takes_repos, "support": e.support_for(ctx.gpu).status,
                  "models": len(e.models), "params": [p.id for p in e.setup_params]} for e in ctx.engines.values()
                 if not e.scaffold]
         cliutil.out(a, {"gpu": ctx.gpu.label if ctx.gpu else None, "engines": rows},
              f"GPU: {ctx.gpu.label if ctx.gpu else 'none'}\n" +
-             "\n".join(f"  {r['id']:<10} {r['mode']:<10} {r['support']:<13} {r['models']} models   "
+             "\n".join(f"  {r['id']:<10} {r['mode']:<10} {'repos: yes' if r['repos'] else 'repos: no':<11} {r['support']:<13} {r['models']} models   "
                        f"settings: {', '.join(r['params'])}" for r in rows))
         return 0
     if a.cmd == "search":
-        hits = hf.search(a.query, a.limit)
-        cliutil.out(a, [asdict(h) for h in hits], "\n".join(f"{h.id:<60} {h.downloads:>10,} downloads  {h.likes:>5} likes  {h.updated}"
+        hits = hf.search(a.query, a.limit, cliutil.engine(ctx, a.engine).setup_search if a.engine else None)
+        cliutil.out(a, [asdict(h) for h in hits], "\n".join(f"{h.id:<60} {h.kind:<16} {h.downloads:>10,} downloads  {h.likes:>5} likes  {h.updated}"
                                                      for h in hits) or "nothing found")
         return 0
     if a.cmd == "files":
         eng = cliutil.engine(ctx, a.engine or next(e.id for e in ctx.engines.values() if e.setup_models == "gguf"))
-        r = hf.gguf_repo(a.repo, a.revision)
-        cands = ms.gguf_candidates(ctx, eng, r)
-        cliutil.out(a, {"repo": r.id, "license": r.license, "base_model": r.base_model,
+        repo = hf.repo_id(a.repo) or a.repo
+        cands = ms.repo_candidates(ctx, eng, repo, a.revision)
+        base = hf.gguf_repo(repo, a.revision).base_model
+        cliutil.out(a, {"repo": repo, "license": cands[0].license, "base_model": base,
                  "quants": [_cand_dict(ctx, eng, c) for c in cands]},
-             f"{r.id}  (license {r.license or '?'}, base {r.base_model or '?'})\n" +
-             "\n".join(f"{a.repo}:{c.quant}\n" + _cand_text(ctx, eng, c) for c in cands))
+             f"{repo}  (license {cands[0].license or '?'}, base {base or '?'})\n" +
+             "\n".join(f"{repo}:{c.quant}\n" + _cand_text(ctx, eng, c) + "".join(f"\n    note: {n}" for n in c.notes if eng.setup_repos)
+                       for c in cands))
         return 0
     eng = cliutil.engine(ctx, a.engine)
     if a.cmd == "list":
         cs = ms.candidates(ctx, eng)
         cliutil.out(a, {"engine": eng.id, "mode": eng.setup_models, "models": [_cand_dict(ctx, eng, c) for c in cs]},
-             f"{eng.name} ({eng.setup_models})" + (": search Hugging Face with `model search`" if eng.setup_models == "gguf" else "")
+             f"{eng.name} ({eng.setup_models})" + (f": search Hugging Face with `model search --engine {eng.id}`" if eng.takes_repos else "")
              + "\n" + "\n".join(_cand_text(ctx, eng, c) for c in cs))
         return 0
     if a.cmd == "check":

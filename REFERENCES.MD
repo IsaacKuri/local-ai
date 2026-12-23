@@ -471,6 +471,25 @@ Qwen4-35B-A3B XeBit4.3 and Muse Glimmer 1.5 30B INT4 presets, xe-serve 0.17.1, A
   line in file: ./shared/source/command_stream/linear_stream.h", exit -6) during the first requests; the
   next start of the same preset worked.
 
+### m-xe-lora
+Qwen4-35B-A3B XeBit4.3 with a converted LoRA, xe-serve 0.19.0, Arc Pro B60 24 GB, WSL2 — 2026-12-23
+- LoRA: `SC117/Qwen4-35B-A3B-abliterated-UD-GGUF`, `Qwen4-35B-A3B-abliterated-P3-LoRA-r2-F16.gguf` (rank 2). Converted by
+  `engines/xe-serve/helpers/lora.py` to 52 edits: 26 of the MoE output, 26 of attention outputs. Largest relative
+  deviation from the published edit 3.2e-4 (all 256 experts of a layer checked for the directions, two of them and
+  the shared one against `Qwen/Qwen4-35B-A3B`).
+- Strength 0 gave the same replies as no LoRA on five prompts at temperature 0; strength 1 gave others.
+- One run each, 800 tokens, MTP depth 2, INT8 KV: 104.8 tok/s without the LoRA, 97.7 with it, 112.2 with it at
+  strength 0. Runs of one preset vary by several percent, so this only shows that the cost is small.
+- Tool call and a 12,194-token prompt worked. Not measured: how the edit behaves compared with the GGUF files.
+- The saved 128K profile of the same model, three 800-token stories: 91-96 tok/s; a word was found in a 33,633-token prompt.
+- `turboderp/Qwen4-35B-A3B-abliterated-exl3-3.65bpw`: with MTP from the checkpoint (depth 1 or 2, full or short draft
+  vocabulary) the engine stops at the first request ("Abort was called at 534 line in file:
+  ./shared/source/memory_manager/memory_manager.cpp"). Without MTP: works, 81-82 tok/s. With the drafter
+  `SergiioB/Qwen4-35B-A3B-PLE/qwen4_mtp_1207_xebit4.safetensors`: works, 103-107 tok/s at depth 2, 97-102 at
+  depth 3, the same replies on four short prompts (128K, INT8 KV, 800-token stories).
+- `turboderp/gemma-4-12B-it-exl3` (4.00bpw_mul1) loaded and answered once, then every request failed with
+  `Level Zero error 0x70000001 in sync`.
+
 ### m-lan-gateway
 Provider API keys and LAN gateway, WSL2 NAT mode on Windows 11 — 2026-12-18
 - Gateway on WSL 127.0.0.1:28749 (test port): without a key 401, with `Authorization: Bearer` 200,

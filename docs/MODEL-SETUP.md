@@ -19,6 +19,9 @@ ik-local-ai-cli model list xe-serve --json                   # 2a. catalog/curat
 ik-local-ai-cli model search "gemma-4-E4B" --json            # 2b. gguf engines: Hugging Face repos
 ik-local-ai-cli model files unsloth/gemma-4-E4B-it-GGUF --json   #   its quantizations, options and fit
 ik-local-ai-cli model add llama-cpp unsloth/gemma-4-E4B-it-GGUF:Q4_K_M --download   # 3+4. add + download
+ik-local-ai-cli model search "Qwen4 abliterated" --engine xe-serve --json   # 2c. a custom version for another engine
+ik-local-ai-cli model files <owner/name> --engine xe-serve --json   #   can it run? (exit 1 says why not)
+ik-local-ai-cli model add xe-serve <owner/name> --download   #   :QUANT when the repository has several
 ik-local-ai-cli model check xe-serve --json                  #    sources hold the weights? (--fix repairs added ones)
 ik-local-ai-cli model params llama-cpp gemma-4-e4b-it-q4_k_m --json    # 5. settings + safe defaults + memory
 ik-local-ai-cli model preset llama-cpp gemma-4-e4b-it-q4_k_m --name Chat --json   # 6. preset for this card
@@ -50,7 +53,7 @@ Rules for agents:
 | Mode | Meaning | Engines today |
 |---|---|---|
 | `gguf` | Any GGUF on Hugging Face, plus the curated manifests | llama.cpp |
-| `catalog` | Only the checkpoints its build supports: the build's own list, plus the curated manifests | xe-serve |
+| `catalog` | Only the checkpoints its build supports: the build's own list, plus the curated manifests | xe-serve (also takes repositories, below) |
 | `manifests` | The curated manifests only | Strata |
 
 ### 2. Model and quantization
@@ -62,6 +65,9 @@ Rules for agents:
   `ik-local-ai-cli model catalog xe-serve --refresh`, or Model setup → Refresh engine model lists.
 - **GGUF engines:** search Hugging Face (most downloaded first), open a repo, and every
   quantization (single files and `-00001-of-0000N` shard sets) is listed with its fit.
+- **Custom versions on Hugging Face** (engines with `repos: yes` in `model engines`): search, or give a
+  repository or its link. The engine's helper reads the file list and headers, no weights, and
+  answers with what it can run or why it can't. See *Custom models on xe-serve*.
 - **The fit** is the same as in Recommended: the weights plus the KV cache for the context must
   stay within 88 % of the card's VRAM; host-RAM tables must fit the RAM left for models. For a
   model without a curated manifest the KV cache per token is read from the model's own metadata
@@ -117,6 +123,29 @@ is generated like every other preset (`<model> · <context> · <quant> · <slots
 give becomes its purpose, and it shows up in Model profiles and in the provider's `/v1/models`.
 The same id replaces the preset (`--id`).
 
+## Custom models on xe-serve
+
+xe-serve reads its own weight formats, not GGUF. What the setup accepts from a repository:
+
+| In the repository | Result |
+|---|---|
+| EXL3 (`mul1`) or XeBit weights of Qwen4, Gemma-4, Muse Glimmer or Qwen3.5/3.8 | Runs as it is, when the build's own checker accepts it. `--revision` picks a branch when each size has its own. |
+| A LoRA for Qwen4-35B-A3B (GGUF adapter or PEFT) | Runs on the XeBit4.3 weights. Several fine-tunes share those weights and the n-gram table, so each one adds only its LoRA. |
+| GGUF weights without a LoRA, 16-bit weights, other quantizations | Refused, with the reason. GGUF runs on llama.cpp; for the others look for an EXL3 version. |
+
+Example: `SC117/Qwen4-35B-A3B-abliterated-UD-GGUF` holds GGUF weights and the LoRA they were made with.
+xe-serve runs the original model in XeBit4.3 with that LoRA. This is the same edit on another
+quantization, so replies are not word for word those of the GGUF files.
+
+- **Conversion:** xe-serve can't change single experts. "Abliterated" LoRAs make the same change in all 256 experts
+  of a layer, and `helpers/lora.py` turns that into one change of their sum. It checks every expert first and refuses
+  a LoRA where they differ. It runs once after the download (a few minutes at most) and reads about 160 MiB of
+  the original weights from Hugging Face.
+- **Strength:** the *LoRA strength* setting (`--set lora=0.6`) goes from 1, as published, to 0, the original model.
+- **MTP on Qwen4 EXL3 weights** uses xe-serve's separate drafter (0.43 GiB, downloaded with the model): the drafter
+  inside these checkpoints stops xe-serve 0.19.0 [ref: m-xe-lora].
+- **Accepted isn't tested:** the checker compares formats. The setup shows a note on models nobody has run here yet.
+
 ## Your files
 
 | Path | What |
@@ -145,6 +174,11 @@ engine source folders) and `gpus.toml` are machine-specific: they are restored o
 `--paths` (UI: "Restore everything"). Presets from the older `_custom.toml` files are merged into
 `profiles/`. Model weights aren't in the zip: download them again (the activity log and the
 manifests say exactly what you had).
+
+## For maintainers: engines that take repositories
+
+Set `[setup] repos = true` and implement `helpers/engine.sh repo <owner/name> <revision>`; the setup, the UI and the
+command line need nothing else. Format: `engines/README.md` → *Repositories*.
 
 ## For maintainers: catalogs ship with the builds
 

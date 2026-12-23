@@ -197,6 +197,8 @@ downloads per vendor; `strata/` drives an upstream CLI) and keep
   and `[[setup.param]]` for each setting). Catalog engines implement
   `helpers/engine.sh catalog` and refresh the shipped `catalog.json` with
   `tools/update-catalogs.sh` before a release.
+  Engines that can run models from Hugging Face repositories set
+  `repos = true` and implement `helpers/engine.sh repo`.
 - **Dependencies:** each one has `check`, `install` and `remove`, in
   `lib/deps.sh` when two engines share it. Install unversioned packages, so an
   `apt upgrade` moves everything together.

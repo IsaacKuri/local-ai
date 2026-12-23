@@ -501,6 +501,9 @@ class Engine:
     # guided model setup (engine.toml [setup]); see docs/MODEL-SETUP.md
     setup_models: str = "manifests"       # manifests | catalog (the build's own list) | gguf (any GGUF from Hugging Face)
     catalog_file: str = ""                # shipped list of the models the build supports (helper `catalog` refreshes it)
+    setup_repos: bool = False             # the helper's `repo` says what it can run from a Hugging Face repository
+    setup_search: list[str] = field(default_factory=lambda: ["gguf"])   # Hugging Face tags to search, best first ("" = any)
+    setup_prepare: bool = False           # run the helper's `prepare` after a download
     setup_params: list[SetupParam] = field(default_factory=list)
     model_env: dict[str, str] = field(default_factory=dict)   # [setup.model_env]: env var per downloaded file role
 
@@ -510,6 +513,11 @@ class Engine:
     patches: list[PatchSpec] = field(default_factory=list)   # [[patch]]: source patches per platform and GPU (patches.py)
     build_activate: bool = False          # the helper has `activate` (things outside the build that follow it)
     headroom_vram: str = "check"          # engine: keeps IK_VRAM_RESERVE_MB free itself; check: only checked before a load
+
+    @property
+    def takes_repos(self) -> bool:
+        """Models can be added straight from a Hugging Face repository."""
+        return self.setup_models == "gguf" or self.setup_repos
 
     # ---- source / build location
     def src_dir(self, cfg: UserConfig) -> Path:
@@ -767,6 +775,9 @@ def load_engines(warnings: list[str] | None = None) -> dict[str, Engine]:
                 headroom_vram=str(data.get("headroom", {}).get("vram", "check")),
                 setup_models=str(data.get("setup", {}).get("models", "manifests")),
                 catalog_file=str(data.get("setup", {}).get("catalog", "")),
+                setup_repos=bool(data.get("setup", {}).get("repos", False)),
+                setup_search=[str(x) for x in data.get("setup", {}).get("search", ["gguf"])],
+                setup_prepare=bool(data.get("setup", {}).get("prepare", False)),
                 setup_params=[_parse_param(x) for x in data.get("setup", {}).get("param", [])],
                 model_env={str(k): str(v) for k, v in data.get("setup", {}).get("model_env", {}).items()})
             warnings += [f"{eid}: patch '{p.id}' has no file {f}" for p in eng.patches for f in p.files if not (d / f).is_file()]

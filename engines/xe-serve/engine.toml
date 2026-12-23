@@ -79,6 +79,9 @@ max_buffer_note = "xe-serve 0.15 loses the GPU (Level Zero 0x70000001) on tokens
 [setup]
 models  = "catalog"
 catalog = "catalog.json"
+repos   = true                    # also takes Hugging Face repositories: helpers/repo.py decides what runs
+search  = ["exl3", ""]            # Hugging Face tags to look for, best first ("" = any)
+prepare = true                    # `engine.sh prepare` after a download
 [[setup.param]]
 id = "context"
 label = "Context (shared by all slots)"
@@ -112,6 +115,15 @@ min = 0
 max = 7
 default = "2"
 needs = "mtp"
+[[setup.param]]
+id = "lora"
+label = "LoRA strength"
+env = "LORA_SCALE"
+kind = "choice"
+choices = ["1", "0.8", "0.6", "0.4", "0.2", "0"]
+default = "1"
+needs = "lora"
+help = "How strongly the LoRA changes the model. 1 = as published, 0 = the original model."
 [[setup.param]]
 id = "vision"
 label = "Vision (image input)"
