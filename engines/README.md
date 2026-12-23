@@ -378,5 +378,5 @@ win over these, and these over the values for the engine and for all models (`cl
 vram_free_gib = 2.0     # GiB, "auto" or 0 = off; ram_free_gib the same for host RAM
 enforce       = true    # refuse loads that leave less, unload when memory runs short; sustain_s = for how long
 stall_min     = 20      # longest pause inside a reply, 0 = off; first_min = longest wait for the first text
-selftest      = false   # for a model that can't answer the self-test; noise = unreadable or empty text
+selftest      = true    # test this model when it may be damaged (off by default); noise = unreadable or empty text
 ```

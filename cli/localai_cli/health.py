@@ -38,7 +38,7 @@ class Watch:
     noise: bool = True
     stall_min: int = 10
     first_min: int = 60
-    selftest: bool = True            # ask the model known questions when it may be damaged (selftest.py)
+    selftest: bool = False           # ask the model known questions when it may be damaged (selftest.py)
 
 def _bad(c: str) -> bool:
     return c == "\ufffd" or (c < " " and c not in "\t\n\r")

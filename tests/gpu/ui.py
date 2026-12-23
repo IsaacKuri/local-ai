@@ -100,8 +100,9 @@ async def main():
         else:
             print("SKIP  provider switches xe-serve -> llama.cpp: no llama.cpp model downloaded")
         await go("output")
-        check("live output shows the replies", "GPUs" in str(scr.query_one("#out-text").render()) or
-              len(scr.query_one("#out-menu").options) > 4, f"{len(app.router.tape.list())} replies")
+        rows = [o.id for o in scr.query_one("#out-menu").options]
+        kept = [f"out:{r.n}" for r in app.router.tape.list()]
+        check("live output shows the replies", kept and set(kept) <= set(rows), f"{len(kept)} replies")
         # stop from the menu
         await go("server")
         sm = scr.query_one("#server-menu")

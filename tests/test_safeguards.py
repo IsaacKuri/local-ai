@@ -11,6 +11,13 @@ from localai_cli.idle import Settings
 GIB = 1 << 30
 
 
+@pytest.fixture(autouse=True)
+def self_test_on(home):
+    s = Settings.load()
+    sg.save(s, "", {"selftest": True})
+    s.save()
+
+
 def self_tests(served):
     return sum(r.path == "self-test" for r in served.router.tape.list())
 
@@ -27,6 +34,17 @@ def test_a_damaged_model_never_answers_the_next_request(served, path):
     assert code == 200 and "three" in text and "9999" not in text
     assert served.mgr.state.pid != first and served.router.recoveries == 1
     assert "damaged" in served.router.last_error
+
+
+def test_off_by_default(served):
+    """Nothing is asked, but a reply that looks like garbage is still marked in Live output."""
+    s = Settings.load()
+    sg.save(s, "", {})
+    s.save()
+    served.chat("hello")
+    served.chat("damage")
+    assert "9999" in served.chat("hello")[1] and served.router.tape.list()[-1].odd
+    assert self_tests(served) == 0 and served.router.recoveries == 0
 
 
 def test_no_reason_no_test(served):

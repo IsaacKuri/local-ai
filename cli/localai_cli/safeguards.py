@@ -81,16 +81,18 @@ SETTINGS = (
             "Off: you are asked before a load that would leave too little. Loads that programs request can't ask: they go "
             "ahead with a warning.\n\nOn: such loads are refused. And when less than half of what should stay free is left "
             "while a model loads or runs, the load is stopped or the model unloaded. That profile then isn't loaded again "
-            "until you change a safeguard."),
+            "until you change one of its memory limits."),
     Setting("sustain_s", MEMORY, "Unload when low for", "s", 5, (3, 5, 10, 30),
             "How many seconds in a row free memory must be too low before the running model is unloaded (or its load is "
             "stopped). A shorter peak doesn't count. Too low means less than half of what should stay free.\n\n"
-            "The profile then isn't loaded again until you change a safeguard or restart the app. Unloading a model nobody "
-            "uses is another setting: Engine settings → Unload when idle.", 120),
-    Setting("selftest", REPLIES, "Self-test", "onoff", True, (True, False),
+            "The profile then isn't loaded again until you change one of its memory limits or restart the app. Unloading a "
+            "model nobody uses is another setting: Engine settings → Unload when idle.", 120),
+    Setting("selftest", REPLIES, "Self-test", "onoff", False, (True, False),
             "Another program that fills the card can damage the loaded model, which then writes readable nonsense. The "
             "model answers three easy questions after loading, and again when GPU memory was moved to RAM or a reply looks "
-            "like garbage. If it fails, it is loaded again before your request is sent."),
+            "like garbage. If it fails, it is loaded again before your request is sent.\n\n"
+            "Off: replies that look like garbage are only marked in Live output. Turn it on before the model is loaded: what "
+            "it answers first is what later answers are compared with."),
     Setting("noise", REPLIES, "Unreadable or empty text", "onoff", True, (True, False),
             "Ends a reply that turns into unreadable characters, or that generates thousands of tokens without any text. "
             "The next request starts the engine fresh."),

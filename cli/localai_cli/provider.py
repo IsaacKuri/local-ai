@@ -211,6 +211,7 @@ class ProviderRouter(LoopServer):
         """Self-test (selftest.py): once per load to learn what the model answers, then only with a reason.
         False = the model is damaged and its engine is being restarted."""
         if not self.watch().selftest:
+            self.test = None              # switched off while the model runs: forget what it answered
             return True
         async with self._testing:
             run = self.engine_run()

@@ -76,7 +76,7 @@ class ReplyGuard:
         self.watch = Watch(False, 0, 0) if passive else router.watch()
         self.deadline = Deadline(self.watch, None if passive else router.live_tokens, router.memory_moved)
         self.noise = NoiseDetector() if self.watch.noise and not quotes_noise(body) else None
-        self.odd = Gibberish() if self.watch.selftest and rec else None
+        self.odd = Gibberish() if rec else None
         self.wrote = False
 
     def feed(self, parts: list[tuple[str, str]], tokens: int) -> str:

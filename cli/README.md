@@ -265,15 +265,16 @@ The same without the UI:
 An engine can go wrong without crashing. For requests through the model provider ([Safeguards](#safeguards) →
 *Broken replies*):
 
-- **Damaged model (self-test):** another program that fills the card can damage the loaded model, seen under WSL2
-  [ref: m-wsl-evict]. It may then write readable nonsense that no filter can tell from an answer. So the model answers
+- **Damaged model (*Self-test*, off by default):** another program that fills the card can damage the loaded model, seen under WSL2
+  [ref: m-wsl-evict]. It may then write readable nonsense that no filter can tell from an answer. With the self-test on, the model answers
   three easy questions after every load (0.7 to 4 s), and again before the next request when GPU memory was moved out
   of VRAM or a reply looked like garbage. If it gets most of them wrong it is loaded again and the request goes to the
   fresh model; the client only waits longer. A reply that is being written while the damage happens ends with an
   error. Closing a program that used much VRAM also causes a test. On engines with one slot, the test costs the
   prompt cache, so the next long prompt is read again. GPU memory is watched through the Windows counters (WSL2);
-  elsewhere only the text gives the reason.
-- **Empty output:** a reply that generates 8,192 tokens without new text (3,000 when GPU memory was just moved), or ends
+  elsewhere only the text gives the reason. Turn it on before the model is loaded: later answers are compared with the
+  first ones. With it off, a reply that looks like garbage is only marked `?` in Live output.
+- **Empty output:** a reply that generates 8,192 tokens without new text (3,000 when the self-test is on and GPU memory was just moved), or ends
   after 64 without any.
 - **Unreadable output:** when at least 48 of the last 256 characters are invalid (and 20 %), the
   reply ends with an error. Requests that contain such characters themselves aren't checked.
@@ -302,8 +303,8 @@ engine or one model wins over it, value by value.
 - **Loads that programs request** (the provider, `--headless`) can't ask: they go ahead with a warning in the engine log,
   or are refused with *Enforce the limits*.
 - **Running short** means less than half of the amount is left. An engine that fills the card leaves exactly the amount
-  itself, and other programs always take a little of it. The profile is then refused until you change a safeguard, so it
-  can't load, run short and unload in a loop.
+  itself, and other programs always take a little of it. The profile is then refused until you change one of its
+  memory limits, so it can't load, run short and unload in a loop.
 - **What a profile needs** is its measured VRAM, else an estimate, else the model's minimum. VRAM used by other programs
   is read from the Windows GPU counters on WSL; elsewhere the whole card counts as free and only loads are checked.
 - **What engines do with an amount you set:** xe-serve keeps the VRAM free itself (`--vram-reserve-mb`), Strata too on
@@ -316,7 +317,7 @@ breaks](#when-an-engine-breaks).
     ik-local-ai-cli settings safeguards                                             # show
     ik-local-ai-cli settings safeguards --keep-vram 2 --keep-ram off --enforce on   # GiB, auto or off
     ik-local-ai-cli settings safeguards --engine llama-cpp --keep-vram 1.5
-    ik-local-ai-cli settings safeguards --model xe-serve/<model id> --stall 20 --self-test off
+    ik-local-ai-cli settings safeguards --model xe-serve/<model id> --stall 20 --self-test on
     ik-local-ai-cli settings safeguards --model xe-serve/<model id> --clear
 
 `settings headroom` and `settings reply-checks` still work, and so do `--on`, `--off`, `--vram-max` and `--ram-max` (percent).

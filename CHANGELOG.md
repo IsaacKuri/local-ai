@@ -6,7 +6,7 @@ All notable changes to ik-local-ai-cli. The format follows
 `X.Y.Z-beta.N` (beta) → `X.Y.Z-rc.N` (release candidate) → `X.Y.Z` (stable).
 See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
-- **Unreleased** collects changes as they land; `tools/release.sh` turns it into
+- **Unreleased** collects changes as they land; `tools/release.py` turns it into
   the next version's section. It is also the backlog of what the next release
   will contain.
 - **Big changes** (breaking changes, removed features, new subsystems, data or
@@ -17,12 +17,25 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
 ## [Unreleased]
 
+### Breaking
+- The `--json` output of `settings safeguards`, `settings headroom` and `settings reply-checks` has a new shape. Scripts
+  that read it must be adapted.
+
+### Highlights
+- **The UI is reorganised** into Run, Models, Settings and Tools. *Server & presets* is now **Model profiles**: profiles
+  are grouped by model, downloaded ones first, and Enter opens a profile's menu. *Engines* is now **Engine settings**:
+  one row per engine, plus idle unload, GPU, version, export and import. The provider's details are in Network & keys.
+- **Headroom and the safeguard limits are one setting.** *Keep VRAM free* and *Keep RAM free* replace the percentages and
+  the headroom, and each can be off on its own. *Enforce the limits* is the former on/off switch. Your settings are taken
+  over; where both named an amount, the one that keeps more free wins. With it on, a running model is unloaded when less
+  than half of the amount is left, instead of at the limit itself.
+
 ### Added
 - **Live output.** A new view shows the text the engine is writing and the last 20 replies, so a model that writes
   garbage is visible at once. Kept in memory only.
-- **Damaged models are found and loaded again.** A self-test catches readable nonsense that no text filter can: the model
+- **Self-test: damaged models are found and loaded again.** It catches readable nonsense that no text filter can: the model
   answers three easy questions after loading, and again when GPU memory was moved out of VRAM or a reply looks like
-  garbage. On by default (Safeguards → *Self-test*).
+  garbage. Off by default; turn it on in Safeguards → *Self-test*.
 - **Customize any profile.** Model profiles → a profile → *Customize…* (a list of settings with a live memory estimate) or
   *Edit as text…* (opens the profile filled in). Changed curated profiles are tagged *customized*, show what differs, and
   can go back. Without the UI: `ik-local-ai-cli profile list|show|set|copy|save|reset`.
@@ -33,15 +46,8 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 - xe-serve presets can set the VRAM they leave free (`VRAM_RESERVE_MB`); a larger *Keep VRAM free* still wins.
 
 ### Changed
-- **The UI is reorganised** into Run, Models, Settings and Tools. *Server & presets* is now **Model profiles**: profiles
-  are grouped by model, downloaded ones first, and Enter opens a profile's menu. *Engines* is now **Engine settings**:
-  one row per engine, plus idle unload, GPU, version, export and import. The provider's details are in Network & keys.
-- **Headroom and the safeguard limits are one setting.** *Keep VRAM free* and *Keep RAM free* replace the percentages and
-  the headroom, and each can be off on its own. *Enforce the limits* is the former on/off switch. Your settings are taken
-  over; where both named an amount, the one that keeps more free wins. With it on, a running model is unloaded when less
-  than half of the amount is left, instead of at the limit itself.
 - `settings safeguards` covers everything; `settings headroom`, `settings reply-checks`, `--on`, `--off`, `--vram-max` and
-  `--ram-max` still work. Their `--json` output has a new shape.
+  `--ram-max` still work.
 
 ### Fixed
 - **The VRAM limit also holds when a model is loaded right after another one.** The check used to count the whole card as

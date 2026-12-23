@@ -90,7 +90,8 @@ class OutputView(View, Horizontal):
                      if tps else "\nReading the prompt…", style="yellow")
         if r.odd:
             t.append("\nThis looks like garbage", style="bold yellow")
-            t.append(" (few different characters). A self-test runs before the next request.", style="yellow")
+            t.append(" (little text or few different characters). If other answers are wrong too, reload the model. "
+                     "With Self-test on (Safeguards), it is tested before the next request.", style="yellow")
         if r.note:
             t.append(f"\n{printable(r.note)}", style="red")
         head.update(t)
