@@ -1,5 +1,5 @@
 """Scripted OpenAI-style server. The last user message picks the behaviour: noise, short-noise, late-noise,
-stall, silent (no answer at all), crash, cut (closes mid-reply), slow; anything else gets a normal reply."""
+stall, hollow (tokens, no text), empty (finished, no text), nan (error of a damaged model), silent (no answer at all), crash, cut (closes mid-reply), slow; anything else gets a normal reply."""
 import json
 import os
 import sys
@@ -14,6 +14,8 @@ if os.environ.get("FAKE_MODE") == "load-crash":
     sys.exit(4)
 print("env", json.dumps({k: v for k, v in os.environ.items() if k.startswith("IK_") or k == "CTX"}), flush=True)
 BAD = "\ufffd"
+TOKENS = [0]
+DAMAGED = []            # after the message 'damage' it answers everything with readable nonsense
 
 
 class H(BaseHTTPRequestHandler):
@@ -31,7 +33,7 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_GET(self):
-        self._send(b"fake:running 0\n", "text/plain") if self.path == "/metrics" else self._send({"pid": os.getpid()})
+        self._send(b"fake:running 0\nfake:tokens %d\n" % TOKENS[0], "text/plain") if self.path == "/metrics" else self._send({"pid": os.getpid()})
 
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -44,6 +46,24 @@ class H(BaseHTTPRequestHandler):
             os._exit(9)
         if mode == "silent":
             time.sleep(60)
+        if mode == "damage":
+            DAMAGED.append(1)
+        elif DAMAGED:
+            pieces = ["99999a1a1a18888 "] * 60
+        elif str(msg).startswith("Write the numbers from 1 to 20"):
+            pieces = [" ".join(str(i) for i in range(1, 21))]
+        elif str(msg).startswith("Capital of France"):
+            pieces = ["Paris, Tokyo, perro"]
+        elif mode == "zeros":
+            pieces = ["00100 "] * 200
+        if mode == "nan":
+            self._send({"error": {"message": "all scores are NaN"}}, code=500)
+            return
+        usage = {"usage": {"completion_tokens": 200}} if mode == "empty" else {}
+        if mode == "empty":
+            pieces = [""]
+        if mode == "same":
+            pieces = ["!" * 20] * 15
         if not data.get("stream"):
             text = "".join(pieces)
             if self.path == "/v1/responses":
@@ -51,7 +71,7 @@ class H(BaseHTTPRequestHandler):
             elif self.path == "/v1/messages":
                 self._send({"type": "message", "model": "x", "content": [{"type": "text", "text": text}]})
             else:
-                self._send({"model": "x", "choices": [{"message": {"role": "assistant", "content": text}, "finish_reason": "stop"}]})
+                self._send({"model": "x", "choices": [{"message": {"role": "assistant", "content": text}, "finish_reason": "stop"}], **usage})
             return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -75,6 +95,18 @@ class H(BaseHTTPRequestHandler):
                 for _ in range(15):
                     ev(None, b": ping\n\n")
                     time.sleep(0.2)
+            if mode == "hollow":
+                for _ in range(300):
+                    TOKENS[0] += 1000
+                    ev(None, b": ping\n\n")
+                    time.sleep(0.1)
+            if mode in ("fades", "thin"):                # text, then tokens without any
+                text("a few words ")
+                for _ in range(300 if mode == "fades" else 0):
+                    TOKENS[0] += 400
+                    ev(None, b": ping\n\n")
+                    time.sleep(0.05)
+                pieces, usage = [], {"usage": {"completion_tokens": 5000}}
             for i, t in enumerate(pieces):
                 text(t)
                 if i == 0 and mode == "stall":
@@ -85,7 +117,7 @@ class H(BaseHTTPRequestHandler):
                     self.close_connection = True
                     self.connection.close()
                     return
-            ev({"model": "x", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+            ev({"model": "x", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], **usage})
             ev(None, b"data: [DONE]\n\n")
             self.wfile.write(b"0\r\n\r\n")
         except OSError:

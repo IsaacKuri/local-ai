@@ -81,6 +81,11 @@ PgUp/PgDn to scroll long text such as release notes.
   free slot, which happens with more concurrent requests than the preset's slots. On WSL, VRAM and GPU % are the
   real numbers from Windows performance counters, streamed by one long-lived
   `powershell.exe` (`Get-Counter`).
+- **Live output:** the text the engine is writing now, and the last 20 replies: reasoning in grey, tool calls in
+  cyan, the self-test in yellow. A reply that looks like garbage is marked `?`, one that ended with an error `✖`. *Reload
+  the model* is the first aid. Shows requests through the model provider (not the engine's own port). The text is kept in
+  memory only, 64K characters per reply, and never saved. It costs about 0.4 µs per token and, while the view is open,
+  3 % of a CPU core; the speed of the model doesn't change [ref: m-wsl-evict].
 - **Server & presets:** only the actions that apply now (*Start*, or *Stop*, *Switch to*
   the selected preset and *Unload model now* while one runs), *Settings* (auto-unload when
   idle, safeguards), the model provider, a GPU switch (with more than one registered GPU), and the presets
@@ -271,6 +276,16 @@ headless with safeguards on; otherwise the whole card counts as free.
 An engine can go wrong without crashing. For requests through the model provider (Settings → *Reply
 checks*, or `ik-local-ai-cli settings reply-checks`):
 
+- **Damaged model (self-test):** another program that fills the card can damage the loaded model, seen under WSL2
+  [ref: m-wsl-evict]. It may then write readable nonsense that no filter can tell from an answer. So the model answers
+  three easy questions after every load (0.7 to 4 s), and again before the next request when GPU memory was moved out
+  of VRAM or a reply looked like garbage. If it gets most of them wrong it is loaded again and the request goes to the
+  fresh model; the client only waits longer. A reply that is being written while the damage happens ends with an
+  error. Closing a program that used much VRAM also causes a test. On engines with one slot, the test costs the
+  prompt cache, so the next long prompt is read again. GPU memory is watched through the Windows counters (WSL2);
+  elsewhere only the text gives the reason.
+- **Empty output:** a reply that generates 8,192 tokens without new text (3,000 when GPU memory was just moved), or ends
+  after 64 without any.
 - **Unreadable output:** when at least 48 of the last 256 characters are invalid (and 20 %), the
   reply ends with an error. Requests that contain such characters themselves aren't checked.
 - **Stalls:** no text for 60 minutes at the start of a reply (long prompts are slow), or for 10 minutes
@@ -299,6 +314,17 @@ count). When on:
 
 Engines that size their KV cache to fill the card (xe-serve's multi-slot Qwen4
 presets) sit near 97 % VRAM by design; use the 98 % limit for them.
+
+### Safeguards for one model
+
+Server & presets → *Settings* → *Per-model safeguards* gives a model its own memory limits and reply checks. What is
+set there wins over the global value; everything else follows it, also when it changes later. The same without the UI:
+
+    ik-local-ai-cli settings safeguards --model xe-serve/<model id> --on --vram-max 85
+    ik-local-ai-cli settings reply-checks --model xe-serve/<model id> --stall 20 --self-test off
+    ik-local-ai-cli settings safeguards --model xe-serve/<model id> --clear
+
+A model file can carry defaults in `[safeguards]` ([engines/README.md](../engines/README.md)); your own values win over them.
 
 ## Benchmarks
 
@@ -577,6 +603,10 @@ cli/
     ├── recommend.py       Recommended view and --list recommend
     ├── selfupdate.py      versions of the CLI: channels, update, rollback
     ├── guard.py           hardware safeguards (limits, pre-load check, watchdog)
+    ├── overrides.py       one model's own safeguards and reply checks; the table of all settings
+    ├── selftest.py        is the loaded model damaged? questions with known answers
+    ├── replies.py         the text of the last replies (memory only)
+    ├── output_ui.py       Live output view
     ├── headroom.py        VRAM and RAM to keep free: settings, check before a load, RAM limit
     ├── builds.py          side-by-side engine builds: sandbox, load test, switch, rollback
     ├── sandbox.py         bubblewrap and memory-limited scopes

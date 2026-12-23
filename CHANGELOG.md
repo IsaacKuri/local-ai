@@ -18,10 +18,23 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 ## [Unreleased]
 
 ### Added
+- **Live output.** A new view shows the text the engine is writing and the last 20 replies, so a model that writes
+  garbage is visible at once. Kept in memory only.
+- **Damaged models are found and loaded again.** A self-test catches readable nonsense that no text filter can: the model
+  answers three easy questions after loading, and again when GPU memory was moved out of VRAM or a reply looks like
+  garbage. On by default (*Settings → Reply checks*, `settings reply-checks --self-test off`).
+- **Safeguards per model** (*Settings → Per-model safeguards*, `--model ENGINE/MODEL`, or `[safeguards]` in a model file).
+  They win over the global ones.
 - **Mistral 5 Nano (95B MoE) on one 24 GB card**, with xe-serve 0.19 or newer: presets `nano-single` (128K) and
   `nano-long` (256K), about 43 tok/s. Over half of the model is kept in host RAM: needs 64 GB of RAM (WSL2: 48 GB or more
   for WSL) and, under WSL2, xe-serve built with the WSL2 optimization.
 - xe-serve presets can set the VRAM they leave free (`VRAM_RESERVE_MB`); a larger *Headroom* still wins.
+
+### Fixed
+- **A model damaged in GPU memory is noticed and restarted.** Under WSL2, another program filling the card (a Blender
+  render, a game) can damage the loaded model. It then generated tokens without any text and clients waited forever.
+  The provider now ends such a reply with an error and starts the engine fresh. The Mistral 5 Nano presets leave 7 GB
+  of VRAM free to avoid it.
 
 ## [0.1.0-beta.3] - 2026-12-22
 

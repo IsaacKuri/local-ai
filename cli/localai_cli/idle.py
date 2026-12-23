@@ -71,6 +71,7 @@ class Settings:
     require_key_local: bool = False       # also require an API key on this computer (127.0.0.1)
     headroom: dict = field(default_factory=dict)       # headroom.Headroom as a dict ({} = automatic)
     reply_checks: dict = field(default_factory=dict)   # health.Watch as a dict ({} = defaults)
+    model_safeguards: dict = field(default_factory=dict)   # overrides.py: {"<engine>/<model id>": {setting: value}}
     patches_off: dict = field(default_factory=dict)    # build patches the user turned off: {engine id: [patch id]}
 
     @classmethod
@@ -87,7 +88,7 @@ class Settings:
                        lan_allow=str(data.get("lan_allow", "LocalSubnet")) or "LocalSubnet",
                        require_key_local=bool(data.get("require_key_local", False)),
                        patches_off={str(k): [str(x) for x in v] for k, v in (data.get("patches_off") or {}).items() if isinstance(v, list)},
-                       **{k: data[k] for k in ("headroom", "reply_checks") if isinstance(data.get(k), dict)})
+                       **{k: data[k] for k in ("headroom", "reply_checks", "model_safeguards") if isinstance(data.get(k), dict)})
         except (OSError, ValueError, TypeError, AttributeError):
             return cls()
 
@@ -99,7 +100,8 @@ class Settings:
                                    "downloads_hidden": self.downloads_hidden, "lan_enabled": self.lan_enabled,
                                    "lan_port": self.lan_port, "lan_allow": self.lan_allow,
                                    "require_key_local": self.require_key_local, "headroom": self.headroom,
-                                   "reply_checks": self.reply_checks, "patches_off": self.patches_off}, indent=2) + "\n")
+                                   "reply_checks": self.reply_checks, "model_safeguards": self.model_safeguards,
+                                   "patches_off": self.patches_off}, indent=2) + "\n")
         tmp.replace(SETTINGS_FILE)
 
 

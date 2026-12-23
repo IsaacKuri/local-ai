@@ -34,7 +34,8 @@ from .idle import Settings, fmt_minutes
 from .jobs import JobRunner
 from . import headroom as hr
 from . import membench
-from . import health
+from . import health, overrides
+from .output_ui import OutputMixin
 from .screens import MODAL_CSS, ConfirmScreen, CycleScreen, IdleScreen, LogScreen, PickScreen, SafeguardScreen
 from .provider import Controller, make_router
 from .server import ServerManager, port_pid
@@ -71,11 +72,11 @@ class MainScreen(Screen):
         Binding("q", "app.quit_app", "Quit"),
     ]
 
-    NAV = [("dashboard", "◉  Dashboard"), ("server", "▶  Server & presets"), ("network", "⇄  Network & keys"),
+    NAV = [("dashboard", "◉  Dashboard"), ("output", "¶  Live output"), ("server", "▶  Server & presets"), ("network", "⇄  Network & keys"),
            ("engines", "⚙  Engines"),
            ("setup", "✚  Model setup"), ("downloads", "⇣  Downloads"), ("storage", "▤  Models & storage"),
            ("recommend", "★  Recommended"), ("bench", "⏱  Benchmarks"), ("logs", "≡  Logs (live) ↗"), ("quit", "⏻  Quit")]
-    VIEWS = ("dashboard", "server", "network", "engines", "setup", "downloads", "storage", "recommend", "bench")
+    VIEWS = ("dashboard", "output", "server", "network", "engines", "setup", "downloads", "storage", "recommend", "bench")
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -92,6 +93,12 @@ class MainScreen(Screen):
                         yield PlotextPlot(id="plot-mem")
                         yield PlotextPlot(id="plot-gpu")
                     yield Static(id="dash-counters")
+                with Horizontal(id="output"):
+                    yield OptionList(id="out-menu")
+                    with Vertical(id="out-pane"):
+                        yield Static(id="out-head")
+                        with VerticalScroll(id="out-text-wrap"):
+                            yield Static(id="out-text")
                 with Horizontal(id="server"):
                     yield OptionList(id="server-menu")
                     with VerticalScroll(id="server-detail-wrap"):
@@ -165,7 +172,7 @@ class MainScreen(Screen):
         if self.focused is not self.query_one("#nav"):
             return
         cur = self.query_one("#content", ContentSwitcher).current
-        target = {"server": "#server-menu", "network": "#net-menu", "engines": "#engines-menu", "setup": "#setup-menu", "downloads": "#dl-menu", "storage": "#storage-table",
+        target = {"output": "#out-menu", "server": "#server-menu", "network": "#net-menu", "engines": "#engines-menu", "setup": "#setup-menu", "downloads": "#dl-menu", "storage": "#storage-table",
                   "recommend": "#rec-menu", "bench": "#bench-menu"}.get(cur)
         if target:
             self.query_one(target).focus()
@@ -180,7 +187,7 @@ class MainScreen(Screen):
             self.app.refresh_recommendations()
 
 
-class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, EnginesMixin, App):
+class LocalAIApp(OutputMixin, NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, EnginesMixin, App):
     TITLE = "ik-local-ai-cli"
     CSS = """
     #sidebar { width: 30; border-right: tall $primary-darken-2; }
@@ -192,6 +199,10 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
     #dash-counters { height: auto; padding: 0 1; border-top: solid $primary-darken-3; }
     #server-menu { width: 52; border: none; }
     #engines-menu { width: 44; border: none; }
+    #out-menu { width: 40; border: none; }
+    #out-pane { border-left: solid $primary-darken-3; }
+    #out-head { height: auto; padding: 0 1; border-bottom: solid $primary-darken-3; }
+    #out-text-wrap { padding: 0 1; }
     #rec-menu { width: 46; border: none; }
     #bench-menu { width: 44; border: none; }
     #setup-menu { width: 46; border: none; }
@@ -224,6 +235,7 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
         self.storage = None
         self._storage_busy = False
         self._storage_init()
+        self._output_init()
         self._quitting = False
         self._menu_built_for: tuple | None = None
         self._engines_built_for: tuple | None = None
@@ -267,6 +279,7 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
         self.stats.start()
         self._start_provider()
         self.set_interval(1.0, self.tick)
+        self.set_interval(0.25, self._output_tick)
         self.refresh_engines(releases=True)
         self.check_wsl_disk()
         for w in self.ctx.warnings:
@@ -505,7 +518,7 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
             choices = [("cancel", "Cancel", "bold")]
             if advice.context:
                 choices.append(("ctx", f"Start with {advice.context // 1024}K context (this run only)", "bold green"))
-            if not self.sg.enabled:            # with safeguards on the load would be refused
+            if not self._limits(p).enabled:    # with safeguards on the load would be refused
                 choices.append(("go", "Start as it is", "yellow"))
 
             def picked(r: str | None) -> None:
@@ -668,6 +681,8 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
             j.sample()                               # download speed / time left
         self._check_idle()
         self._check_safeguards()
+        if self.router:
+            self.router.memory_moved()
         if self.router and time.time() - self._provider_scan_at > 15:
             self._provider_scan_at = time.time()
             self._scan_provider()
@@ -702,6 +717,8 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
         cur = scr.query_one("#content", ContentSwitcher).current
         if cur == "dashboard":
             self._update_dashboard(scr, st, snap, label, color)
+        elif cur == "output":
+            self._update_output(scr)
         elif cur == "server":
             self._update_server_menu(scr, st)
         elif cur == "engines":
@@ -1007,6 +1024,9 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
         if err := self.preflight(eng, p):
             t.append(f"\n{' ' * 13}✖ {err}", style="red")
         prov = self._bench_provider_url()
+        if own := overrides.summary(overrides.own(self.settings, p.engine, p.model)):
+            row("Safeguards")
+            t.append(f"own: {own}", style="green")
         row("Provider")
         if prov:
             t.append(prov, style="bold")
@@ -1082,7 +1102,8 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
         self.push_screen(CycleScreen(
             "Reply checks", "For requests through the model provider. When a check trips, the reply ends with an error "
             "and the engine is unloaded, so the next request starts it fresh.",
-            [row("noise", "Unreadable output", [True, False], lambda x: "on" if x else "off"),
+            [row("selftest", "Damaged model (self-test)", [True, False], lambda x: "on" if x else "off"),
+             row("noise", "Unreadable or empty output", [True, False], lambda x: "on" if x else "off"),
              row("first_min", "Longest wait for the first text", health.FIRST_CHOICES, mins),
              row("stall_min", "Longest pause inside a reply", health.STALL_CHOICES, mins)]), done)
 
@@ -1102,7 +1123,8 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
                  ("hr", Text.assemble(("▥  Headroom  ", "bold"), self._headroom_text()), False),
                  ("rc", Text.assemble(("✓  Reply checks  ", "bold"),
                                       health.Watch.from_dict(self.settings.reply_checks).summary()), False),
-                 ("sg", Text.assemble(("🛡  Safeguards  ", "bold"), self.sg.summary()), False)]
+                 ("sg", Text.assemble(("🛡  Safeguards  ", "bold"), self.sg.summary()), False),
+                 ("pm", Text.assemble(("◈  Per-model safeguards  ", "bold"), self._own_text()), False)]
 
         def detail(oid: str) -> Text:
             t = Text()
@@ -1120,7 +1142,14 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
                 t.append("An engine can break without crashing. For requests through the model provider, a reply that "
                          "turns into unreadable characters or stops moving ends with an error, and the next request "
                          "starts the engine fresh.\n\nSeparately, a preset that fails 3 times in 10 minutes isn't "
-                         "loaded automatically for a while; starting it by hand always works.")
+                         "loaded automatically for a while; starting it by hand always works.\n\n"
+                         "Self-test: another program filling the card can damage the loaded model, which then writes "
+                         "readable nonsense. The model answers three easy questions after loading, and again when GPU "
+                         "memory was moved to RAM or a reply looks like garbage. If it fails, it is reloaded before "
+                         "your request is sent.")
+            elif oid == "pm":
+                t.append("Memory limits and reply checks for one model. What you set here wins over the global values; "
+                         "everything else follows them.")
             else:
                 self._safeguard_detail(t)
             return t
@@ -1134,7 +1163,67 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
                 self.choose_reply_checks()
             elif oid == "sg":
                 self.choose_safeguards()
+            elif oid == "pm":
+                self.choose_model()
         self.push_screen(PickScreen("Server settings", items, detail, start="idle"), picked)
+
+    def _own_text(self) -> str:
+        n = sum(1 for v in self.settings.model_safeguards.values() if overrides.clean(v))
+        return f"{n} model{'s' if n > 1 else ''} with own values" if n else "all follow the global values"
+
+    def choose_model(self) -> None:
+        """Pick a model of this card, then set its own safeguards."""
+        models = {}
+        for eng, _, p in self.ctx.presets():
+            if m := eng.models.get(p.model):
+                models.setdefault(overrides.key(eng.id, m.id), (eng, m))
+        items = []
+        for k, (eng, m) in models.items():
+            own = overrides.summary(overrides.own(self.settings, eng.id, m.id))
+            items.append((k, Text.assemble((m.name, "bold"), (f"  {eng.name}", "dim"), (f"  {own}" if own else "", "green")), False))
+        if not items:
+            self.notify("No presets for this GPU yet", severity="warning")
+            return
+
+        def detail(k: str) -> Text:
+            eng, m = models[k]
+            base = overrides.inherited(self.settings, self.ctx, eng.id, m.id)
+            own = overrides.own(self.settings, eng.id, m.id)
+            t = Text()
+            for s in overrides.SETTINGS:
+                t.append(f"{s.label:<33}")
+                t.append(s.show(own.get(s.key, base[s.key])), style="bold green" if s.key in own else "dim")
+                t.append("\n" if s.key in own else "  (global)\n", style="dim")
+            return t
+        sel = self.selected
+        self.push_screen(PickScreen("Per-model safeguards", items, detail,
+                                    start=overrides.key(sel.engine, sel.model) if sel else None),
+                         lambda k: self.edit_model_safeguards(*models[k]) if k else None)
+
+    def edit_model_safeguards(self, eng: Engine, m) -> None:
+        base = overrides.inherited(self.settings, self.ctx, eng.id, m.id)
+        own = overrides.own(self.settings, eng.id, m.id)
+
+        def put(k: str, v) -> None:
+            own.pop(k, None)
+            if v is not None:
+                own[k] = v
+
+        def row(s: overrides.Setting) -> tuple:
+            return (s.key, "  " + s.label, [None, *s.choices],
+                    lambda v: Text(f"global ({s.show(base[s.key])})", style="dim") if v is None else Text(s.show(v), style="bold green"),
+                    lambda: own.get(s.key), lambda v: put(s.key, v))
+        rows = []
+        for group, title in (("safeguards", "Memory limits"), ("reply_checks", "Reply checks")):
+            rows += [(None, title, None, None, None, None), *(row(s) for s in overrides.SETTINGS if s.group == group)]
+
+        def done(ok: bool) -> None:
+            if ok:
+                overrides.save(self.settings, eng.id, m.id, own)
+                self._sg_blocked.clear()
+                self._save_setting(f"{m.name}: {overrides.summary(own) or 'follows the global values'}")
+        self.push_screen(CycleScreen(f"Safeguards for {m.name}", "Enter steps through the values. \"global\" follows the "
+                                     "global setting, also when it changes later.", rows), done)
 
     def _provider_detail(self, t: Text, st) -> None:
         r = self.router
@@ -1335,19 +1424,29 @@ class LocalAIApp(NetworkMixin, DownloadsMixin, SetupMixin, StorageMixin, Engines
         if ev.option.id:
             self.setup_action(ev.option.id)
 
+    @on(OptionList.OptionSelected, "#out-menu")
+    def _output_select(self, ev: OptionList.OptionSelected) -> None:
+        if ev.option.id:
+            self._output_action(ev.option.id)
+
     # ---------------------------------------------------------- safeguards --
+    def _limits(self, preset: Preset | None) -> Safeguards:
+        """The memory limits for this preset's model: its own values over the global ones."""
+        return overrides.safeguards(self.settings, self.ctx, preset)
+
     def _guard_check(self, preset: Preset) -> str | None:
         """ServerManager.guard: refuse loads over the limits (only when safeguards are on)."""
-        if self.sg.enabled and preset.id in self._sg_blocked:
+        sg = self._limits(preset)
+        if sg.enabled and preset.id in self._sg_blocked:
             return (f"safeguard: {preset.name} went over the limits when it last ran ({self._sg_blocked[preset.id]}). "
                     "Change the safeguard limits to allow it again.")
         snap = self.stats.snap
-        return check_load(self.sg, self.ctx, preset, snap.ram_used_gib, snap.ram_total_gib,
-                          self.manager.advise(preset) if self.sg.enabled else None)
+        return check_load(sg, self.ctx, preset, snap.ram_used_gib, snap.ram_total_gib,
+                          self.manager.advise(preset) if sg.enabled else None)
 
     def _check_safeguards(self) -> None:
         snap = self.stats.snap
-        msg = self.watchdog.feed(self.sg, snap.ram_used_gib, snap.ram_total_gib,
+        msg = self.watchdog.feed(self._limits(self.manager.state.preset), snap.ram_used_gib, snap.ram_total_gib,
                                  snap.vram_used_gib, snap.vram_total_gib)
         if not msg:
             return

@@ -40,6 +40,7 @@ engines/<id>/
 | `[provider] features` | What the engine's HTTP server does, as verified through the provider: `chat`, `completions`, `responses`, `messages`, `count_tokens`, `tokenize`, `tools`, `json_schema`, `json_object`, `logprobs`, `reasoning`, `min_p`, `repeat_penalty`, `embeddings`, `rerank`. Endpoints and capabilities the engine lacks are refused or not advertised. |
 | `[provider] served_model` | `true` when the engine answers only to its own model name (Strata): the provider reads it from the engine's `/v1/models` and rewrites `model` before forwarding. |
 | `[provider] reasoning_efforts`, `live_caps`, `live_efforts` | The `reasoning_effort` values the engine accepts (low → high, plus its "off" word). `live_caps` is a GET path whose JSON has the live list at the dotted key `live_efforts`, read once a model is loaded. Requests are mapped onto these levels. |
+| `[provider] broken_errors` | Texts in the engine's error replies that mean the loaded model is damaged; the provider then restarts the engine. |
 | `[build] isolated` | `true`: every version is built in its own folder (a new, empty `ENGINE_SRC`) in a sandbox and load-tested before it becomes active. `install` may then only write to `ENGINE_SRC`. |
 | `[build] disk_gib`, `activate` | Free disk space a build needs; `activate = true` calls the helper's `activate` after a switch, for things outside `ENGINE_SRC`. |
 | `[[patch]] id, name, files, platforms, vendors, archs, notes` | Source patches for builds, see [Patches](#patches). |
@@ -369,3 +370,16 @@ n-gram/engram table size); each choice adds its sources, env and memory. Paths u
 3. Implement `helpers/engine.sh` per the contract above.
 4. Add a manifest under `models/` and a profile under `gpu-profiles/<card>/` (the card needs a header in `gpu-db/cards/`).
 5. Check it with `ik-local-ai-cli --list engines` and `--list presets`, then install it from the UI.
+
+## Safeguards in a model manifest
+
+A model that needs other limits than the rest can say so. Every key is optional; the user's own values for the model
+win over these, and these over the global settings (`cli/localai_cli/overrides.py` has the table):
+
+```toml
+[safeguards]
+enabled      = true    # memory limits on for this model
+vram_max_pct = 90      # 50..100, also ram_max_pct; sustain_s = seconds over a limit before acting
+stall_min    = 20      # longest pause inside a reply, 0 = off; first_min = longest wait for the first text
+selftest     = false   # for a model that can't answer the self-test; noise = unreadable output check
+```

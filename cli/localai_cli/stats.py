@@ -117,22 +117,24 @@ class WindowsGpuSampler:
     # process and come and go, which ends a -Continuous pipeline.
     SCRIPT = r'''
 $ErrorActionPreference = "SilentlyContinue"
-$c = "\GPU Adapter Memory(*)\Dedicated Usage","\GPU Engine(*)\Utilization Percentage"
+$c = "\GPU Adapter Memory(*)\Dedicated Usage","\GPU Adapter Memory(*)\Shared Usage","\GPU Engine(*)\Utilization Percentage"
 while ($true) {
   $r = Get-Counter -Counter $c -SampleInterval 1 -MaxSamples 1
   if (-not $r) { Start-Sleep -Milliseconds 500; continue }
-  $mem = @{}; $util = @{}
+  $mem = @{}; $shared = @{}; $util = @{}
   foreach ($s in $r.CounterSamples) {
     if ($s.Path -match "luid_(0x[0-9a-f]+_0x[0-9a-f]+)") { $l = $matches[1] } else { continue }
     if ($s.Path -like "*dedicated usage") { $mem[$l] = [int64]$s.CookedValue }
+    elseif ($s.Path -like "*shared usage") { $shared[$l] = [int64]$s.CookedValue }
     elseif ($s.Path -match "engtype_([a-z0-9]+)") { $k = "$l|" + $matches[1]; $util[$k] = [double]$util[$k] + $s.CookedValue }
   }
-  [Console]::Out.WriteLine((@{ mem = $mem; util = $util } | ConvertTo-Json -Compress))
+  [Console]::Out.WriteLine((@{ mem = $mem; shared = $shared; util = $util } | ConvertTo-Json -Compress))
   [Console]::Out.Flush()
 }'''
 
     def __init__(self) -> None:
         self.vram_bytes: float | None = None
+        self.shared_bytes: float | None = None    # RAM the GPU uses; grows when Windows moves data out of VRAM
         self.util: float | None = None
         self.updated = 0.0
         self._luid: str | None = None
@@ -176,6 +178,7 @@ while ($true) {
             if self._luid is None or (mem.get(self._luid, 0) < 2**30 and mem[busiest] > 2**30):
                 self._luid = busiest
             self.vram_bytes = mem.get(self._luid)
+            self.shared_bytes = (d.get("shared") or {}).get(self._luid)
             per_type: dict[str, float] = {}
             for k, v in (d.get("util") or {}).items():
                 luid, _, et = k.partition("|")

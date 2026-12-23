@@ -8,12 +8,14 @@ default_port = 28742
 [metrics]
 path = "/metrics"
 running = "fake:running"
+live_tokens = "fake:tokens"
 
 [provider]
 context_env = "CTX"
 context_default = 32768
 slots_env = "SLOTS"
 features = ["chat", "responses", "messages", "tools"]
+broken_errors = ["all scores are NaN"]
 
 [build]
 isolated = true

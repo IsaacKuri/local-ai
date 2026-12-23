@@ -41,9 +41,9 @@ from typing import Callable
 from . import __version__
 from . import describe
 from . import models as mdl
-from . import security, toolemu
+from . import overrides, replies, security, selftest, toolemu
 from . import updates
-from .health import Deadline, NoiseDetector, Stalled, Watch, quotes_noise, reply_texts, timed
+from .health import EMPTY_TOKENS, Deadline, NoiseDetector, Stalled, Watch, quotes_noise, reply_parts, timed, visible_tokens
 from .config import UNSUPPORTED, Context, Engine, GpuProfile, ModelManifest, Preset
 from .idle import Settings
 from .httpio import (MAX_REQUEST_HEAD, BadRequest, EngineError, Request, engine_request, linger, local_host, read_body,
@@ -535,21 +535,23 @@ def _rewrite_model(obj, name: str):
     return obj
 
 
-def _sse_line(line: bytes, name: str) -> tuple[bytes, list[str]]:
-    """(the line with the client's model name, the text the model wrote in it)."""
+def _sse_line(line: bytes, name: str) -> tuple[bytes, list[tuple[str, str]], int]:
+    """(the line with the client's model name, what the model wrote in it, the tokens of the whole reply)."""
     if not name or not line.startswith(b"data:"):
-        return line, []
+        return line, [], 0
     payload = line[5:].strip()
     if not payload.startswith(b"{"):
-        return line, []
+        return line, [], 0
     try:
         obj = _rewrite_model(json.loads(payload), name)
-        return b"data: " + json.dumps(obj).encode(), reply_texts(obj)
+        return b"data: " + json.dumps(obj).encode(), reply_parts(obj), visible_tokens(obj)
     except (ValueError, UnicodeDecodeError):
-        return line, []
+        return line, [], 0
 
 
 NOISE = "the engine's output became unreadable"
+DAMAGED = "the model in GPU memory is damaged"
+EMPTY = "the engine generated tokens without any text"
 
 
 class ProviderRouter:
@@ -567,6 +569,12 @@ class ProviderRouter:
         self.watch: Callable[[], Watch] = Watch
         self.engine_run: Callable[[], float] = lambda: 0.0
         self.recover: Callable[[str, float], bool] = lambda reason, run: False
+        self.engine: Callable[[], Engine | None] = lambda: None
+        self.shared: Callable[[], float | None] = lambda: None     # shared GPU memory in bytes, where known
+        self.vram: Callable[[], float | None] = lambda: None       # VRAM in use in bytes, where known
+        self.tape = replies.Tape()                                  # the last replies, for the Live output view
+        self.test: selftest.SelfTest | None = None                  # of the engine run it names
+        self._testing = asyncio.Lock()
         self.recoveries = 0
         self.inflight = 0              # requests being answered by the loaded model
         self.waiting = 0               # requests waiting for a load / switch
@@ -719,15 +727,80 @@ class ProviderRouter:
         self.on_activity()
         t0 = time.time()
         loaded_before = self.is_loaded(e)
-        err = await self._acquire(e.preset.id)
-        if err:
-            self.last_error = err
-            return err, 0.0
+        while True:
+            err = await self._acquire(e.preset.id)
+            if err:
+                self.last_error = err
+                return err, 0.0
+            await self._learn(e)
+            if await self._intact(e):
+                return None, (0.0 if loaded_before else time.time() - t0)
+            self.release()                    # damaged: it is being replaced, then this request goes to the fresh one
+            loaded_before = False
+            if self._recovery:
+                await asyncio.shield(self._recovery)
+
+    async def _learn(self, e: ModelEntry) -> None:
+        """What only the running engine can say."""
         if e.engine.live_caps and e.preset.id not in self.live_efforts:
             await self._fetch_live_caps(e)
         if e.engine.served_model and e.preset.id not in self.served_name:
             await self._fetch_served_name(e)
-        return None, (0.0 if loaded_before else time.time() - t0)
+
+    async def _intact(self, e: ModelEntry) -> bool:
+        """Self-test (selftest.py): once per load to learn what the model answers, then only with a reason.
+        False = the model is damaged and its engine is being restarted."""
+        if not self.watch().selftest:
+            return True
+        async with self._testing:
+            run = self.engine_run()
+            t = self.test
+            fresh = t is None or t.run != run
+            if fresh:
+                t = self.test = selftest.SelfTest(run)
+                why, which = "after loading", list(selftest.QUESTIONS)
+            else:
+                why, which = t.reason(self.shared(), self.vram()), t.passed
+                if not why or not which:
+                    return True
+            rec = self.tape.start(e.id, "self-test", f"({why})")
+            show = lambda q, a, ok: self.tape.write(rec, [("note", f"{q}\n"), ("text", a + "\n"), ("note", "right\n" if ok else "wrong\n")])
+            try:
+                right = await selftest.ask(self, e, which, show)
+            finally:
+                self.tape.end(rec)
+            if right is None:                 # no answer: the request itself will show what is wrong
+                return True
+            t.done(self.shared(), self.vram())
+            if fresh:
+                t.passed = right
+                return True
+            if not selftest.failed(which, right):
+                return True
+            self.tape.end(rec, f"{DAMAGED} ({why})")
+            rec.note = f"{DAMAGED} ({why}); the engine is restarted"
+            self.sick(f"{DAMAGED} ({why}; {len(which) - len(right)} of {len(which)} self-test answers wrong)", run)
+            return False
+
+    def suspect(self, run: float) -> str:
+        """A reply looks like garbage: test before the next request. Returns a reason to stop it at once."""
+        t = self.test
+        if t is None or t.run != run or not t.passed:
+            return ""
+        t.odd = True
+        return f"{DAMAGED} (GPU memory was moved to RAM and the reply is garbage)" if self.memory_moved() else ""
+
+    def memory_moved(self) -> bool:
+        """Since the last self-test of the running engine. The UI and headless mode ask every second: a peak
+        between two requests would be missed otherwise."""
+        t = self.test
+        return t is not None and t.run == self.engine_run() and t.moved(self.shared(), self.vram())
+
+    def check_thin(self, rec: replies.Reply | None, tokens: int, run: float) -> None:
+        """Far more tokens than text: the reply went silent on the way, so test before the next request."""
+        if rec and tokens >= selftest.THIN_TOKENS and rec.chars < tokens:
+            rec.odd = True
+            self.suspect(run)
 
     async def _fetch_served_name(self, e: ModelEntry) -> None:
         """Engines that reject any other model name (Strata) get the one their /v1/models lists."""
@@ -764,6 +837,29 @@ class ProviderRouter:
                 return await asyncio.get_running_loop().run_in_executor(None, self._unload)
             finally:
                 self.swapping = False
+
+    async def live_tokens(self) -> float | None:
+        """Tokens the engine generated so far; None if it doesn't say or answers several requests."""
+        from .stats import parse_prometheus
+        eng = self.engine()
+        names = eng.metric_names if eng else {}
+        if not names.get("live_tokens") or self.inflight != 1:
+            return None
+        host, port = self.engine_addr()
+        try:
+            resp = await asyncio.wait_for(engine_request(host, port, "GET", eng.metrics_path), 3)
+            try:
+                raw = parse_prometheus((await asyncio.wait_for(resp.read(), 3)).decode())
+            finally:
+                resp.close()
+        except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, ValueError):
+            return None
+        return raw.get(names["live_tokens"])
+
+    def damaged(self, status: int, text: str) -> bool:
+        """The engine's error reply means its loaded model is damaged (engine.toml `broken_errors`)."""
+        eng = self.engine()
+        return status >= 500 and eng is not None and any(x in text for x in eng.broken_errors)
 
     def sick(self, reason: str, run: float) -> None:
         """A reply showed that engine run `run` is broken: unload it once its other requests ended
@@ -1119,8 +1215,13 @@ class ProviderRouter:
                 return
             host, port = self.engine_addr()
             data = self.prepare_openai(e, path, data)
-            await self.forward(req, writer, target or req.target, json.dumps(data).encode(), host, port, name,
-                               passive=False)
+            rec = self.tape.start(e.id, path, replies.asked(data)) if need in ("chat", "completions", "responses", "messages") else None
+            try:
+                await self.forward(req, writer, target or req.target, json.dumps(data).encode(), host, port, name,
+                                   passive=False, rec=rec)
+            finally:
+                if rec:
+                    self.tape.end(rec)
         finally:
             self.release()
 
@@ -1182,21 +1283,37 @@ class ProviderRouter:
         writer.write(b"data: [DONE]\n\n")
 
     async def forward(self, req: Request, writer, target: str, body: bytes, host: str, port: int,
-                      model_name: str | None, passive: bool) -> None:
+                      model_name: str | None, passive: bool, rec: replies.Reply | None = None) -> None:
         """Send to the engine and relay the answer. JSON and SSE bodies get the
         client's model name; anything else is piped unchanged."""
         watch = Watch(False, 0, 0) if passive else self.watch()
-        run, deadline = self.engine_run(), Deadline(watch)
+        run, deadline = self.engine_run(), Deadline(watch, None if passive else self.live_tokens, self.memory_moved)
         noise = NoiseDetector() if watch.noise and not quotes_noise(body) else None
+        odd = selftest.Gibberish() if watch.selftest and rec else None
+
+        def saw(parts: list[tuple[str, str]]) -> str:
+            """Record what the model wrote; a reason to stop the reply, or ""."""
+            if rec:
+                self.tape.write(rec, parts)
+            if odd and any([odd.feed(t) for _, t in parts]):
+                rec.odd = True
+                return self.suspect(run)
+            return ""
+
+        def ended(why: str) -> None:
+            if rec:
+                self.tape.end(rec, why)
         try:
             resp = await timed(engine_request(host, port, req.method, target,
                                               body if (body or req.method not in ("GET", "HEAD")) else None,
                                               req.headers), watch.first_min, "the engine did not answer")
         except Stalled as exc:
             self.sick(str(exc), run)
+            ended(str(exc))
             self.reply(req, writer, 504, oai_error(f"{OWNER}: {exc}; it is restarted, try again", "server_error"))
             return
         except (OSError, asyncio.IncompleteReadError) as exc:
+            ended(f"engine not reachable: {exc}")
             self.reply(req, writer, 502, oai_error(f"{OWNER}: engine not reachable: {exc}", "server_error"))
             return
         started = False
@@ -1204,6 +1321,7 @@ class ProviderRouter:
 
         async def broken(why: str, code: int) -> None:
             """End the reply with an error the client can see (a cut stream looks like a finished one)."""
+            ended(why)
             err = oai_error(f"{OWNER}: {why}", "server_error", "engine_failure")
             if not started:
                 self.reply(req, writer, code, err)
@@ -1229,7 +1347,20 @@ class ProviderRouter:
                     raw = json.dumps(obj).encode()
                 except (ValueError, UnicodeDecodeError):
                     obj = None
-                if noise and any([noise.feed(x) for x in reply_texts(obj)] + [noise.finish()]):
+                parts = reply_parts(obj)
+                why = saw(parts)
+                self.check_thin(rec, visible_tokens(obj), run)
+                if resp.status >= 400:
+                    ended(f"error {resp.status}: {raw.decode(errors='replace')[:300]}")
+                if watch.noise and self.damaged(resp.status, raw.decode(errors="replace")):
+                    why = DAMAGED
+                elif noise and visible_tokens(obj) >= EMPTY_TOKENS and not parts:
+                    why = EMPTY
+                if why:
+                    self.sick(why, run)
+                    await broken(f"{why}; it is restarted, try again", 502)
+                    return
+                if noise and any([noise.feed(x) for _, x in parts] + [noise.finish()]):
                     self.sick(NOISE, run)
                     await broken(f"{NOISE}; it is restarted, try again", 502)
                     return
@@ -1239,7 +1370,7 @@ class ProviderRouter:
             writer.write(("\r\n".join(keep + ["Connection: close", "", ""])).encode("latin-1"))
             await writer.drain()
             started = True
-            buf = b""
+            buf, wrote = b"", False
             async for chunk in deadline.items(resp.chunks()):
                 if not passive:
                     self.on_activity()
@@ -1249,18 +1380,30 @@ class ProviderRouter:
                         continue
                     done, buf = buf.rsplit(b"\n", 1)
                     lines = [_sse_line(ln, model_name) for ln in done.split(b"\n")]
-                    texts = [t for _, ts in lines for t in ts]
+                    texts = [t for _, ts, _ in lines for t in ts]       # (kind, text)
+                    wrote = wrote or bool(texts)
+                    if noise and not wrote and max(n for _, _, n in lines) >= EMPTY_TOKENS:
+                        self.sick(EMPTY, run)
+                        await broken(f"{EMPTY}; it is restarted, try again", 502)
+                        return
+                    if not texts:
+                        self.check_thin(rec, max(n for _, _, n in lines), run)
                     if texts:
                         deadline.progress()
-                        if noise and any([noise.feed(t) for t in texts]):
+                        if why := saw(texts):
+                            self.sick(why, run)
+                            await broken(f"{why}; it is restarted, try again", 502)
+                            return
+                        if noise and any([noise.feed(t) for _, t in texts]):
                             self.sick(NOISE, run)
                             await broken(f"{NOISE}; it is restarted, try again", 502)
                             return
-                    chunk = b"\n".join(ln for ln, _ in lines) + b"\n"
+                    chunk = b"\n".join(ln for ln, _, _ in lines) + b"\n"
                 writer.write(chunk)
                 try:
                     await writer.drain()      # raises if the client went away -> engine connection closes
                 except (ConnectionError, OSError):
+                    ended("the client closed the connection")
                     return
             if buf:
                 writer.write(_sse_line(buf, model_name or "")[0])
@@ -1320,5 +1463,8 @@ def make_router(ctx: Context, mgr, ensure: Callable[[str], str | None], default_
                             default_id=default_id, on_activity=on_activity, unload=unload, idle_expiry=idle_expiry)
     router.engine_run = lambda: mgr.state.started_at
     router.recover = mgr.recover
-    router.watch = lambda: Watch.from_dict(Settings.load().reply_checks)
+    router.engine = lambda: mgr.state.engine
+    router.watch = lambda: overrides.watch(Settings.load(), ctx, mgr.state.preset)
+    router.shared = lambda: getattr(mgr.sampler, "shared_bytes", None)
+    router.vram = lambda: getattr(mgr.sampler, "vram_bytes", None) if router.shared() is not None else None     # the same counters
     return router, invalidate

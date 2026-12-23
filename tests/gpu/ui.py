@@ -83,13 +83,19 @@ async def main():
               f"VRAM {snap.vram_used_gib} GiB via {snap.vram_source}")
 
         # switch to llama.cpp through the provider (unload, load the other engine)
-        lid = next((m["id"] for m in models if "ud-iq4_xs-1slot" in m["id"]), None)
-        t0 = time.time()
-        r = await asyncio.to_thread(http, "/v1/chat/completions",
-                                    {"model": lid, "messages": [{"role": "user", "content": "Say hi."}], "max_tokens": 60,
-                                     "reasoning_effort": "low"}, 600)
-        check("provider switches xe-serve -> llama.cpp", r["choices"][0]["finish_reason"] and
-              app.manager.state.preset and app.manager.state.preset.id == "llama-agent", f"{time.time() - t0:.0f}s")
+        other = next((e for e in app.router.entries() if e.engine.id == "llama-cpp"), None)
+        if other:
+            t0 = time.time()
+            r = await asyncio.to_thread(http, "/v1/chat/completions",
+                                        {"model": other.id, "messages": [{"role": "user", "content": "Say hi."}], "max_tokens": 60,
+                                         "reasoning_effort": "low"}, 600)
+            check("provider switches xe-serve -> llama.cpp", r["choices"][0]["finish_reason"] and
+                  app.manager.state.preset and app.manager.state.preset.id == other.preset.id, f"{time.time() - t0:.0f}s {other.id}")
+        else:
+            print("SKIP  provider switches xe-serve -> llama.cpp: no llama.cpp model downloaded")
+        await go("output")
+        check("live output shows the replies", "GPUs" in str(scr.query_one("#out-text").render()) or
+              len(scr.query_one("#out-menu").options) > 4, f"{len(app.router.tape.list())} replies")
         # stop from the menu
         await go("server")
         sm = scr.query_one("#server-menu")

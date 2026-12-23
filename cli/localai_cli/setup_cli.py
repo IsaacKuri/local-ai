@@ -17,6 +17,7 @@
   ik-local-ai-cli settings headroom [--vram GIB] [--ram GIB] [--engine ID]     memory to keep free (auto, off or GiB)
   ik-local-ai-cli settings reply-checks [--noise on|off] [--first MIN] [--stall MIN]    what counts as a broken engine
   ik-local-ai-cli settings safeguards [--on|--off] [--vram-max PCT] [--ram-max PCT]     refuse or stop loads over a limit
+      both take --model ENGINE/MODEL for one model's own values (they win over the global ones), and --clear
   ik-local-ai-cli settings disk                       WSL: space Windows could get back, and how
 
 Every command takes --json for machine-readable output. Exit code 0 = done, 1 = error, 2 = usage.
@@ -30,7 +31,7 @@ import time
 from dataclasses import asdict
 
 from . import backup, hf, modelsetup as ms
-from . import diskspace, headroom, health
+from . import diskspace, headroom, health, overrides
 from .guard import Safeguards
 from .idle import Settings
 from . import catalog as cat
@@ -193,11 +194,16 @@ def run(argv: list[str]) -> int:
     p.add_argument("--noise", choices=["on", "off"])
     p.add_argument("--first", type=int, metavar="MIN", help="longest wait for the first text, 0 = off")
     p.add_argument("--stall", type=int, metavar="MIN", help="longest pause inside a reply, 0 = off")
+    p.add_argument("--self-test", choices=["on", "off"], help="test the model when it may be damaged")
+    p.add_argument("--model", default="", metavar="ENGINE/MODEL", help="only for this model")
+    p.add_argument("--clear", action="store_true", help="with --model: follow the global values again")
     p = cmd(sp, "safeguards", "memory limits that refuse or stop a load (no option: show)")
     p.add_argument("--on", action="store_const", const=True, default=None, dest="enabled")
     p.add_argument("--off", action="store_const", const=False, dest="enabled")
     p.add_argument("--vram-max", type=int, metavar="PCT")
     p.add_argument("--ram-max", type=int, metavar="PCT")
+    p.add_argument("--model", default="", metavar="ENGINE/MODEL", help="only for this model")
+    p.add_argument("--clear", action="store_true", help="with --model: follow the global values again")
     cmd(sp, "disk", "WSL's disk file: its size, and how to give unused space back to Windows")
     cmd(mp, "guide", "the steps")
     cmd(mp, "engines", "engines and their setup mode")
@@ -291,9 +297,39 @@ def _gib(text: str | None, kind: str, cur: float | None) -> float | None:
     return v
 
 
+def _model_settings(a, s: Settings) -> int:
+    """reply-checks | safeguards with --model: that model's own values."""
+    ctx = Context()
+    engine, _, model = a.model.partition("/")
+    if model not in _engine(ctx, engine).models:
+        raise SystemExit(f"{engine} has no model '{model}' (ik-local-ai-cli --list models)")
+    onoff = lambda v: None if v is None else v == "on"
+    given = ({"selftest": onoff(a.self_test), "noise": onoff(a.noise), "first_min": a.first, "stall_min": a.stall}
+             if a.cmd == "reply-checks" else {"enabled": a.enabled, "vram_max_pct": a.vram_max, "ram_max_pct": a.ram_max})
+    given = {k: v for k, v in given.items() if v is not None}
+    if bad := [k for k, v in given.items() if not overrides.BY_KEY[k].valid(v)]:
+        b = overrides.BY_KEY[bad[0]]
+        raise SystemExit(f"{b.label} must be {b.low}..{b.high}")
+    group = {x.key for x in overrides.SETTINGS if x.group == a.cmd.replace("-", "_")}
+    own = overrides.own(s, engine, model)
+    new = {k: v for k, v in own.items() if not (a.clear and k in group)} | given
+    if new != own:
+        overrides.save(s, engine, model, new)
+        s.save()
+    base = overrides.inherited(s, ctx, engine, model)
+    _out(a, {"model": a.model, "own": new, "effective": {**base, **new}},
+         f"  {a.model}: {overrides.summary(new) or 'follows the global values'}"
+         + ("\nSaved. An open UI keeps its own values until it is restarted." if new != own else ""))
+    return 0
+
+
 def _memory_settings(a) -> int:
     """settings headroom | reply-checks | safeguards: change what was given, then show it."""
     s = Settings.load()
+    if getattr(a, "model", ""):
+        return _model_settings(a, s)
+    if getattr(a, "clear", False):
+        raise SystemExit("--clear needs --model ENGINE/MODEL")
     if a.cmd == "headroom":
         h, ctx = headroom.Headroom.from_dict(s.headroom), Context()
         if a.engine:
@@ -315,9 +351,10 @@ def _memory_settings(a) -> int:
                 raise SystemExit(f"{k} must be 0..1440 minutes")
         w = health.Watch.from_dict(s.reply_checks)
         w.noise = w.noise if a.noise is None else a.noise == "on"
+        w.selftest = w.selftest if a.self_test is None else a.self_test == "on"
         w.first_min = w.first_min if a.first is None else a.first
         w.stall_min = w.stall_min if a.stall is None else a.stall
-        changed, s.reply_checks = not (a.noise is a.first is a.stall is None), w.to_dict()
+        changed, s.reply_checks = not (a.noise is a.self_test is a.first is a.stall is None), w.to_dict()
         data, text = w.to_dict(), f"  {w.summary()}"
     else:
         sg = Safeguards.from_dict(s.safeguards)

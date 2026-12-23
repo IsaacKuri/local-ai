@@ -74,6 +74,32 @@ def test_stall(served):
     assert "three" in served.chat("hello")[1]
 
 
+@pytest.mark.parametrize("path", ["/v1/chat/completions", "/api/chat"])
+@pytest.mark.parametrize("mode,stream,why", [("nan", True, "damaged"), ("nan", False, "damaged"), ("empty", True, "without any text"),
+                                             ("empty", False, "without any text"), ("hollow", True, "without any text")])
+def test_a_damaged_model_is_restarted(served, monkeypatch, path, mode, stream, why):
+    """Tokens without text, or the engine's own error for it [ref: m-wsl-evict]."""
+    monkeypatch.setattr(health, "HOLLOW_CHECK_S", 0.2)
+    served.chat("hello")
+    first = pid(served)
+    t0 = time.time()
+    code, text = served.chat(mode, path=path, stream=stream)
+    assert why in text and time.time() - t0 < 15
+    assert "three" in served.chat("hello")[1] and pid(served) != first and served.router.recoveries == 1
+
+
+def test_one_character_over_and_over(served):
+    served.chat("same")
+    served.wait_phase("unloaded")
+    assert served.router.recoveries == 1
+    assert NoiseDetector().feed("!" * 1000) and not NoiseDetector().feed("-" * 300 + "\n" + " " * 2000)
+
+
+def test_checks_can_be_turned_off(served):
+    fast(served, noise=False)
+    assert served.chat("nan")[0] == 500 and served.chat("empty")[0] == 200 and served.router.recoveries == 0
+
+
 def test_no_answer_at_all(served):
     fast(served, first_min=1 / 60)
     code, text = served.chat("silent")

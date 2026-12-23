@@ -282,6 +282,7 @@ class ModelManifest:
     origin: str = "repo"                  # repo (engines/<id>/models) | user (~/.config/ik-local-ai/models)
     defaults: dict[str, str] = field(default_factory=dict)  # [defaults]: env the engine recommends for this model
     license: str = ""
+    safeguards: dict = field(default_factory=dict)       # [safeguards]: overrides.SETTINGS for this model
 
     @property
     def base_model(self) -> str:
@@ -461,6 +462,7 @@ class Engine:
     live_caps: str = ""                   # GET path with runtime capabilities (refines reasoning_efforts)
     served_model: bool = False            # [provider] served_model: the engine only accepts its own model name
                                           # (from its /v1/models); the provider rewrites "model" before forwarding
+    broken_errors: list[str] = field(default_factory=list)      # error texts of an engine whose model is damaged
     live_efforts: str = ""                # dotted key of the effort list in that JSON
     live_default: str = ""                # dotted key of the default effort (when it is "off", "on" picks a level)
     support: list[Support] = field(default_factory=list)
@@ -647,7 +649,8 @@ def _load_models(engine_id: str, d: Path, warnings: list[str]) -> dict[str, Mode
                 vendors=[str(v) for v in m.get("vendors", [])],
                 features=[str(x) for x in m.get("features", [])], origin=origin,
                 needs_patches=[str(x) for x in m.get("needs_patches", [])],
-                defaults={k: str(v) for k, v in data.get("defaults", {}).items()}, license=str(m.get("license", "")))
+                defaults={k: str(v) for k, v in data.get("defaults", {}).items()}, license=str(m.get("license", "")),
+                safeguards=dict(data.get("safeguards", {})))
         except (tomllib.TOMLDecodeError, KeyError, ValueError, TypeError) as exc:
             warnings.append(f"{engine_id}/models/{f.name}: {exc}" if origin == "repo" else f"{f}: {exc}")
     return out
@@ -719,7 +722,7 @@ def load_engines(warnings: list[str] | None = None) -> dict[str, Engine]:
                 features=[str(x) for x in prov.get("features", [])],
                 reasoning_efforts=[str(x) for x in prov.get("reasoning_efforts", [])],
                 live_caps=prov.get("live_caps", ""), served_model=bool(prov.get("served_model", False)), live_efforts=prov.get("live_efforts", ""),
-                live_default=prov.get("live_default", ""),
+                live_default=prov.get("live_default", ""), broken_errors=[str(x) for x in prov.get("broken_errors", [])],
                 support=[Support(s.get("vendor", "*"), list(s.get("archs", ["*"])), s.get("status", UNSUPPORTED),
                                  str(s.get("notes", "")).strip()) for s in data.get("support", [])],
                 deps=[DepSpec(x["id"], x.get("name", x["id"]), list(x.get("vendors", ["*"])), list(x.get("archs", ["*"])),

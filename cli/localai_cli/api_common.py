@@ -10,8 +10,10 @@ import time
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable
 
-from .health import Deadline, NoiseDetector, Stalled, quotes_noise, reply_texts, timed
+from .health import EMPTY_TOKENS, Deadline, NoiseDetector, Stalled, quotes_noise, reply_parts, timed, visible_tokens
 from .httpio import EngineError, engine_request, error_message
+from . import replies
+from .selftest import Gibberish
 
 Delta = Callable[[str, object], Awaitable[None]]   # (kind, value): reasoning | content | tool_calls
 
@@ -62,6 +64,19 @@ class Generation:
 async def run(router, entry, path: str, body: dict, on_delta: Delta | None = None) -> Generation:
     """Stream one OpenAI request through the engine. Raises EngineError.
     Tools for models without native tool calling go through the prompt (toolemu)."""
+    rec, note = router.tape.start(entry.id, path, replies.asked(body)), "the client closed the connection"
+    try:
+        g = await _run(router, entry, path, body, on_delta, rec)
+        note = ""
+        return g
+    except EngineError as exc:
+        note = exc.message
+        raise
+    finally:
+        router.tape.end(rec, note)
+
+
+async def _run(router, entry, path: str, body: dict, on_delta: Delta | None, rec) -> Generation:
     from . import toolemu
     parser = None
     if path.endswith("/chat/completions") and entry.tool_mode == "prompt" and toolemu.wants(body):
@@ -71,11 +86,12 @@ async def run(router, entry, path: str, body: dict, on_delta: Delta | None = Non
     body = router.prepare_openai(entry, path, body)
     host, port = router.engine_addr()
     g = Generation(t_start=time.time())
-    from .provider import NOISE
+    from .provider import DAMAGED, EMPTY, NOISE
     raw_body = json.dumps(body).encode()
     watch, engine_run = router.watch(), router.engine_run()
-    deadline = Deadline(watch)
+    deadline, wrote = Deadline(watch, router.live_tokens, router.memory_moved), False
     noise = NoiseDetector() if watch.noise and not quotes_noise(raw_body) else None
+    odd = Gibberish() if watch.selftest else None
 
     def sick(why: str, status: int) -> EngineError:
         router.sick(why, engine_run)
@@ -90,6 +106,8 @@ async def run(router, entry, path: str, body: dict, on_delta: Delta | None = Non
     try:
         if resp.status != 200:
             raw = await resp.read()
+            if watch.noise and router.damaged(resp.status, raw.decode(errors="replace")):
+                raise sick(DAMAGED, 502)
             raise EngineError(resp.status, error_message(raw), raw)
         async for _, data in deadline.items(resp.events()):
             if data.strip() == "[DONE]":
@@ -99,12 +117,22 @@ async def run(router, entry, path: str, body: dict, on_delta: Delta | None = Non
             except ValueError:
                 continue
             router.on_activity()
-            if texts := reply_texts(d):
+            if texts := reply_parts(d):
+                wrote = True
                 deadline.progress()
-                if noise and any([noise.feed(t) for t in texts]):
+                router.tape.write(rec, texts)
+                if odd and any([odd.feed(t) for _, t in texts]):
+                    rec.odd = True
+                    if why := router.suspect(engine_run):
+                        raise sick(why, 502)
+                if noise and any([noise.feed(t) for _, t in texts]):
                     raise sick(NOISE, 502)
             if isinstance(d.get("error"), (dict, str)):
                 raise EngineError(500, error_message(data.encode()))
+            if noise and not wrote and visible_tokens(d) >= EMPTY_TOKENS:
+                raise sick(EMPTY, 502)
+            if d.get("usage") and not texts:
+                router.check_thin(rec, visible_tokens(d), engine_run)
             if d.get("usage"):
                 g.usage = d["usage"]
             if isinstance(d.get("timings"), dict):

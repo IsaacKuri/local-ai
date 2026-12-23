@@ -57,6 +57,27 @@ def test_ui(ctx, install):
             await pick("stall_min")                         # 10 -> 20
             await pick("done")
             assert Settings.load().reply_checks["stall_min"] == 20
+            # one model's own safeguards
+            app.choose_model()
+            await until(lambda: isinstance(app.screen, PickScreen))
+            await pick("fake/fake-model")
+            await until(lambda: isinstance(app.screen, CycleScreen))
+            await pick("vram_max_pct")                      # global -> 80 %
+            await pick("done")
+            assert Settings.load().model_safeguards == {"fake/fake-model": {"vram_max_pct": 80}}
+            assert app._limits(app.selected).vram_max_pct == 80 and app.sg.vram_max_pct == 95
+            # live output shows the reply, and reloads the model
+            nav = app.screen.query_one("#nav")
+            nav.index = [c.id for c in nav.children].index("nav-output")
+            await pilot.pause(0.6)
+            shown = lambda: str(app.screen.query_one("#out-text").render())
+            assert "one two three" in shown() and "hello" in shown()
+            pid = app.manager.state.pid
+            app._output_action("out:restart")
+            await until(lambda: app.manager.state.phase == "ready" and app.manager.state.pid != pid or isinstance(app.screen, ConfirmScreen))
+            if isinstance(app.screen, ConfirmScreen):
+                await pick("ctx")
+                await until(lambda: app.manager.state.phase == "ready")
             # switching to the kept build stops the server first
             app._switch_back(app.ctx.engines["fake"])
             await until(lambda: updates.installed_version(app.ctx, app.ctx.engines["fake"]) == "v1")

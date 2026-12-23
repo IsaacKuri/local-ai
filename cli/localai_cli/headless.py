@@ -20,8 +20,9 @@ import urllib.request
 
 from . import models as mdl
 from . import updates
-from .config import SUPPORTED, Context, Engine, Preset
-from .guard import Safeguards, Watchdog, check_load
+from .config import is_wsl, SUPPORTED, Context, Engine, Preset
+from . import overrides
+from .guard import Watchdog, check_load
 from .headroom import mem_gib
 from .idle import Settings, fmt_minutes, parse_minutes
 from .provider import Controller, MainThreadQueue, catalog, make_router, pick_default
@@ -122,16 +123,19 @@ def run(args) -> int:
     mgr.wake_cb = lambda: ctl.ensure(mgr.state.preset.id) if mgr.state.preset else "no model selected"
 
     # safeguards, as in the UI (guard.py)
-    sg, watchdog, sg_blocked = Safeguards.from_dict(settings.safeguards), Watchdog(), {}
-    if sg.enabled:
+    watchdog, sg_blocked = Watchdog(), {}
+    limits = overrides.any_limits(settings, ctx)
+    if limits or is_wsl():                # under WSL the self-test needs the GPU counters (selftest.py)
         mgr.sampler = gpu_sampler(ctx.gpu)
         mgr.sampler.start()
-        say(f"safeguards: {sg.summary()}")
+    if limits:
+        say(f"safeguards: {overrides.safeguards(settings, ctx, preset).summary()}")
 
     def guard(p: Preset) -> str | None:
         if p.id in sg_blocked:
             return f"safeguard: {p.name} went over the limits when it last ran ({sg_blocked[p.id]})"
         avail, total = mem_gib()
+        sg = overrides.safeguards(settings, ctx, p)
         return check_load(sg, ctx, p, total - avail, total, mgr.advise(p) if sg.enabled else None)
     mgr.guard = guard
 
@@ -239,10 +243,13 @@ def run(args) -> int:
                         mgr.touch()
                 except Exception:
                     pass
+            if router:
+                router.memory_moved()
             if router and (router.inflight or router.waiting):
                 mgr.touch()
-            if sg.enabled and time.time() - last_guard >= 1:
+            if limits and time.time() - last_guard >= 1:
                 last_guard = time.time()
+                sg = overrides.safeguards(settings, ctx, st.preset)
                 avail, total = mem_gib()
                 vram = mgr.sampler.vram_bytes
                 over = watchdog.feed(sg, total - avail, total, vram / 2**30 if vram is not None else None, ctx.vram_gib)
