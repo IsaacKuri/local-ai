@@ -32,7 +32,8 @@ ik-local-ai-cli --help         # headless and listing flags
 | `logs [engine] [--errors] [--source S] [--since T] [-n N] [--json]` | Read the persistent engine logs (see *Engine logs*) |
 | `model guide\|engines\|list\|search\|files\|add\|download\|check\|params\|preset\|remove\|catalog` | Guided model setup without the UI, for scripts and agents (`--json` on each; [docs/MODEL-SETUP.md](../docs/MODEL-SETUP.md)) |
 | `engine install ENGINE [REF] [--no-test] [--without PATCH\|all]` · `engine rollback ENGINE` | Build and load-test a release, then switch to it · switch back to the kept build |
-| `settings headroom [--vram GIB] [--ram GIB] [--engine ID]` · `settings reply-checks` · `settings safeguards` | [Memory to keep free](#memory-headroom), [broken-engine checks](#when-an-engine-breaks), load limits |
+| `profile list\|show\|set\|copy\|save\|reset` | [Customize profiles](#customizing-profiles) without the UI |
+| `settings safeguards` | [Memory to keep free and broken replies](#safeguards), for all models, one engine or one model |
 | `settings disk` | WSL: how much space its disk file could give back to Windows, and how ([wsl-settings.MD](../wsl-settings.MD)) |
 | `settings export [PATH]` · `settings import ZIP [--paths]` | Save / restore your settings, presets and added models as one zip |
 
@@ -56,7 +57,7 @@ PgUp/PgDn to scroll long text such as release notes.
 
 ## Views
 
-- **Network & keys:** LAN access on/off, the one-time Windows forwarding, allowed devices,
+- **Network & keys:** the model provider and what it offers, LAN access on/off, the one-time Windows forwarding, allowed devices,
   API keys (new, revoke, last use) and whether this computer needs a key too (see *API keys and
   LAN access* below).
 - **Dashboard:** server state, preset, PID, uptime and endpoint, plus 3-minute graphs:
@@ -86,30 +87,33 @@ PgUp/PgDn to scroll long text such as release notes.
   the model* is the first aid. Shows requests through the model provider (not the engine's own port). The text is kept in
   memory only, 64K characters per reply, and never saved. It costs about 0.4 µs per token and, while the view is open,
   3 % of a CPU core; the speed of the model doesn't change [ref: m-wsl-evict].
-- **Server & presets:** only the actions that apply now (*Start*, or *Stop*, *Switch to*
-  the selected preset and *Unload model now* while one runs), *Settings* (auto-unload when
-  idle, safeguards), the model provider, a GPU switch (with more than one registered GPU), and the presets
-  for the selected GPU from every engine, grouped by engine with its support status.
-  - **Preset titles** are `<model> · <context> · <quant> · <slots>`; the provider uses the same names.
-  - **Preset details:** what the preset is for, then the same rows for every model: capabilities (tool calling, reasoning, vision, JSON mode), context, memory (and whether it fits comfortably), measured speed, where the weights come from and whether they're downloaded, the engine, the provider model id, then the engine settings and the `--headless` command.
-  - **Custom presets** are marked ✎.
-- **Engines:** for each engine module:
-  - **Support** on the selected GPU (✓ supported / ⚠ experimental / ✖ unsupported, with the engine's notes).
-  - **Dependencies:** what this GPU and platform need, with live checks. Installing runs in the terminal; the UI steps aside so sudo can prompt.
-  - **Install / Update:** the release notes for everything you'd gain, then *Accept*. Builds run as background jobs with progress here and in the install log.
-  - **Versions & rollback:** every release, marked installed / newer / older. A rollback shows the notes you'd **lose**. llama.cpp and xe-serve are [built side by side](#engine-builds): the previous build is kept and switching back to it is instant.
-  - **Models:** download (resumable), verify (size + sha256), delete (files shared with another downloaded model are kept).
-  - **Customize presets:** opens your presets for the card (`~/.config/ik-local-ai/profiles/<engine>/<card>.toml`, created from a copy of the default preset) in `$EDITOR`.
-  - **Uninstall engine:** removes the source, build and logs. Models stay.
+- **Model profiles:** start and stop, and every profile for the selected GPU under its model, downloaded models first.
+  A profile is a preset: a model with its settings. The highlighted one is explained on the right (capabilities,
+  context, memory, measured speed, what you changed, safeguards, provider model id). **Enter** opens its menu:
+  - **Start** (or *Restart*, *Stop the running model and start this*, *Download the model*), **Select** without starting.
+  - **Customize…** changes the common settings in a list, with a live memory estimate; **Edit as text…** opens the
+    profile in `$EDITOR`, filled in, with the settings it doesn't use as comments. See [Customizing profiles](#customizing-profiles).
+  - **Copy to a new profile…**, **Safeguards for this model…**, and **Back to the curated profile…** or **Delete this profile…**.
+  - **Tags:** *customized* (a curated profile you changed), *yours* (one you made), *AI-tuned*.
+- **Engine settings:** what concerns the whole app, then one row per engine.
+  - **App:** unload when idle, the GPU (switch, detect again), versions of ik-local-ai-cli, checking for updates, and
+    export / import of your settings (one zip).
+  - **Enter on an engine** lists its actions, each explained below the list:
+    - **Install / Update:** the release notes for everything you'd gain, then *Accept*. Builds run as background jobs with progress here and in the install log.
+    - **Dependencies:** what this GPU and platform need, with live checks. Installing runs in the terminal; the UI steps aside so sudo can prompt.
+    - **Versions & rollback:** every release, marked installed / newer / older. A rollback shows the notes you'd **lose**. llama.cpp and xe-serve are [built side by side](#engine-builds): the previous build is kept and switching back to it is instant.
+    - **Memory to keep free, reply checks:** this engine's own [safeguards](#safeguards).
+    - **Models:** opens Models & storage.
+    - **Uninstall:** removes the source, build and logs. Models stay.
 
   Updates are checked against GitHub at startup (cached for an hour); *Check for
   updates now* forces it. Anything not `supported` on the GPU asks first.
+- **Safeguards:** memory to keep free, broken replies, and exceptions for one engine or model ([below](#safeguards)).
 - **Model setup:** the guided setup — engine, model (curated, the engine build's own catalog,
   or a Hugging Face search for GGUF engines), quantization with its fit on this GPU, options
   (n-gram/engram table, vision projector, MTP drafter), download, then the settings with safe
-  defaults for this machine and a live memory estimate, saved as a preset for the card. Also: the
-  models you added (download, make a preset, remove), **Export / Import settings** (one zip), and
-  *Refresh engine model lists*. Same steps on the command line: see below and
+  defaults for this machine and a live memory estimate, saved as a profile for the card. Also: the
+  models you added (download, make a profile, remove) and *Refresh engine model lists*. Same steps on the command line: see below and
   [docs/MODEL-SETUP.md](../docs/MODEL-SETUP.md).
 - **Downloads:** what is downloading now (progress bar, size, speed, time left, the last log
   lines), models left half-downloaded on disk (only files of their own count), and what
@@ -186,7 +190,7 @@ The CLI is versioned with [SemVer](https://semver.org/) and three channels:
 `0.2.0-beta.3` < `0.2.0-rc.1` < `0.2.0`. A clone follows the channel of the version
 it runs until you pick another one (saved in `~/.local/share/ik-local-ai/cli-state.json`).
 
-- **In the UI:** Engines → *ik-local-ai-cli … versions*. It fetches the release tags
+- **In the UI:** Engine settings → *Version*. It fetches the release tags
   and lists the releases in your channel, plus *Roll back to the previous version*.
   The detail shows what you gain, or what a rollback loses, from `CHANGELOG.md`.
   Accept runs the switch in the terminal; restart the UI afterwards.
@@ -254,27 +258,31 @@ them the build runs unprotected and the log says so (`IK_BUILD_SANDBOX=off` turn
 `require` refuses to build without it). It protects against a bad build, not against a malicious engine:
 the result runs as your user. Strata is prebuilt and installs in place.
 
-## Memory headroom
+## Customizing profiles
 
-Server & presets → *Settings* → *Headroom*, or `ik-local-ai-cli settings headroom`: memory an engine
-leaves free for everything else, for all engines or per engine. Automatic is 1 GiB of VRAM, and 6 GiB of
-RAM (a fifth of the RAM on small machines).
+Curated profiles are never changed themselves. Your version is saved in
+`~/.config/ik-local-ai/profiles/<engine>/<card>.toml` under the same id, replaces the curated one in every list, is tagged
+*customized*, and shows what differs. It survives updates and is part of the settings export. *Back to the curated
+profile* removes it.
 
-| Engine | VRAM | Host RAM |
-|---|---|---|
-| all | Before a load, the preset's need is compared with what is free. If it is too tight you are asked, and offered a context that fits. Never reduced silently. | The engine is stopped when it uses more than was available at start minus the headroom |
-| xe-serve | also keeps the value you set free itself (`--vram-reserve-mb`) | |
-| llama.cpp | | its prompt cache (8 GiB) shrinks to a quarter of the limit when RAM is short |
-| Strata | also keeps it free itself on NVIDIA and AMD (`vram-reserve-mib`; not tested on hardware) | |
+- Measured numbers (VRAM, speed) belong to the settings they were measured with. They are dropped when you change a
+  setting, and memory is estimated instead. An AI-tuned profile you edit keeps its mark and says that it was edited.
+- Text is checked before it is saved; when it can't work you can go back to the editor. Another `id` saves it as a new profile.
+- A running model keeps its settings until it is restarted; you are asked.
 
-Loads from the provider or `--headless` can't ask: they go ahead with a warning in the engine log, or
-are refused when [safeguards](#safeguards) are on. VRAM used by other programs is known in the UI, and
-headless with safeguards on; otherwise the whole card counts as free.
+The same without the UI:
+
+    ik-local-ai-cli profile list                                  # what is curated, customized or yours
+    ik-local-ai-cli profile set xe-single --set context=65536     # setting ids: model params; or an env variable
+    ik-local-ai-cli profile show xe-single > p.toml               # edit it, then:
+    ik-local-ai-cli profile save xe-single p.toml
+    ik-local-ai-cli profile copy xe-single "Long context"
+    ik-local-ai-cli profile reset xe-single
 
 ## When an engine breaks
 
-An engine can go wrong without crashing. For requests through the model provider (Settings → *Reply
-checks*, or `ik-local-ai-cli settings reply-checks`):
+An engine can go wrong without crashing. For requests through the model provider ([Safeguards](#safeguards) →
+*Broken replies*):
 
 - **Damaged model (self-test):** another program that fills the card can damage the loaded model, seen under WSL2
   [ref: m-wsl-evict]. It may then write readable nonsense that no filter can tell from an answer. So the model answers
@@ -298,33 +306,41 @@ isn't checked.
 
 ## Safeguards
 
-Off by default. Server & presets → *Settings* → *Safeguards* turns them on and sets the limits
-(VRAM 80–98 % of the GPU, host RAM 70–95 %, and how many seconds over a limit
-count). When on:
+The Safeguards view, or `ik-local-ai-cli settings safeguards`. Every value applies to all models; an exception for one
+engine or one model wins over it, value by value.
 
-- **Before a load:** a preset is refused if its VRAM need (measured `vram_gib`, else
-  the model's `min_vram_gib`) is over the VRAM limit, or if host RAM is already over
-  the RAM limit. This applies to Start, the model provider and reloads after an
-  idle unload, with the reason in the error.
-- **While loading or running:** if RAM or VRAM stays over its limit, a load in
-  progress is stopped and a running model is unloaded. That preset is then refused
-  until you change the limits, so it can't load, cross the limit and unload in a loop.
-- **VRAM in use** is read from the Windows GPU counters on WSL. Where it can't be
-  read, only the pre-load VRAM check applies.
+**Memory.** One amount per kind stays free for everything else. Each can be off on its own.
 
-Engines that size their KV cache to fill the card (xe-serve's multi-slot Qwen4
-presets) sit near 97 % VRAM by design; use the 98 % limit for them.
+| Setting | Default | What it does |
+|---|---|---|
+| Keep VRAM free | 1 GiB | If loading a profile would leave less, you are asked, and offered a context that fits. Never reduced silently. |
+| Keep RAM free | 6 GiB (a fifth on small machines) | The same question; and the engine is stopped when it uses more than was available at start minus this. |
+| Enforce the limits | off | Refuses such loads instead of asking, and unloads a model when memory runs short while it loads or runs. |
+| Unload when low for | 5 s | How many seconds in a row memory has to be short before that. Not the same as *Unload when idle*. |
 
-### Safeguards for one model
+- **Loads that programs request** (the provider, `--headless`) can't ask: they go ahead with a warning in the engine log,
+  or are refused with *Enforce the limits*.
+- **Running short** means less than half of the amount is left. An engine that fills the card leaves exactly the amount
+  itself, and other programs always take a little of it. The profile is then refused until you change a safeguard, so it
+  can't load, run short and unload in a loop.
+- **What a profile needs** is its measured VRAM, else an estimate, else the model's minimum. VRAM used by other programs
+  is read from the Windows GPU counters on WSL; elsewhere the whole card counts as free and only loads are checked.
+- **What engines do with an amount you set:** xe-serve keeps the VRAM free itself (`--vram-reserve-mb`), Strata too on
+  NVIDIA and AMD (`vram-reserve-mib`; not tested on hardware). llama.cpp shrinks its prompt cache (8 GiB) to a quarter
+  of the RAM limit when RAM is short.
 
-Server & presets → *Settings* → *Per-model safeguards* gives a model its own memory limits and reply checks. What is
-set there wins over the global value; everything else follows it, also when it changes later. The same without the UI:
+**Broken replies.** Self-test, unreadable or empty text, and how long a reply may stand still: [When an engine
+breaks](#when-an-engine-breaks).
 
-    ik-local-ai-cli settings safeguards --model xe-serve/<model id> --on --vram-max 85
-    ik-local-ai-cli settings reply-checks --model xe-serve/<model id> --stall 20 --self-test off
+    ik-local-ai-cli settings safeguards                                             # show
+    ik-local-ai-cli settings safeguards --keep-vram 2 --keep-ram off --enforce on   # GiB, auto or off
+    ik-local-ai-cli settings safeguards --engine llama-cpp --keep-vram 1.5
+    ik-local-ai-cli settings safeguards --model xe-serve/<model id> --stall 20 --self-test off
     ik-local-ai-cli settings safeguards --model xe-serve/<model id> --clear
 
-A model file can carry defaults in `[safeguards]` ([engines/README.md](../engines/README.md)); your own values win over them.
+`settings headroom` and `settings reply-checks` still work, and so do `--on`, `--off`, `--vram-max` and `--ram-max` (percent).
+A model file can carry its own values in `[safeguards]` ([engines/README.md](../engines/README.md)); they rank between
+the engine's and yours for the model.
 
 ## Benchmarks
 
@@ -473,7 +489,7 @@ when idle applies as before, and the next request loads the model again.
 - Embeddings (`/v1/embeddings`, `/api/embed`): the presets are chat models.
 - A `context_length` above the preset's (LM Studio): the error lists presets that fit.
 - Model management (`/api/create|copy|delete|push|blobs`, `/api/v1/models/download`): models are
-  managed here (Engines → Models). `/api/pull` succeeds for models that are already downloaded.
+  managed here (Models & storage). `/api/pull` succeeds for models that are already downloaded.
 - LM Studio `integrations` (MCP). Unknown models get `404 model_not_found` with the list of
   available ids.
 
@@ -558,8 +574,8 @@ A model loaded from the UI is unloaded after a period with no requests, which fr
 its VRAM (about 18 GiB for the Agents preset) and host RAM.
 
 - **Wait time:** the default is **30 min**. Choose *Off*, 15 min, 30 min, 60 min,
-  2 hours or *Custom* (`45`, `90m`, `1h30m`, up to 7 days) under Server & presets →
-  *Settings* → *Auto-unload when idle*. The setting is saved in `~/.config/ik-local-ai/settings.json`.
+  2 hours or *Custom* (`45`, `90m`, `1h30m`, up to 7 days) under Engine settings →
+  *Unload when idle*. The setting is saved in `~/.config/ik-local-ai/settings.json`.
 - **Same endpoint after unload:** the UI keeps the engine's normal port open
   (`127.0.0.1:18742` for xe-serve) through a small proxy, and runs the engine on the
   next port (18743).
@@ -582,8 +598,10 @@ cli/
 └── localai_cli/
     ├── __main__.py        flags: UI, --headless, --list
     ├── app.py             Textual UI (views, navigation)
-    ├── engines_ui.py      Engines view: deps, install/update/rollback, models, custom presets
-    ├── screens.py         log view, confirm / pick dialogs, idle and safeguard pickers
+    ├── engines_ui.py      Engine settings view: app settings; per engine install, update, rollback, dependencies
+    ├── profiles.py        customize, copy, edit as text and reset profiles
+    ├── profiles_ui.py     Model profiles view
+    ├── screens.py         log view, confirm / pick / settings dialogs, idle picker
     ├── config.py          user config, GPU registry, engine modules, profiles, manifests
     ├── updates.py         GitHub releases, changelogs, install state
     ├── models.py          manifest status, download, verify, delete
@@ -602,12 +620,12 @@ cli/
     ├── storage.py         model and engine storage
     ├── recommend.py       Recommended view and --list recommend
     ├── selfupdate.py      versions of the CLI: channels, update, rollback
-    ├── guard.py           hardware safeguards (limits, pre-load check, watchdog)
-    ├── overrides.py       one model's own safeguards and reply checks; the table of all settings
+    ├── safeguards.py      the table of all safeguards, exceptions, watchdog, migration of older settings
+    ├── safeguards_ui.py   Safeguards view
     ├── selftest.py        is the loaded model damaged? questions with known answers
     ├── replies.py         the text of the last replies (memory only)
     ├── output_ui.py       Live output view
-    ├── headroom.py        VRAM and RAM to keep free: settings, check before a load, RAM limit
+    ├── headroom.py        what a load would leave free, and the RAM an engine may use
     ├── builds.py          side-by-side engine builds: sandbox, load test, switch, rollback
     ├── sandbox.py         bubblewrap and memory-limited scopes
     ├── health.py          reply checks (noise, stalls) and the crash-loop limit

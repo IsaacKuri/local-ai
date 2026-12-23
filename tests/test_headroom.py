@@ -6,7 +6,7 @@ import pytest
 
 from localai_cli import headroom as hr
 from localai_cli import sandbox
-from localai_cli.guard import Safeguards, check_load
+from localai_cli import safeguards as sg
 from localai_cli.idle import Settings
 from localai_cli.server import ServerManager
 
@@ -15,9 +15,9 @@ def preset(ctx, pid):
     return ctx.find_preset(pid)[2]
 
 
-def save(**kw):
+def save(scope, **kw):
     s = Settings.load()
-    s.headroom = kw
+    sg.save(s, scope, kw)
     s.save()
 
 
@@ -31,10 +31,9 @@ def run(mgr, p):
 
 
 def test_values_and_defaults():
-    h = hr.Headroom.from_dict({"vram_gib": 2, "engines": {"fake": {"ram_gib": 3}, "x": {"vram_gib": "bad"}}})
-    v = h.for_engine("fake")
-    assert (v.vram, v.ram_gib) == (2, 3) and h.for_engine("other").ram_gib is None
-    assert h.to_dict() == {"vram_gib": 2.0, "engines": {"fake": {"ram_gib": 3.0}}}
+    s = Settings(guards={"all": {"vram_free_gib": 2}, "engines": {"fake": {"ram_free_gib": 3}, "x": {"vram_free_gib": "bad"}}})
+    v = sg.limits(s, engine="fake").room
+    assert (v.vram, v.ram_gib) == (2, 3) and sg.limits(s, engine="x").room == hr.Values(2, None)
     assert hr.Values().vram == 1 and hr.ram_reserve(None, 50) == 6 and hr.ram_reserve(None, 16) == pytest.approx(3.2)
     assert hr.ram_limit(6, 49, 50) == 43 and hr.ram_limit(0, 49, 50) == 0 and hr.ram_limit(6, 5, 50) == hr.MIN_LIMIT_GIB
 
@@ -48,11 +47,28 @@ def test_vram_check_and_the_context_that_fits(ctx):
     assert "11.0 GiB is free" in hr.check(ctx, small, hr.Values(), 13).text
 
 
-def test_safeguards_refuse_what_headroom_warns_about(ctx):
-    big = preset(ctx, "fake-big")
-    a = hr.check(ctx, big, hr.Values(), None)
-    assert check_load(Safeguards(enabled=False), ctx, big, 1, 50, a) is None
-    assert "120K would fit" in check_load(Safeguards(enabled=True, vram_max_pct=100), ctx, big, 1, 50, a)
+def test_enforced_limits_refuse_what_is_only_asked_otherwise(ctx):
+    a = hr.check(ctx, preset(ctx, "fake-big"), hr.Values(), None)
+    assert sg.refusal(sg.Limits(), a) is None and sg.refusal(sg.Limits(enforce=True), None) is None
+    assert "120K would fit" in sg.refusal(sg.Limits(enforce=True), a)
+
+
+@pytest.mark.parametrize("room,trips", [(hr.Values(2, 0), "VRAM"), (hr.Values(0, 8), "RAM"), (hr.Values(0, 0), None)])
+def test_each_limit_can_be_off_on_its_own(ctx, room, trips):
+    """0.5 GiB of VRAM and 2 GiB of RAM are left."""
+    w, lim = sg.Watchdog(), sg.Limits(room, True, 2)
+    got = [w.feed(lim, 48, 50, 23.5, 24) for _ in range(4)]
+    assert got[0] is None and got[2] is None and got[3] is None          # after 2 s, once
+    assert (trips in got[1] if trips else got[1] is None)
+    assert w.feed(sg.Limits(room, False, 2), 48, 50, 23.5, 24) is None
+    assert hr.check(ctx, preset(ctx, "fake-big"), hr.Values(0, 0), 20, 0.5, 50) is None
+
+
+def test_a_model_may_use_what_the_engine_left_free():
+    """An engine that fills the card leaves the amount itself; other programs taking a little is no emergency."""
+    w = sg.Watchdog()
+    assert all(w.feed(sg.Limits(hr.Values(1, 0), True, 1), 0, 50, used, 24) is None for used in (23.0, 23.2, 23.4))
+    assert "0.4 GiB of VRAM left" in w.feed(sg.Limits(hr.Values(1, 0), True, 1), 0, 50, 23.6, 24)
 
 
 def test_the_helper_gets_the_values(ctx, install):
@@ -62,7 +78,7 @@ def test_the_helper_gets_the_values(ctx, install):
         assert run(mgr, preset(ctx, "fake-small")).phase == "ready"
         assert "IK_VRAM_RESERVE_MB" not in "".join(mgr.lines)             # automatic: the engine's own default
         mgr.stop()
-        save(engines={"fake": {"vram_gib": 1.5}})
+        save("fake", vram_free_gib=1.5)
         run(mgr, preset(ctx, "fake-small"))
         assert re.search(r'"IK_VRAM_RESERVE_MB": "1536"', "".join(mgr.lines))
     finally:
@@ -94,11 +110,45 @@ def test_stale_vram_samples_are_ignored(ctx):
 
 def test_cli(ctx, capsys):
     from localai_cli.setup_cli import run as cli
+    assert cli(["settings", "safeguards", "--keep-vram", "2", "--keep-ram", "off", "--enforce", "on", "--stall", "5"]) == 0
+    assert cli(["settings", "safeguards", "--engine", "fake", "--keep-vram", "auto"]) == 0
+    g = {"all": {"vram_free_gib": 2.0, "ram_free_gib": 0, "enforce": True, "stall_min": 5}, "engines": {"fake": {"vram_free_gib": "auto"}}}
+    assert Settings.load().guards == g
+    assert cli(["settings", "safeguards", "--keep-vram", "99"]) != 0 and cli(["settings", "safeguards", "--clear"]) != 0
+    assert cli(["settings", "safeguards", "--engine", "fake", "--clear"]) == 0
+    assert cli(["settings", "safeguards", "--stall", "10", "--keep-ram", "auto"]) == 0           # defaults aren't stored
+    assert Settings.load().guards == {"all": {"vram_free_gib": 2.0, "enforce": True}, "engines": {}}
+
+
+def test_the_older_commands_still_work(ctx):
+    from localai_cli.setup_cli import run as cli
     assert cli(["settings", "headroom", "--vram", "2", "--ram", "auto"]) == 0
     assert cli(["settings", "headroom", "--engine", "fake", "--vram", "off"]) == 0
-    assert Settings.load().headroom == {"vram_gib": 2.0, "engines": {"fake": {"vram_gib": 0.0}}}
-    assert cli(["settings", "reply-checks", "--stall", "5"]) == 0
+    assert cli(["settings", "reply-checks", "--noise", "off", "--stall", "5"]) == 0
+    assert Settings.load().guards == {"all": {"vram_free_gib": 2.0, "noise": False, "stall_min": 5}, "engines": {"fake": {"vram_free_gib": 0}}}
+    assert cli(["settings", "headroom", "--engine", "fake", "--vram", "auto"]) == 0              # = as for all engines
     assert cli(["settings", "safeguards", "--on", "--vram-max", "90"]) == 0
     s = Settings.load()
-    assert s.reply_checks["stall_min"] == 5 and s.safeguards["enabled"] and s.safeguards["vram_max_pct"] == 90
-    assert cli(["settings", "headroom", "--vram", "99"]) != 0
+    assert sg.own(s, "")["enforce"] and sg.own(s, "")["vram_free_gib"] == 2.4 and not sg.own(s, "fake")
+
+
+def test_settings_of_beta_3_are_taken_over(home, monkeypatch):
+    import json
+    monkeypatch.setattr(hr, "mem_gib", lambda: (45.0, 50.0))
+    f = home / "config/settings.json"
+    old = {"safeguards": {"enabled": True, "vram_max_pct": 95, "ram_max_pct": 90, "sustain_s": 10},
+           "headroom": {"vram_gib": 1.0, "engines": {"fake": {"vram_gib": 0.5, "ram_gib": 8}}}, "reply_checks": {"stall_min": 20, "noise": True}}
+    f.write_text(json.dumps(old))
+    s = Settings.load()                                 # 95 % of 24 GiB = 1.2 free; 90 % of 50 = 5, less than automatic
+    assert s.guards == {"all": {"vram_free_gib": 1.2, "enforce": True, "sustain_s": 10, "stall_min": 20},
+                        "engines": {"fake": {"vram_free_gib": 1.2, "ram_free_gib": 8}}}
+    s.save()
+    data = json.loads(f.read_text())
+    assert {k: data[k] for k in old} == old             # still there for a rollback to beta.3
+    sg.save(s, "", {})
+    s.save()
+    assert sg.own(Settings.load(), "") == {}            # and never read again
+    f.write_text(json.dumps({"safeguards": {"enabled": False, "vram_max_pct": 80}, "headroom": {"ram_gib": 0}}))
+    assert Settings.load().guards == {"all": {"ram_free_gib": 0}}
+    f.write_text("{}")
+    assert Settings.load().guards == {}

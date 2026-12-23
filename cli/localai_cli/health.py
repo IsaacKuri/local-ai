@@ -29,7 +29,7 @@ FIRST_CHOICES = [0, 30, 60, 120]              # minutes until the first text (lo
 
 @dataclass
 class Watch:
-    """Reply checks (settings.json `reply_checks`)."""
+    """Reply checks, as set in safeguards.py."""
     noise: bool = True
     stall_min: int = 10
     first_min: int = 60

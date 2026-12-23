@@ -60,10 +60,16 @@ async def main():
         await go("server")
         sm = scr.query_one("#server-menu")
         ids = [sm.get_option_at_index(i).id for i in range(sm.option_count)]
-        check("server menu has Start/Settings/Provider/presets",
-              {"act:start", "act:settings", "act:provider"} <= set(ids) and any(i and i.startswith("preset:") for i in ids),
+        check("model profiles lists Start and the profiles",
+              "act:start" in ids and any(i and i.startswith("preset:") for i in ids),
               f"{len(ids)} entries")
         await pick("#server-menu", "preset:xe-single")
+        if any(o.id == "select" for o in app.screen.query_one("#pick-list").options):
+            app.screen.query_one("#pick-list").highlighted = [o.id for o in app.screen.query_one("#pick-list").options].index("select")
+            await pilot.press("enter")
+        else:
+            await pilot.press("escape")
+        await pilot.pause(0.5)
         check("select preset xe-single", app.selected and app.selected.id == "xe-single", app.selected.name if app.selected else "")
         t0 = time.time()
         await pick("#server-menu", "act:start")
@@ -111,11 +117,9 @@ async def main():
         await go("engines")
         em = scr.query_one("#engines-menu")
         eids = [em.get_option_at_index(i).id for i in range(em.option_count)]
-        check("engines menu lists 3 engines", sum(1 for i in eids if i and i.endswith(":install")) >= 3 or
-              all(f"eng:{e}:models" in eids or any(x and x.startswith(f"eng:{e}") for x in eids) for e in ("xe-serve", "llama-cpp", "strata")),
-              f"{len(eids)} entries")
-        await pick("#engines-menu", "eng:llama-cpp:models")
-        check("engine models picker opens", len(app.screen_stack) == 3, type(app.screen).__name__)
+        check("engine settings lists 3 engines", {f"eng:{e}:menu" for e in ("xe-serve", "llama-cpp", "strata")} <= set(eids), f"{len(eids)} entries")
+        await pick("#engines-menu", "eng:llama-cpp:menu")
+        check("an engine's actions open", len(app.screen_stack) == 3, type(app.screen).__name__)
         await pilot.press("escape"); await pilot.pause(0.5)
 
         # --------------------------------------------------------- models & storage

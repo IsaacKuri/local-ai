@@ -203,7 +203,8 @@ def install(ctx: Context, eng: Engine, ref: str, job: Job, test: bool = True) ->
 
 
 def _install(ctx: Context, eng: Engine, ref: str, job: Job, test: bool) -> str | None:
-    from . import headroom, updates
+    from . import headroom, safeguards, updates
+    from .idle import Settings
     old = eng.src_dir(ctx.cfg)
     before = updates.installed_version(ctx, eng) or ""
     keeps = f" {before} is still installed and active." if before else ""
@@ -233,7 +234,7 @@ def _install(ctx: Context, eng: Engine, ref: str, job: Job, test: bool) -> str |
     job.log(f"Engine {eng.name}: {before or 'not installed'} -> {ref}  "
             f"(GPU {ctx.gpu.label if ctx.gpu else 'none'}; building in {new})")
     argv = helper_argv([str(eng.helper), "install", ref])
-    limit = headroom.ram_limit(headroom.load().for_engine(eng.id).ram_gib)
+    limit = headroom.ram_limit(safeguards.limits(Settings.load(), ctx, engine=eng.id).room.ram_gib)
     if sandbox.mode() != "off" and sandbox.can_isolate():
         argv = sandbox.bwrap(argv, writable=[new], readable=[REPO_ROOT, CONFIG_FILE, GPUS_FILE, old, eng.dir],
                              cwd=eng.dir)

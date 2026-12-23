@@ -14,10 +14,13 @@
   ik-local-ai-cli model catalog ENGINE [--refresh]    the build's model list (catalog engines)
   ik-local-ai-cli settings export [PATH]              zip of your settings, presets and added models
   ik-local-ai-cli settings import ZIP [--paths]       restore one (backs up the current settings first)
-  ik-local-ai-cli settings headroom [--vram GIB] [--ram GIB] [--engine ID]     memory to keep free (auto, off or GiB)
-  ik-local-ai-cli settings reply-checks [--noise on|off] [--first MIN] [--stall MIN]    what counts as a broken engine
-  ik-local-ai-cli settings safeguards [--on|--off] [--vram-max PCT] [--ram-max PCT]     refuse or stop loads over a limit
-      both take --model ENGINE/MODEL for one model's own values (they win over the global ones), and --clear
+  ik-local-ai-cli settings safeguards                 memory to keep free and reply checks (no option: show)
+      [--keep-vram GIB] [--keep-ram GIB] [--enforce on|off] [--unload-after S]
+      [--self-test on|off] [--noise on|off] [--first MIN] [--stall MIN]      (GIB: auto, off or a number)
+      [--engine ID | --model ENGINE/MODEL] [--clear]   an exception, which wins over the values for all models
+  ik-local-ai-cli profile list | show ID              the profiles for this card, or one as text
+  ik-local-ai-cli profile set ID --set K=V [--name N] customize one (yours replaces the curated one)
+  ik-local-ai-cli profile copy ID NAME | save ID FILE | reset ID
   ik-local-ai-cli settings disk                       WSL: space Windows could get back, and how
 
 Every command takes --json for machine-readable output. Exit code 0 = done, 1 = error, 2 = usage.
@@ -31,8 +34,8 @@ import time
 from dataclasses import asdict
 
 from . import backup, hf, modelsetup as ms
-from . import diskspace, headroom, health, overrides
-from .guard import Safeguards
+from . import diskspace, headroom, profiles
+from . import safeguards as sg
 from .idle import Settings
 from . import catalog as cat
 from . import models as mdl
@@ -186,25 +189,49 @@ def run(argv: list[str]) -> int:
         p = parent.add_parser(name, help=help_)
         p.add_argument("--json", action="store_true", help="machine-readable output")
         return p
-    p = cmd(sp, "headroom", "VRAM and host RAM engines leave free (no option: show)")
-    p.add_argument("--vram", metavar="GIB", help="auto, off or GiB")
-    p.add_argument("--ram", metavar="GIB", help="auto, off or GiB")
-    p.add_argument("--engine", default="", help="only for this engine (auto = the value for all engines)")
-    p = cmd(sp, "reply-checks", "when the provider restarts an engine (no option: show)")
-    p.add_argument("--noise", choices=["on", "off"])
-    p.add_argument("--first", type=int, metavar="MIN", help="longest wait for the first text, 0 = off")
-    p.add_argument("--stall", type=int, metavar="MIN", help="longest pause inside a reply, 0 = off")
-    p.add_argument("--self-test", choices=["on", "off"], help="test the model when it may be damaged")
-    p.add_argument("--model", default="", metavar="ENGINE/MODEL", help="only for this model")
-    p.add_argument("--clear", action="store_true", help="with --model: follow the global values again")
-    p = cmd(sp, "safeguards", "memory limits that refuse or stop a load (no option: show)")
-    p.add_argument("--on", action="store_const", const=True, default=None, dest="enabled")
-    p.add_argument("--off", action="store_const", const=False, dest="enabled")
-    p.add_argument("--vram-max", type=int, metavar="PCT")
-    p.add_argument("--ram-max", type=int, metavar="PCT")
-    p.add_argument("--model", default="", metavar="ENGINE/MODEL", help="only for this model")
-    p.add_argument("--clear", action="store_true", help="with --model: follow the global values again")
+    def scope(p) -> None:
+        p.add_argument("--engine", default="", metavar="ID", help="only for this engine")
+        p.add_argument("--model", default="", metavar="ENGINE/MODEL", help="only for this model")
+        p.add_argument("--clear", action="store_true", help="with --engine or --model: remove its exception first")
+
+    def replies(p) -> None:
+        p.add_argument("--self-test", choices=["on", "off"], dest="selftest", help="test the model when it may be damaged")
+        p.add_argument("--noise", choices=["on", "off"], help="end unreadable or empty replies")
+        p.add_argument("--first", metavar="MIN", dest="first_min", help="longest wait for the first text, 0 = off")
+        p.add_argument("--stall", metavar="MIN", dest="stall_min", help="longest pause inside a reply, 0 = off")
+    p = cmd(sp, "safeguards", "memory to keep free, and when a reply counts as broken (no option: show)")
+    p.add_argument("--keep-vram", metavar="GIB", dest="vram_free_gib", help="auto, off or GiB")
+    p.add_argument("--keep-ram", metavar="GIB", dest="ram_free_gib", help="auto, off or GiB")
+    p.add_argument("--enforce", choices=["on", "off"], help="refuse loads that leave too little, unload when memory runs short")
+    p.add_argument("--unload-after", metavar="S", dest="sustain_s", help="seconds memory has to be short")
+    replies(p)
+    scope(p)
+    p.add_argument("--on", action="store_const", const="on", dest="enforce", help="same as --enforce on")
+    p.add_argument("--off", action="store_const", const="off", dest="enforce", help="same as --enforce off")
+    p.add_argument("--vram-max", type=int, metavar="PCT", help="older form of --keep-vram: the share a model may use")
+    p.add_argument("--ram-max", type=int, metavar="PCT", help="older form of --keep-ram")
+    p = cmd(sp, "headroom", "older name: the memory part of `settings safeguards`")
+    p.add_argument("--vram", metavar="GIB", dest="vram_free_gib", help="auto, off or GiB")
+    p.add_argument("--ram", metavar="GIB", dest="ram_free_gib", help="auto, off or GiB")
+    scope(p)
+    p = cmd(sp, "reply-checks", "older name: the reply part of `settings safeguards`")
+    replies(p)
+    scope(p)
     cmd(sp, "disk", "WSL's disk file: its size, and how to give unused space back to Windows")
+    pp = top.add_parser("profile", help="model profiles (presets)").add_subparsers(dest="cmd", required=True)
+    cmd(pp, "list", "the profiles for this card, and what you changed")
+    cmd(pp, "show", "a profile as text, ready to edit").add_argument("id")
+    p = cmd(pp, "set", "customize a profile")
+    p.add_argument("id")
+    p.add_argument("--set", action="append", metavar="KEY=VALUE", help="setting id or env var; empty = the engine's default")
+    p.add_argument("--name", default="")
+    p = cmd(pp, "copy", "a new profile with the same settings")
+    p.add_argument("id")
+    p.add_argument("name")
+    p = cmd(pp, "save", "save an edited `profile show` text (- = standard input)")
+    p.add_argument("id")
+    p.add_argument("file")
+    cmd(pp, "reset", "drop your version: back to the curated profile, or delete one you made").add_argument("id")
     cmd(mp, "guide", "the steps")
     cmd(mp, "engines", "engines and their setup mode")
     p = cmd(mp, "list", "models an engine can set up")
@@ -282,98 +309,96 @@ def _values(ctx: Context, eng: Engine, m, sets: dict[str, str]) -> tuple[dict[st
     return vals, why
 
 
-def _gib(text: str | None, kind: str, cur: float | None) -> float | None:
-    if text is None:
-        return cur
-    t = text.strip().lower()
-    if t in ("auto", "off"):
-        return None if t == "auto" else 0.0
-    try:
-        v = float(t.removesuffix("gib").removesuffix("gb").removesuffix("g"))
-    except ValueError:
-        v = -1.0
-    if not 0 <= v <= headroom.MAX_GIB[kind]:
-        raise SystemExit(f"--{kind} must be auto, off or 0..{headroom.MAX_GIB[kind]:g} GiB")
-    return v
-
-
-def _model_settings(a, s: Settings) -> int:
-    """reply-checks | safeguards with --model: that model's own values."""
-    ctx = Context()
-    engine, _, model = a.model.partition("/")
-    if model not in _engine(ctx, engine).models:
-        raise SystemExit(f"{engine} has no model '{model}' (ik-local-ai-cli --list models)")
-    onoff = lambda v: None if v is None else v == "on"
-    given = ({"selftest": onoff(a.self_test), "noise": onoff(a.noise), "first_min": a.first, "stall_min": a.stall}
-             if a.cmd == "reply-checks" else {"enabled": a.enabled, "vram_max_pct": a.vram_max, "ram_max_pct": a.ram_max})
-    given = {k: v for k, v in given.items() if v is not None}
-    if bad := [k for k, v in given.items() if not overrides.BY_KEY[k].valid(v)]:
-        b = overrides.BY_KEY[bad[0]]
-        raise SystemExit(f"{b.label} must be {b.low}..{b.high}")
-    group = {x.key for x in overrides.SETTINGS if x.group == a.cmd.replace("-", "_")}
-    own = overrides.own(s, engine, model)
-    new = {k: v for k, v in own.items() if not (a.clear and k in group)} | given
-    if new != own:
-        overrides.save(s, engine, model, new)
+def _safeguards(a) -> int:
+    """settings safeguards | headroom | reply-checks: change what was given, then show it."""
+    s, ctx = Settings.load(), Context()
+    if a.engine and a.model:
+        raise SystemExit("use --engine or --model, not both")
+    scope = a.model or a.engine
+    if a.engine:
+        _engine(ctx, a.engine)
+    if a.model:
+        engine, _, model = a.model.partition("/")
+        if model not in _engine(ctx, engine).models:
+            raise SystemExit(f"{engine} has no model '{model}' (ik-local-ai-cli --list models)")
+    if a.clear and not scope:
+        raise SystemExit("--clear needs --engine or --model")
+    before = sg.own(s, scope)
+    new = {} if a.clear else dict(before)
+    for x in sg.SETTINGS:
+        text = getattr(a, x.key, None)
+        if text is None:
+            continue
+        if a.cmd == "headroom" and scope and text == "auto":        # there it always meant: as for all engines
+            new.pop(x.key, None)
+            continue
+        try:
+            new[x.key] = x.parse(text)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from None
+    for key, opt, total in (("vram_free_gib", "vram_max", ctx.vram_gib), ("ram_free_gib", "ram_max", headroom.mem_gib()[1])):
+        pct = getattr(a, opt, None)
+        if pct is not None:
+            if not 50 <= pct <= 100:
+                raise SystemExit(f"--{opt.replace('_', '-')} must be 50..100 percent")
+            new[key] = round(total * (100 - pct) / 100, 1)
+    if not scope:
+        new = {k: v for k, v in new.items() if v != sg.DEFAULTS[k]}
+    if new != before:
+        sg.save(s, scope, new)
         s.save()
-    base = overrides.inherited(s, ctx, engine, model)
-    _out(a, {"model": a.model, "own": new, "effective": {**base, **new}},
-         f"  {a.model}: {overrides.summary(new) or 'follows the global values'}"
-         + ("\nSaved. An open UI keeps its own values until it is restarted." if new != own else ""))
+    now = sg.effective(s, ctx, scope)
+    text = "\n".join(f"  {sg.BY_KEY[k].label:<26}{sg.BY_KEY[k].show(v):<20}{'' if where == 'default' else where}" for k, (v, where) in now.items())
+    if not scope:
+        text += "".join(f"\n  exception for {x}: {sg.summary(sg.own(s, x))}" for x in sg.exceptions(s))
+    _out(a, {"scope": scope or "all", "own": sg.own(s, scope), "effective": {k: {"value": v, "from": w} for k, (v, w) in now.items()},
+             "exceptions": {x: sg.own(s, x) for x in sg.exceptions(s)}},
+         text + ("\nSaved. An open UI keeps its own values until it is restarted." if new != before else ""))
     return 0
 
 
-def _memory_settings(a) -> int:
-    """settings headroom | reply-checks | safeguards: change what was given, then show it."""
-    s = Settings.load()
-    if getattr(a, "model", ""):
-        return _model_settings(a, s)
-    if getattr(a, "clear", False):
-        raise SystemExit("--clear needs --model ENGINE/MODEL")
-    if a.cmd == "headroom":
-        h, ctx = headroom.Headroom.from_dict(s.headroom), Context()
-        if a.engine:
-            _engine(ctx, a.engine)
-        v = h.engines.setdefault(a.engine, headroom.Values()) if a.engine else h.default
-        v.vram_gib, v.ram_gib = _gib(a.vram, "vram", v.vram_gib), _gib(a.ram, "ram", v.ram_gib)
-        changed, s.headroom = a.vram is not None or a.ram is not None, h.to_dict()
-        rows = []
-        for e in ctx.engines.values():
-            if not e.scaffold:
-                x = h.for_engine(e.id)
-                rows.append({"engine": e.id, "vram_gib": x.vram, "ram_gib": round(headroom.ram_reserve(x.ram_gib), 1),
-                             "vram_by": e.headroom_vram})
-        data = {"headroom": s.headroom, "effective": rows}
-        text = "\n".join(f"  {r['engine']:<10} keeps {r['vram_gib']:g} GiB VRAM and {r['ram_gib']:g} GiB RAM free" for r in rows)
-    elif a.cmd == "reply-checks":
-        for k, x in (("--first", a.first), ("--stall", a.stall)):
-            if x is not None and not 0 <= x <= 1440:
-                raise SystemExit(f"{k} must be 0..1440 minutes")
-        w = health.Watch.from_dict(s.reply_checks)
-        w.noise = w.noise if a.noise is None else a.noise == "on"
-        w.selftest = w.selftest if a.self_test is None else a.self_test == "on"
-        w.first_min = w.first_min if a.first is None else a.first
-        w.stall_min = w.stall_min if a.stall is None else a.stall
-        changed, s.reply_checks = not (a.noise is a.self_test is a.first is a.stall is None), w.to_dict()
-        data, text = w.to_dict(), f"  {w.summary()}"
+def _profile(a) -> int:
+    ctx = Context()
+    if a.cmd == "list":
+        kind = lambda p: "customized" if p.base else "ai-tuned" if p.ai_tuned else "yours" if p.origin == "custom" else "curated"
+        rows = [{"id": p.id, "engine": e.id, "model": p.model, "title": p.name, "kind": kind(p), "changes": profiles.changes(p)}
+                for e, _, p in ctx.presets()]
+        _out(a, rows, "\n".join(f"{r['id']:<40} {r['kind']:<10} {r['title']}" + "".join(f"\n    {c}" for c in r["changes"]) for r in rows))
+        return 0
+    if a.cmd == "show":
+        text = profiles.snippet(ctx, a.id)
+        _out(a, {"id": a.id, "text": text}, text)
+        return 0
+    if a.cmd == "reset":
+        back = profiles.reset(ctx, a.id, source="cli")
+        _out(a, {"id": a.id, "curated": back}, f"{a.id}: " + ("back to the curated profile" if back else "deleted"))
+        return 0
+    if a.cmd == "copy":
+        pid = profiles.copy(ctx, a.id, a.name, source="cli")
+    elif a.cmd == "save":
+        pid = profiles.save_text(ctx, a.id, sys.stdin.read() if a.file == "-" else open(a.file).read(), source="cli")
     else:
-        sg = Safeguards.from_dict(s.safeguards)
-        for k, x in (("--vram-max", a.vram_max), ("--ram-max", a.ram_max)):
-            if x is not None and not 50 <= x <= 100:
-                raise SystemExit(f"{k} must be 50..100 percent")
-        sg.enabled = sg.enabled if a.enabled is None else a.enabled
-        sg.vram_max_pct, sg.ram_max_pct = a.vram_max or sg.vram_max_pct, a.ram_max or sg.ram_max_pct
-        changed, s.safeguards = not (a.enabled is a.vram_max is a.ram_max is None), sg.to_dict()
-        data, text = sg.to_dict(), f"  {sg.summary()}"
-    if changed:
-        s.save()
-    _out(a, data, text + ("\nSaved. An open UI keeps its own values until it is restarted." if changed else ""))
+        from .tune import TrialError, apply_overrides
+        found = ctx.find_preset(a.id)
+        if not found:
+            raise SystemExit(f"unknown profile '{a.id}' (ik-local-ai-cli profile list)")
+        try:
+            q, _ = apply_overrides(ctx, found[0], found[2], _parse_kv(a.set))
+        except TrialError as exc:
+            raise SystemExit(str(exc)) from None
+        pid = profiles.save_fields(ctx, a.id, q.env, a.name, source="cli")
+    p = ctx.find_preset(pid)[2]
+    _out(a, {"id": pid, "title": p.name, "provider_model": p.model_key, "changes": profiles.changes(p)},
+         f"Saved {pid}: {p.name}" + "".join(f"\n  {c}" for c in profiles.changes(p)) + "\nIt applies the next time the profile is loaded; "
+         "restart an open UI to see it there.")
     return 0
 
 
 def _run(a) -> int:
     if a.group == "settings" and a.cmd in ("headroom", "reply-checks", "safeguards"):
-        return _memory_settings(a)
+        return _safeguards(a)
+    if a.group == "profile":
+        return _profile(a)
     if a.group == "settings" and a.cmd == "disk":
         d = diskspace.wsl_disk()
         if not d:

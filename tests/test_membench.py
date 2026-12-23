@@ -96,7 +96,7 @@ def test_ui(ctx, monkeypatch):
                     assert time.time() - t0 < 20
                     await pilot.pause(0.05)
             await until(lambda: isinstance(app.screen, MainScreen) and app.screen.query("#bench-menu"))
-            app.screen.query_one("#nav").index = MainScreen.VIEWS.index("bench")
+            app.screen.show_view("bench")
             await until(lambda: app.screen.query_one("#content", ContentSwitcher).current == "bench")
             menu = app.screen.query_one("#bench-menu", OptionList)
             await until(lambda: menu.option_count)

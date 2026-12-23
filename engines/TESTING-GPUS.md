@@ -33,7 +33,7 @@ ik-local-ai-cli --list presets           # presets for the card's memory class
 ik-local-ai-cli --list recommend         # what fits, with GPU / RAM per quant
 ```
 
-In the UI: Engines → llama.cpp → Dependencies (driver check), then Install (downloads the
+In the UI: Engine settings → llama.cpp → Dependencies (driver check), then Install (downloads the
 prebuilt CUDA or ROCm release; under WSL on AMD it builds against ROCm, 10-25 min).
 
 ```bash

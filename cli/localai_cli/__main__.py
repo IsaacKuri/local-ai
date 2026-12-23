@@ -33,6 +33,8 @@ def parse(argv: list[str]) -> argparse.Namespace:
                "  ik-local-ai-cli model search gemma-4-E4B         GGUF repos on Hugging Face\n"
                "  ik-local-ai-cli model add llama-cpp unsloth/gemma-4-E4B-it-GGUF:Q4_K_M --download\n"
                "  ik-local-ai-cli model preset llama-cpp gemma-4-e4b-it-q4_k_m\n"
+               "  ik-local-ai-cli profile set xe-single --set context=65536\n"
+               "  ik-local-ai-cli settings safeguards --keep-vram 2 --keep-ram off\n"
                "  ik-local-ai-cli settings export ~/ik-local-ai-settings.zip\n"
                "\nThe UI and --headless also serve the model provider: an OpenAI-compatible\n"
                "endpoint (default http://127.0.0.1:18740/v1) that lists every ready preset as a\n"
@@ -40,7 +42,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--headless", action="store_true",
                     help="no UI: serve in the foreground (the provider; plus a preset if given)")
-    ap.add_argument("--preset", metavar="ID", help="preset id (default or _custom.toml); see --list presets")
+    ap.add_argument("--preset", metavar="ID", help="profile (preset) id; see --list presets")
     ap.add_argument("--engine", metavar="ID", help="engine id; picks its default preset for the GPU")
     ap.add_argument("--model", metavar="ID", help="with --engine: a preset that uses this model manifest")
     ap.add_argument("--gpu", metavar="ID", help="GPU id from gpus.toml (default: the selected one)")
@@ -90,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] == "logs":                      # persistent engine logs (logs_cli.py)
         from .logs_cli import run as logs_run
         return logs_run(argv)
-    if argv and argv[0] in ("model", "settings"):        # guided model setup / settings backup (setup_cli.py)
+    if argv and argv[0] in ("model", "profile", "settings"):   # model setup, profiles, settings (setup_cli.py)
         from .setup_cli import run as setup_run
         return setup_run(argv)
     args = parse(argv)

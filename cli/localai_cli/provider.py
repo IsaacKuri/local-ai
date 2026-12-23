@@ -41,7 +41,7 @@ from typing import Callable
 from . import __version__
 from . import describe
 from . import models as mdl
-from . import overrides, replies, security, selftest, toolemu
+from . import replies, safeguards, security, selftest, toolemu
 from . import updates
 from .health import EMPTY_TOKENS, Deadline, NoiseDetector, Stalled, Watch, quotes_noise, reply_parts, timed, visible_tokens
 from .config import UNSUPPORTED, Context, Engine, GpuProfile, ModelManifest, Preset
@@ -1464,7 +1464,7 @@ def make_router(ctx: Context, mgr, ensure: Callable[[str], str | None], default_
     router.engine_run = lambda: mgr.state.started_at
     router.recover = mgr.recover
     router.engine = lambda: mgr.state.engine
-    router.watch = lambda: overrides.watch(Settings.load(), ctx, mgr.state.preset)
+    router.watch = lambda: safeguards.watch(Settings.load(), ctx, mgr.state.preset)
     router.shared = lambda: getattr(mgr.sampler, "shared_bytes", None)
     router.vram = lambda: getattr(mgr.sampler, "vram_bytes", None) if router.shared() is not None else None     # the same counters
     return router, invalidate

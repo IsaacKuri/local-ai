@@ -27,10 +27,10 @@ from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import enginelog, headroom, patches, sandbox
+from . import enginelog, headroom, patches, safeguards, sandbox
 from .config import Context, Engine, Preset, helper_argv
 from .health import CrashLimiter
-from .idle import WakeProxy
+from .idle import Settings, WakeProxy
 
 PR_SET_PDEATHSIG = 1
 # Engines open many GPU handles. Under WSL, xe-serve's first big Level Zero
@@ -100,7 +100,7 @@ class ServerState:
         cause = f": {self.error}" if self.error else ""
         if self.exit_code in (-9, 137) and self.ram_limit_gib:
             cause = (f": killed, most likely at its RAM limit of {self.ram_limit_gib:.0f} GiB "
-                     f"(Server settings → Headroom){cause}")
+                     f"(Safeguards → Keep RAM free){cause}")
         return f"exited with code {self.exit_code}" + cause + where
 
     @property
@@ -112,7 +112,6 @@ class ServerState:
 def _key_ok(req) -> bool:
     """The engine's own port follows the "key on this computer" setting too."""
     from . import lanwin, security
-    from .idle import Settings
     ks = security.store()
     return not lanwin.effective(Settings.load())[1] or bool(ks.check(ks.presented(req.header)))
 
@@ -219,7 +218,7 @@ class ServerManager:
 
     def advise(self, preset: Preset) -> headroom.Advice | None:
         """What loading `preset` now would leave too little of (headroom.py), or None."""
-        return headroom.check(self.ctx, preset, headroom.load().for_engine(preset.engine), self.vram_in_use())
+        return headroom.check(self.ctx, preset, safeguards.limits(Settings.load(), self.ctx, preset).room, self.vram_in_use())
 
     # --------------------------------------------------------------- start --
     def start(self, preset: Preset) -> str | None:
@@ -265,7 +264,7 @@ class ServerManager:
             self.proxy = proxy
         log_file = Path(p.get("LOG_FILE") or (engine.log_dir / "server.log"))
         log_file.parent.mkdir(parents=True, exist_ok=True)
-        room = headroom.load().for_engine(engine.id)
+        room = safeguards.limits(Settings.load(), self.ctx, preset).room
         limit = headroom.ram_limit(room.ram_gib)
         scope = sandbox.memory_scope(limit)
         limit = limit if scope else 0.0

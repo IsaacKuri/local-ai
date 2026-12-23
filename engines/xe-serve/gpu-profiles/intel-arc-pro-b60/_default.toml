@@ -3,7 +3,7 @@
 # replaced on updates (it will move to a separate profiles repository).
 # Your own presets/overrides go in _custom.toml next to it (git-ignored):
 # a preset there with the same id replaces this one, a new id adds a preset.
-# Create it from the CLI: Engines -> xe-serve -> Customize presets.
+# Easier: Model profiles -> a profile -> Customize (saved in ~/.config/ik-local-ai/profiles).
 #
 # `env` is passed to helpers/engine.sh serve; `model` names a manifest in
 # ../../models/ whose files must be downloaded first. Titles are built from data

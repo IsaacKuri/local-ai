@@ -6,6 +6,7 @@ needs no administrator after the one-time Windows setup. Keys: security.py.
 """
 from __future__ import annotations
 
+import contextlib
 import shutil
 import subprocess
 import threading
@@ -46,7 +47,8 @@ class NetworkMixin:
         def run() -> None:
             st = lanwin.status(self.settings.lan_port)
             self._net_checking = False
-            self._on_ui(self._net_set_status, st)
+            with contextlib.suppress(RuntimeError):         # the UI was closed meanwhile
+                self._on_ui(self._net_set_status, st)
         threading.Thread(target=run, daemon=True).start()
 
     def _net_set_status(self, st: lanwin.WinStatus) -> None:
@@ -73,7 +75,7 @@ class NetworkMixin:
         ks = security.store()
         w = self.net_win
         return (self.settings.lan_enabled, self.settings.require_key_local, self.settings.lan_allow,
-                bool(self.router and self.router.lan_port), tuple((k.id, k.uses) for k in ks.keys),
+                bool(self.router and self.router.lan_port), len(self.provider_models), tuple((k.id, k.uses) for k in ks.keys),
                 (w.ready, w.forward, w.firewall, tuple(w.addresses)) if w else None, self._net_checking)
 
     def build_network_menu(self) -> list:
@@ -81,7 +83,12 @@ class NetworkMixin:
         ks = security.store()
         w = self.net_win
         lan_on = bool(self.router and self.router.lan_port)
-        opts: list = [Option(Text("Network access", style="bold"), id="net:hdr:lan", disabled=True)]
+        local = Option(Text.assemble("  Require a key here too  ", ("ON", "bold green") if self.settings.require_key_local
+                                     else ("OFF", "bold")), id="net:local")
+        opts: list = [Option(Text("This computer", style="bold"), id="net:hdr:local", disabled=True),
+                      Option(Text.assemble("  Model provider  ", (f"{len(self.provider_models)} models" if self.router
+                                                                  else "not served here", "dim")), id="net:provider"),
+                      local, None, Option(Text("Network access", style="bold"), id="net:hdr:lan", disabled=True)]
         if self.settings.lan_enabled and lan_on:
             lab = Text.assemble(("  ● LAN access  ", ""), ("ON", "bold green"))
         elif self.settings.lan_enabled:
@@ -90,21 +97,18 @@ class NetworkMixin:
             lab = Text.assemble(("  ○ LAN access  ", ""), ("OFF", "bold"))
         opts.append(Option(lab, id="net:lan"))
         if w is None:
-            wl = Text("  ⚙ Windows forwarding  checking…", style="dim")
+            wl = Text("  ◫ Windows forwarding  checking…", style="dim")
         elif not w.available:
-            wl = Text("  ⚙ Windows forwarding  not available (WSL only)", style="dim")
+            wl = Text("  ◫ Windows forwarding  not available (WSL only)", style="dim")
         else:
-            wl = Text.assemble("  ⚙ Windows forwarding  ", ("ready", "green") if w.ready else ("not set up", "yellow"))
+            wl = Text.assemble("  ◫ Windows forwarding  ", ("ready", "green") if w.ready else ("not set up", "yellow"))
         opts.append(Option(wl, id="net:win"))
         opts.append(Option(Text(f"  ◌ Allowed devices  {self._allow_label()}"), id="net:allow"))
         opts += [None, Option(Text(f"API keys ({len(ks.keys)})", style="bold"), id="net:hdr:keys", disabled=True),
                  Option(Text("  ✚ New API key…"), id="net:new")]
         for k in ks.keys:
-            opts.append(Option(Text.assemble("  🔑 ", (f"{k.name[:18]:<18}", "bold"), f" {k.hint}  ",
+            opts.append(Option(Text.assemble("  • ", (f"{k.name[:18]:<18}", "bold"), f" {k.hint}  ",
                                              (f"used {k.uses}×" if k.uses else "unused", "dim")), id=f"net:key:{k.id}"))
-        opts += [None, Option(Text("This computer", style="bold"), id="net:hdr:local", disabled=True),
-                 Option(Text.assemble("  Require a key here too  ", ("ON", "bold green") if self.settings.require_key_local
-                                      else ("OFF", "bold")), id="net:local")]
         return opts
 
     def _allow_label(self) -> str:
@@ -122,7 +126,9 @@ class NetworkMixin:
         ks = security.store()
         w = self.net_win
         lan_on = bool(self.router and self.router.lan_port)
-        if oid in (None, "net:lan", "net:win", "net:allow"):
+        if oid == "net:provider":
+            self._provider_detail(t, self.manager.state)
+        elif oid in (None, "net:lan", "net:win", "net:allow"):
             t.append("LAN access\n", style="bold")
             t.append("  Other devices on your network use the model provider through Windows. Every\n"
                      "  request from the network needs an API key; this computer keeps using\n"
@@ -181,7 +187,12 @@ class NetworkMixin:
 
     # ----------------------------------------------------------- actions --
     def network_action(self, oid: str) -> None:
-        if oid == "net:lan":
+        if oid == "net:provider":
+            self._invalidate_catalog()
+            self._provider_scan_at = 0.0
+            self.notify("Rescanning the models the provider offers…")
+            self.tick()
+        elif oid == "net:lan":
             self._net_toggle_lan()
         elif oid == "net:win":
             self._net_windows_menu()

@@ -133,7 +133,7 @@ notes     = "What it is for, in one or two sentences."
   row in the install dialog (`engine install --without ID` / `--with ID`); the choice is remembered.
 - `install` calls `ik_apply_patches <checkout> <engine-id>` right after the checkout. If the lines around a change
   moved, it is merged. **A patch that doesn't fit fails the build**, and the active version stays.
-- Applied ids are recorded in the build (`.ik-patches`). When the active build lacks one, the Engines view offers
+- Applied ids are recorded in the build (`.ik-patches`). When the active build lacks one, Engine settings offers
   to rebuild.
 - A model that can't run without a patch lists it in its manifest: `needs_patches = ["wsl-large-memory"]`. It is
   then refused with an explanation, only where the patch applies.
@@ -199,7 +199,7 @@ uses        = ["agents", "coding", "parallel"]   # agents coding chat reasoning 
   and AMD profiles are classes (12/16/24/32 GB) and their presets are *estimates*: no `vram_gib` or
   speeds until measured ([TESTING-GPUS.md](TESTING-GPUS.md)).
 - **Your presets:** `~/.config/ik-local-ai/profiles/<engine>/<card>.toml`, same format (`[profile]` optional). A preset with the same `id` replaces the default; a new `id` adds a preset. They also work for cards with no curated profile (the card header can then live in `~/.config/ik-local-ai/cards/`). The older `gpu-profiles/<card>/_custom.toml` is still read.
-- **Editing:** the guided model setup writes presets there (Model setup view, `ik-local-ai-cli model preset`); Engines → Customize presets opens the file in `$EDITOR`.
+- **Editing:** the guided model setup writes presets there (Model setup view, `ik-local-ai-cli model preset`); Model profiles → a profile → *Customize…* or *Edit as text…* changes one (`ik-local-ai-cli profile set`).
 - **Curated profiles:** these are meant to move to their own repository; only the `_default.toml` files would come from there.
 - **New profile:** start from `engines/_template.gpu-profile.toml`.
 
@@ -373,13 +373,13 @@ n-gram/engram table size); each choice adds its sources, env and memory. Paths u
 
 ## Safeguards in a model manifest
 
-A model that needs other limits than the rest can say so. Every key is optional; the user's own values for the model
-win over these, and these over the global settings (`cli/localai_cli/overrides.py` has the table):
+A model that needs other limits than the rest can say so. Every key is optional. The user's own values for the model
+win over these, and these over the values for the engine and for all models (`cli/localai_cli/safeguards.py` has the table):
 
 ```toml
 [safeguards]
-enabled      = true    # memory limits on for this model
-vram_max_pct = 90      # 50..100, also ram_max_pct; sustain_s = seconds over a limit before acting
-stall_min    = 20      # longest pause inside a reply, 0 = off; first_min = longest wait for the first text
-selftest     = false   # for a model that can't answer the self-test; noise = unreadable output check
+vram_free_gib = 2.0     # GiB, "auto" or 0 = off; ram_free_gib the same for host RAM
+enforce       = true    # refuse loads that leave less, unload when memory runs short; sustain_s = for how long
+stall_min     = 20      # longest pause inside a reply, 0 = off; first_min = longest wait for the first text
+selftest      = false   # for a model that can't answer the self-test; noise = unreadable or empty text
 ```

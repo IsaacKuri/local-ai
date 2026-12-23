@@ -113,7 +113,7 @@ launch_args() {
   [[ -n "$STRATA_KV" ]] && a+=(--kv "$STRATA_KV")
   [[ -n "$STRATA_VISION" ]] && a+=(--vision "$STRATA_VISION")
   local b; b="$(backend_args)"; [[ -n "$b" ]] && read -r -a bb <<<"$b" && a+=("${bb[@]}")
-  # Headroom you set (Server settings -> Headroom). Not on Intel: Strata withholds the option on some
+  # Keep VRAM free, as you set it in Safeguards. Not on Intel: Strata withholds the option on some
   # of its Intel setups, and a refused option would stop the launch.
   [[ -n "${IK_VRAM_RESERVE_MB:-}" && "$GPU_VENDOR" != intel && "$STRATA_ARGS" != *vram-reserve-mib* ]] \
     && a+=(--set "vram-reserve-mib=$IK_VRAM_RESERVE_MB")

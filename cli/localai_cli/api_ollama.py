@@ -24,7 +24,7 @@ from .provider import OWNER, ModelEntry, has_images, iso_time
 # thinking, tool calling and capabilities in /api/show are all there).
 OLLAMA_COMPAT_VERSION = "0.12.0"
 NDJSON = "application/x-ndjson"
-NOT_MANAGED = "is not supported: ik-local-ai-cli manages the models (Engines → Models)"
+NOT_MANAGED = "is not supported: ik-local-ai-cli manages the models (Models & storage)"
 
 
 def _err(router, req: Request, writer, code: int, message: str) -> None:
@@ -123,7 +123,7 @@ async def _pull(router, req: Request, writer) -> None:
     e = router.find(name, await router.catalog()) if name else None
     if e is None:
         _err(router, req, writer, 404, f"model '{name}' is not available here: models are downloaded in "
-                                       "ik-local-ai-cli (Engines → Models)")
+                                       "ik-local-ai-cli (Models & storage)")
         return
     if data.get("stream", True):
         router.start_stream(req, writer, NDJSON)

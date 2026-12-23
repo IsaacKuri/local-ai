@@ -62,8 +62,7 @@ class SetupMixin:
             s = mdl.status(m, self.ctx.cfg.models_dir)
             opts.append(Option(Text.assemble(("  ✓ " if s.present else "  ○ ", "green" if s.present else ""),
                                              m.name[:40], (f"  {e.name}", "dim")), id=f"setup:m:{e.id}:{m.id}"))
-        opts += [None, Option("⇪ Export settings…", id="setup:export"), Option("⇩ Import settings…", id="setup:import"),
-                 Option("↻ Refresh engine model lists", id="setup:catalogs")]
+        opts += [None, Option("↻ Refresh engine model lists", id="setup:catalogs")]
         return opts
 
     def setup_detail(self, oid: str | None) -> Text:
@@ -75,10 +74,10 @@ class SetupMixin:
                      "2. Model — curated models, the engine's own list, or a Hugging Face search.\n"
                      "3. Quantization — each shows whether it fits this machine (Recommended's fit).\n"
                      "4. Options — n-gram/engram table, vision projector, MTP drafter, when the model has them.\n"
-                     "5. Download — resumable; follow it in Engines or Logs.\n"
+                     "5. Download — resumable; follow it in Downloads or Logs.\n"
                      "6. Settings — context, parallel requests, KV cache, MTP, vision… with safe defaults for\n"
                      "   this machine and a live memory estimate.\n"
-                     "7. Preset — saved for this card; it shows up in Server & presets and the provider.\n\n")
+                     "7. Profile — saved for this card; it shows up in Model profiles and the provider.\n\n")
             t.append("Everything you add lives in ~/.config/ik-local-ai (kept by updates; Export saves it).\n"
                      "Agents: `ik-local-ai-cli model guide` runs the same steps from the command line.", style="dim")
             for e in self.ctx.engines.values():
@@ -108,7 +107,7 @@ class SetupMixin:
                     t.append(f"  hf.co/{src.repo}{'@' + src.revision if src.revision else ''} → {src.dest}\n", style="dim")
                 users = [p for prof in e.profiles for p in prof.presets if p.model == m.id]
                 t.append("\nPresets: " + (", ".join(f"{p.id} ({p.name})" for p in users) if users else "none yet") + "\n")
-                t.append("\nEnter: download, make a preset, or remove it from the list.", style="dim")
+                t.append("\nEnter: download, make a profile, or remove it from the list.", style="dim")
         elif oid == "setup:export":
             t.append("Export settings\n\n", style="bold")
             t.append("One zip with config.toml, gpus.toml, the UI settings, your presets, the models you\n"
@@ -169,7 +168,7 @@ class SetupMixin:
             t.append(f"Settings it offers: {', '.join(p.label for p in e.setup_params) or 'context, slots'}\n", style="dim")
             info = self.engine_info.get(e.id)
             if info is not None and not info.version:
-                t.append("\nNot installed yet: you can add models now and install it from Engines.\n", style="yellow")
+                t.append("\nNot installed yet: you can add models now and install it from Engine settings.\n", style="yellow")
             return t
 
         def picked(eid: str | None) -> None:
@@ -400,7 +399,7 @@ class SetupMixin:
             suggested = ms.suggest_name(self.ctx, e, m, values)
         except Exception:
             suggested = "Custom"
-        self.push_screen(InputScreen("Name the preset", "What it is for, e.g. Agents, Long context, Chat. Suggested from "
+        self.push_screen(InputScreen("Name the profile", "What it is for, e.g. Agents, Long context, Chat. Suggested from "
                                      "your settings and unique for this model; change it if you like. The title is "
                                      "generated from the model and settings.", value=suggested),
                          lambda name: name and self._setup_save(e, m, values, name))
@@ -417,13 +416,13 @@ class SetupMixin:
             self.selected = found[2]
         self._setup_menu_built = None
         present = mdl.status(m, self.ctx.cfg.models_dir).present
-        self.notify(f"Preset saved: {found[2].name if found else pid} — Server & presets"
+        self.notify(f"Profile saved: {found[2].name if found else pid} — Model profiles"
                     + ("" if present else " (start it once the download finishes)"), timeout=12)
 
     # ------------------------------------------------------ models you added --
     def setup_model_menu(self, e: Engine, m) -> None:
         s = mdl.status(m, self.ctx.cfg.models_dir)
-        choices = [("params", "Make a preset (settings)…", "bold green"),
+        choices = [("params", "Make a profile (settings)…", "bold green"),
                    ("download", "Resume download" if s.size and not s.present else
                     ("Download again / repair" if s.present else "Download"), ""),
                    ("verify", "Verify (size + sha256)", ""),

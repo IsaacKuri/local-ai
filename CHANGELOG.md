@@ -22,13 +22,26 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
   garbage is visible at once. Kept in memory only.
 - **Damaged models are found and loaded again.** A self-test catches readable nonsense that no text filter can: the model
   answers three easy questions after loading, and again when GPU memory was moved out of VRAM or a reply looks like
-  garbage. On by default (*Settings → Reply checks*, `settings reply-checks --self-test off`).
-- **Safeguards per model** (*Settings → Per-model safeguards*, `--model ENGINE/MODEL`, or `[safeguards]` in a model file).
-  They win over the global ones.
+  garbage. On by default (Safeguards → *Self-test*).
+- **Customize any profile.** Model profiles → a profile → *Customize…* (a list of settings with a live memory estimate) or
+  *Edit as text…* (opens the profile filled in). Changed curated profiles are tagged *customized*, show what differs, and
+  can go back. Without the UI: `ik-local-ai-cli profile list|show|set|copy|save|reset`.
+- **Safeguards for one engine or one model**, as exceptions to the values for all models. A model file can carry them too.
 - **Mistral 5 Nano (95B MoE) on one 24 GB card**, with xe-serve 0.19 or newer: presets `nano-single` (128K) and
   `nano-long` (256K), about 43 tok/s. Over half of the model is kept in host RAM: needs 64 GB of RAM (WSL2: 48 GB or more
   for WSL) and, under WSL2, xe-serve built with the WSL2 optimization.
-- xe-serve presets can set the VRAM they leave free (`VRAM_RESERVE_MB`); a larger *Headroom* still wins.
+- xe-serve presets can set the VRAM they leave free (`VRAM_RESERVE_MB`); a larger *Keep VRAM free* still wins.
+
+### Changed
+- **The UI is reorganised** into Run, Models, Settings and Tools. *Server & presets* is now **Model profiles**: profiles
+  are grouped by model, downloaded ones first, and Enter opens a profile's menu. *Engines* is now **Engine settings**:
+  one row per engine, plus idle unload, GPU, version, export and import. The provider's details are in Network & keys.
+- **Headroom and the safeguard limits are one setting.** *Keep VRAM free* and *Keep RAM free* replace the percentages and
+  the headroom, and each can be off on its own. *Enforce the limits* is the former on/off switch. Your settings are taken
+  over; where both named an amount, the one that keeps more free wins. With it on, a running model is unloaded when less
+  than half of the amount is left, instead of at the limit itself.
+- `settings safeguards` covers everything; `settings headroom`, `settings reply-checks`, `--on`, `--off`, `--vram-max` and
+  `--ram-max` still work. Their `--json` output has a new shape.
 
 ### Fixed
 - **A model damaged in GPU memory is noticed and restarted.** Under WSL2, another program filling the card (a Blender

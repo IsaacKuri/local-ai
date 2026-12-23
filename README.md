@@ -37,12 +37,12 @@ git clone https://github.com/IsaacKuri/local-ai && cd local-ai
 ik-local-ai-cli         # from any directory
 ```
 
-In the UI, go to **Engines** and, for the engine you want:
+In the UI, go to **Engine settings** and, for the engine you want:
 1. **Dependencies:** installs the GPU runtime and compilers for *your* GPU. Steps that need sudo run in the terminal.
 2. **Install engine:** shows the release notes; you accept, and it builds for your GPU's architecture.
 3. **Models:** downloads a model; resumable, and checked by sha256.
 
-Then go to **Server & presets** and Start.
+Then go to **Model profiles**, pick one and Start.
 
 **Model provider:** while the UI or `--headless` runs, `127.0.0.1:18740` serves every ready
 preset as a model through the OpenAI (`/v1`), Ollama (`/api`) and LM Studio (`/api/v1`) APIs,
@@ -91,7 +91,7 @@ Your configuration lives outside the repo:
 **Versions:** the CLI is in **beta** (`0.1.0-beta.N`). Releases follow SemVer
 with beta → rc → stable channels; see [`CHANGELOG.md`](CHANGELOG.md) and
 [Versions of the CLI](cli/README.md#versions-of-the-cli). Update or roll back from
-Engines → *ik-local-ai-cli … versions*, or with `ik-local-ai-cli --update` /
+Engine settings → *Version*, or with `ik-local-ai-cli --update` /
 `--rollback [version]`.
 
 `./install.sh gpus` detects GPUs again. `./install.sh status` shows everything,
@@ -105,7 +105,7 @@ Engines → *ik-local-ai-cli … versions*, or with `ik-local-ai-cli --update` /
 - **Dependencies:** they're tracked per vendor, architecture and platform. For example, llama.cpp needs oneAPI on Intel, only the driver on NVIDIA (its prebuilt release bundles CUDA), and ROCm on AMD under WSL.
 - **Cards:** each supported card has a header, `gpu-db/cards/<card>.toml` (name, PCI ids, archs, VRAM). Every engine's `gpu-profiles/<card>/` needs it; nothing else in the code knows about specific cards. Multi-GPU machines pick the selected card by PCI id.
 - **Memory classes:** a profile can serve several cards (`cards = [...]`, e.g. RTX 3090 uses the RTX 4090's presets). An unknown card gets the presets of its vendor + arch with the largest memory class that fits its VRAM.
-- **Presets:** each card has `_default.toml` presets (curated; these will move to their own repository) and an optional `_custom.toml` of your own, which is git-ignored and never overwritten.
+- **Presets:** each card has `_default.toml` presets (curated; these will move to their own repository) and your own or customized ones in `~/.config/ik-local-ai/profiles/`, which updates never touch (Model profiles → Customize).
 
 ## Contributing: secret scanning
 

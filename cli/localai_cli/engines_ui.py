@@ -1,4 +1,4 @@
-"""Engines view: dependencies, install / update / rollback, models, custom presets.
+"""Engine settings view: idle unload, GPU, versions of the app; per engine install, update, rollback, dependencies.
 
 Mixed into the App (needs self.ctx, self.manager, self.jobs, self.notify, ...).
 Every action that installs, builds or starts something on a GPU the engine
@@ -8,10 +8,8 @@ from __future__ import annotations
 
 import os
 import shlex
-import shutil
 import subprocess
 import time
-import tomllib
 from dataclasses import dataclass, field
 
 from rich.text import Text
@@ -21,9 +19,10 @@ from . import models as mdl
 from . import selfupdate as su
 from . import updates
 from . import builds, patches
+from . import safeguards as sg
 from .updates import EngineState
 from .config import EXPERIMENTAL, SUPPORTED, DepSpec, Engine, PatchSpec, platform_label
-from .idle import Settings
+from .idle import Settings, fmt_minutes
 from .screens import ConfirmScreen, PickScreen
 
 SUPPORT_STYLE = {SUPPORTED: ("✓ supported", "green"), EXPERIMENTAL: ("⚠ experimental", "yellow"),
@@ -94,75 +93,104 @@ class EnginesMixin:
         ups = [f"{e} {i.updates[0].tag}" for e, i in out.items() if i.updates and i.version]
         if ups and not self._told_updates:
             self._told_updates = True
-            self.notify("Engine updates available: " + ", ".join(ups) + " (Engines view)", timeout=10)
+            self.notify("Engine updates available: " + ", ".join(ups) + " (Engine settings)", timeout=10)
         self.tick()
 
     # ---------------------------------------------------------- the menu --
     def build_engines_menu(self) -> list:
+        """What concerns the whole app, then one row per engine; Enter on an engine lists its actions."""
         from textual.widgets.option_list import Option
-        cur = su.code_version()
-        self_label = Text.assemble(("⬆  ik-local-ai-cli ", "bold"), (cur, "cyan"), ("  versions…", "dim"))
-        if getattr(self, "cli_restart_needed", ""):
-            self_label.append(f"  restart to run {self.cli_restart_needed}", style="bold yellow")
-        opts: list = [Option(self_label, id="eng-act:self"),
-                      Option(Text("⟳  Check for updates now", style="bold"), id="eng-act:check"),
-                      Option(Text.assemble(("⌖  GPU: ", "bold"), self.ctx.gpu.name if self.ctx.gpu else "none",
-                                           ("  (detect)", "dim")), id="eng-act:gpus"),
-                      None]
+        restart = getattr(self, "cli_restart_needed", "")
+        row = lambda label, value, style="": Text.assemble(f"  {label:<20}", (value, style))
+        opts: list = [
+            Option(Text("App", style="bold"), disabled=True),
+            Option(row("Unload when idle", fmt_minutes(self.settings.idle_unload_minutes)), id="eng-act:idle"),
+            Option(row("GPU", self.ctx.gpu.name if self.ctx.gpu else "none"), id="eng-act:gpus"),
+            Option(row("Version", f"restart to run {restart}" if restart else su.code_version(), "bold yellow" if restart else ""), id="eng-act:self"),
+            Option(Text("  Check for updates now"), id="eng-act:check"),
+            Option(Text("  Export settings…"), id="setup:export"), Option(Text("  Import settings…"), id="setup:import"),
+            None, Option(Text("Engines", style="bold"), disabled=True)]
         for eng in self.ctx.engines.values():
             info = self.engine_info.get(eng.id, EngineInfo())
-            sup = eng.support_for(self.ctx.gpu)
-            slabel, sstyle = SUPPORT_STYLE.get(sup.status, (sup.status, "white"))
-            ver = "scaffold" if eng.scaffold else (info.version or "not installed")
-            head = Text.assemble((eng.name, "bold underline"), "  ", (slabel, sstyle), "\n    ", (ver, "cyan" if info.version else "dim"))
-            if info.updates and info.version:
-                head.append(f"  ↑ {info.updates[0].tag}", style="bold green")
+            t = Text.assemble(f"  {eng.name:<14}")
+            sup = eng.support_for(self.ctx.gpu).status
             busy = self.jobs.active(eng.id)
-            if busy:
-                pct = f" {busy[0].progress * 100:.0f}%" if busy[0].progress is not None else ""
-                head.append(f"  ⚙ {busy[0].title}{pct}", style="yellow")
-            opts.append(Option(head, disabled=True))
             if eng.scaffold:
-                opts.append(Option(Text("    scaffold: not installable yet", style="dim"),
-                                   id=f"eng:{eng.id}:about"))
-                opts.append(None)
-                continue
-            n_deps = len(info.deps)
-            dep_txt = (f"{info.deps_ok}/{n_deps} ready" if n_deps else "none") if info.checked else "checking…"
-            opts.append(Option(Text.assemble("    ⚙  Dependencies  ", (dep_txt, "green" if info.deps_ok == n_deps else "yellow")),
-                               id=f"eng:{eng.id}:deps"))
-            if not info.version:
-                latest = info.releases[0].tag if info.releases else "latest"
-                opts.append(Option(Text(f"    ⬇  Install engine ({latest})…", style="bold"), id=f"eng:{eng.id}:install"))
-            elif info.updates:
-                opts.append(Option(Text(f"    ↑  Update to {info.updates[0].tag}…", style="bold green"), id=f"eng:{eng.id}:install"))
-            elif info.releases and updates.position(info.releases, info.version) is None:
-                opts.append(Option(Text("    ✓  Installed (" + {"newer": "newer than the listed releases"}.get(
-                    updates.feed_relation(info.releases, info.version), "not a listed release") + ")", style="dim"),
-                                   id=f"eng:{eng.id}:install"))
-            elif info.releases:
-                opts.append(Option(Text("    ✓  Up to date", style="dim"), id=f"eng:{eng.id}:install"))
+                t.append("planned", style="dim")
+            elif busy:
+                pct = f" {busy[0].progress * 100:.0f}%" if busy[0].progress is not None else ""
+                t.append(f"{busy[0].title[:18]}{pct}", style="yellow")
+            elif not info.checked:
+                t.append("checking…", style="dim")
+            elif not info.version:
+                t.append("not installed", style="dim")
             else:
-                opts.append(Option(Text("    ✓  Installed", style="dim"), id=f"eng:{eng.id}:install"))
-            if info.unpatched:
-                opts.append(Option(Text(f"    ⚠  Rebuild with {platform_label()} optimizations…", style="yellow"),
-                                   id=f"eng:{eng.id}:optimize"))
-            opts.append(Option(Text("    ↺  Versions & rollback…"), id=f"eng:{eng.id}:versions"))
-            n_present = sum(1 for s in info.models.values() if s.present)
-            opts.append(Option(Text(f"    ▤  Models  {n_present}/{len(eng.models)} downloaded"), id=f"eng:{eng.id}:models"))
-            prof = eng.profile_for(self.ctx.gpu)
-            custom = " (edit)" if prof and prof.custom_file.exists() else ""
-            opts.append(Option(Text(f"    ✎  Customize presets{custom}" if prof else "    ✎  Customize presets (no profile)",
-                                    style="" if prof else "dim"), id=f"eng:{eng.id}:custom"))
-            opts.append(Option(Text("    ✖  Uninstall engine", style="" if info.version else "dim"), id=f"eng:{eng.id}:uninstall"))
-            opts.append(None)
+                t.append(info.version[:14])
+                if info.updates:
+                    t.append(f"  ↑ {info.updates[0].tag[:12]}", style="bold green")
+            if info.checked and info.deps_ok < len(info.deps) and info.version or info.unpatched:
+                t.append("  ⚠", style="yellow")
+            if sup != SUPPORTED:
+                t.append(f"  {sup}", style=SUPPORT_STYLE.get(sup, ("", "yellow"))[1])
+            opts.append(Option(t, id=f"eng:{eng.id}:menu"))
         return opts
+
+    def act_menu(self, eng: Engine) -> None:
+        """An engine's actions; the text below the list says what each one does."""
+        info = self.engine_info.get(eng.id, EngineInfo())
+        items: list = []
+        add = lambda act, label, value="", style="", bold="": items.append(
+            (act, Text.assemble((label, bold), (f"  {value}" if value else "", style)), False))
+        if not info.version:
+            add("install", f"⇣  Install {info.releases[0].tag if info.releases else 'the latest version'}…", bold="bold green")
+        elif info.updates:
+            add("install", f"↑  Update to {info.updates[0].tag}…", bold="bold green")
+        ok = info.deps_ok == len(info.deps)
+        add("deps", "◫  Dependencies", (f"{info.deps_ok}/{len(info.deps)} ready" if info.deps else "none") if info.checked else "checking…",
+            "green" if ok else "yellow")
+        if info.unpatched:
+            add("optimize", f"⚠  Rebuild with {platform_label()} optimizations…", bold="yellow")
+        add("versions", "↺  Versions & rollback…", info.version or "", "dim")
+        add("limits", "◈  Memory to keep free, reply checks…", "own values" if sg.own(self.settings, eng.id) else "as for all models", "dim")
+        add("models", "▤  Models", f"{sum(1 for s in info.models.values() if s.present)}/{len(eng.models)} downloaded", "dim")
+        if info.version or eng.src_dir(self.ctx.cfg).exists():
+            add("uninstall", "✖  Uninstall…", bold="red")
+        self.push_screen(PickScreen(eng.name, items, lambda act: self.engine_detail(f"eng:{eng.id}:{act}")),
+                         lambda act: act and self.engine_action(f"eng:{eng.id}:{act}"))
+
+    def pick_gpu(self) -> None:
+        items = [(f"g:{g.id}", Text.assemble("● " if self.ctx.gpu and g.id == self.ctx.gpu.id else "○ ", (g.name, "bold"),
+                                             (f"  {g.vendor}/{g.arch} · {g.vram_gib:.0f} GiB", "dim")), False) for g in self.ctx.gpus]
+        items.append(("detect", Text("⟳ Detect the GPUs again…"), False))
+
+        def picked(r: str | None) -> None:
+            if r == "detect":
+                self.run_in_terminal("Detect GPUs", [[str(self.repo_root / "install.sh"), "gpus"]], after=self.reload_context)
+            elif r and not (self.ctx.gpu and r == f"g:{self.ctx.gpu.id}"):
+                if self.manager.state.phase in ("starting", "ready", "unloaded"):
+                    self.notify("Stop the model before switching GPU", severity="warning")
+                    return
+                self.ctx.select_gpu(r[2:])
+                self.notify(f"GPU: {self.ctx.gpu.label}")
+                self.reload_context()
+        self.push_screen(PickScreen("GPU", items, lambda r: Text(
+            "Runs ./install.sh gpus in this terminal." if r == "detect" else "Models run on this GPU, with the profiles made for it."),
+            start=f"g:{self.ctx.gpu.id}" if self.ctx.gpu else None), picked)
 
     def engine_detail(self, oid: str | None) -> Text:
         t = Text()
         if oid == "eng-act:check":
             t.append("Check every engine's GitHub releases now (otherwise cached for an hour).\n", style="")
             return t
+        if oid == "eng-act:idle":
+            t.append("Unload when idle  ", style="bold")
+            t.append(f"{fmt_minutes(self.settings.idle_unload_minutes)}\n\n", style="green")
+            t.append("After this long without requests the engine stops and frees its VRAM and RAM. The next request loads "
+                     "the model again and waits for it. Health and metrics polls don't count as use.\n")
+            t.append(f"\nNow: {self.idle_text(self.manager.state)}", style="dim")
+            return t
+        if oid and oid.startswith("setup:"):
+            return self.setup_detail(oid)
         if oid == "eng-act:self":
             t.append(f"ik-local-ai-cli {su.code_version()}\n", style="bold")
             t.append(f"  channel {su.channel()} · {self.repo_root}\n\n", style="dim")
@@ -181,8 +209,7 @@ class EnginesMixin:
             for g in self.ctx.gpus:
                 mark = "●" if self.ctx.gpu and g.id == self.ctx.gpu.id else "○"
                 t.append(f"  {mark} {g.id}  {g.name}  {g.vendor}/{g.arch}  {g.pci}  {g.vram_gib:.0f} GiB\n")
-            t.append("\nEnter runs './install.sh gpus' in this terminal to detect again.\n"
-                     "Switch between registered GPUs in Server & presets.", style="dim")
+            t.append("\nEnter: use another one, or detect them again.", style="dim")
             return t
         if not oid or not oid.startswith("eng:"):
             return t
@@ -202,7 +229,13 @@ class EnginesMixin:
             t.append("This module only declares metadata and the GPU support matrix so far.\n"
                      "See engines/README.md for the contract a full module implements.", style="yellow")
             return t
-        if act == "deps":
+        if act == "menu":
+            self._engine_overview(t, eng, info)
+        elif act == "limits":
+            t.append("Safeguards for this engine\n", style="bold")
+            t.append("Values that win over the ones for all models. The same as in Safeguards → Exceptions.\n\n", style="dim")
+            self._scope_table(t, eng.id)
+        elif act == "deps":
             t.append("Dependencies for this GPU and platform\n", style="bold")
             for d, ok, line in info.deps:
                 t.append(f"  {'✓' if ok else '✖'} ", style="green" if ok else "red")
@@ -264,39 +297,47 @@ class EnginesMixin:
                      "before anything changes.", style="dim")
         elif act == "models":
             t.append(f"Models  (folder: {self.ctx.cfg.models_dir})\n", style="bold")
+            t.append("Enter opens Models & storage, where they are downloaded, verified and deleted.\n", style="dim")
             for m in eng.models.values():
                 s = info.models.get(m.id)
                 ok = s and s.present
                 t.append(f"  {'✓' if ok else '○'} {m.name}\n", style="green" if ok else "")
                 t.append(f"      {m.id} · ~{m.size_gib:.0f} GiB · {s.note if s else '…'} · {mdl.fmt_size(s.size if s else 0)} on disk\n",
                          style="dim")
-        elif act == "custom":
-            prof = eng.profile_for(self.ctx.gpu)
-            if not prof:
-                t.append("No GPU profile matches the selected GPU. Add the card header\n"
-                         "gpu-db/cards/<card>.toml (from _template.toml), then copy\n"
-                         "engines/_template.gpu-profile.toml to\n"
-                         f"engines/{eng.id}/gpu-profiles/<card>/_default.toml to add one.", style="yellow")
-            else:
-                t.append(f"Profile  {prof.name}\n", style="bold")
-                if prof.dir.is_relative_to(eng.dir):
-                    t.append(f"  curated:  {prof.dir.relative_to(eng.dir.parent.parent)}/_default.toml (replaced on updates)\n")
-                t.append(f"  yours:    {prof.custom_file}  {'' if prof.custom_file.exists() else '(not created yet)'}\n")
-                if prof.legacy_custom_file.exists():
-                    t.append(f"  older:    {prof.legacy_custom_file.name} next to the curated file (still read)\n", style="dim")
-                t.append("\nYour presets survive updates and go into Model setup → Export. A preset with the same\n"
-                         "id as a curated one replaces it; a new id adds one. Enter opens your file in $EDITOR "
-                         f"({os.environ.get('EDITOR') or 'nano'}); Model setup makes presets without editing.\n", style="dim")
-                for p in prof.presets:
-                    t.append(f"  {'🤖' if p.ai_tuned else '✎' if p.origin == 'custom' else '·'} {p.id:<16} {p.name}\n",
-                             style="magenta" if p.ai_tuned else "cyan" if p.origin == "custom" else "")
         elif act == "uninstall":
             t.append("Deletes the engine's source and build and its logs.\n"
                      f"  {eng.src_dir(self.ctx.cfg)}\n"
                      "Models and system packages stay.", style="")
         return t
 
+    def _engine_overview(self, t: Text, eng: Engine, info: EngineInfo) -> None:
+        def row(label: str, value: str, style: str = "") -> None:
+            t.append(f"{label:<14}", style="bold")
+            t.append(value + "\n", style=style)
+        row("Version", info.version or "not installed")
+        if info.updates and info.version:
+            row("Update", f"{info.updates[0].tag} ({info.updates[0].date})", "green")
+        missing = [d.name for d, ok, _ in info.deps if not ok]
+        row("Dependencies", f"missing: {', '.join(missing)}" if missing else "ready" if info.checked else "checking…", "yellow" if missing else "green")
+        for p in patches.available(self.ctx, eng) if info.version else []:
+            off, lacks = p.id in patches.turned_off(eng), p in info.unpatched
+            row("Optimization", p.name + (" (off)" if off else " (not in this build)" if lacks else ""), "dim" if off else "yellow" if lacks else "")
+        row("Models", f"{sum(1 for s in info.models.values() if s.present)} of {len(eng.models)} downloaded")
+        now = sg.effective(self.settings, self.ctx, eng.id)
+        row("Keeps free", " · ".join(f"{n} {sg.BY_KEY[k].show(now[k][0])}" for k, n in (("vram_free_gib", "VRAM"), ("ram_free_gib", "RAM")))
+            + ("; it keeps the VRAM free itself" if eng.headroom_vram == "engine" else ""))
+        row("Folder", str(eng.src_dir(self.ctx.cfg)), "dim")
+        if info.other_gpu:
+            t.append(f"⚠ {info.other_gpu}\n", style="yellow")
+        t.append("\nEnter: update, versions, dependencies, memory, models, uninstall.", style="dim")
+
     def engine_action(self, oid: str) -> None:
+        if oid.startswith("setup:"):
+            self.setup_action(oid)
+            return
+        if oid == "eng-act:idle":
+            self.choose_idle()
+            return
         if oid == "eng-act:check":
             self.notify("Checking engine releases on GitHub…")
             self.refresh_engines(releases=True, force=True)
@@ -305,18 +346,26 @@ class EnginesMixin:
             self.act_self_versions()
             return
         if oid == "eng-act:gpus":
-            self.run_in_terminal("Detect GPUs", [[str(self.repo_root / "install.sh"), "gpus"]], after=self.reload_context)
+            self.pick_gpu()
             return
         _, eid, act = oid.split(":", 2)
         eng = self.ctx.engines[eid]
         if eng.scaffold:
             self.notify(f"{eng.name} is a scaffold module: nothing to do yet", severity="warning")
             return
-        if self.jobs.active(eid) and act not in ("models", "custom"):
+        if self.jobs.active(eid) and act not in ("menu", "models", "limits"):
             self.notify(f"{eng.name} is busy: {self.jobs.active(eid)[0].title}", severity="warning")
             return
-        {"deps": self.act_deps, "install": self.act_install_latest, "versions": self.act_versions, "optimize": self.act_optimize,
-         "models": self.act_models, "custom": self.act_custom, "uninstall": self.act_uninstall}[act](eng)
+        if act == "models":
+            self.storage_show_all = True
+            self.storage = None
+            self.screen.show_view("storage")
+            return
+        if act == "limits":
+            self.edit_exception(eng.id)
+            return
+        {"menu": self.act_menu, "deps": self.act_deps, "install": self.act_install_latest, "versions": self.act_versions, "optimize": self.act_optimize,
+         "uninstall": self.act_uninstall}[act](eng)
 
     # --------------------------------------------------- the CLI itself --
     def act_self_versions(self) -> None:
@@ -591,46 +640,6 @@ class EnginesMixin:
             self.notify(f"Building {eng.name} {ref} — follow it in Logs (l) → {eng.name} install", timeout=10)
 
     # ------------------------------------------------------------ models --
-    def act_models(self, eng: Engine) -> None:
-        info = self.engine_info.get(eng.id, EngineInfo())
-        items = []
-        for m in eng.models.values():
-            s = info.models.get(m.id) or mdl.status(m, self.ctx.cfg.models_dir)
-            items.append((m.id, Text.assemble(("✓ " if s.present else "○ ", "green" if s.present else ""), m.name,
-                                              (f"   {s.note}", "dim")), False))
-        if not items:
-            self.notify(f"{eng.name} has no model manifests")
-            return
-
-        def detail(mid: str) -> Text:
-            m = eng.models[mid]
-            s = mdl.status(m, self.ctx.cfg.models_dir)
-            t = Text.assemble((m.name + "\n", "bold"), (m.description + "\n\n", ""))
-            t.append(f"~{m.size_gib:.1f} GiB · needs ≥ {m.min_vram_gib:.0f} GiB VRAM, ≥ {m.min_ram_gib:.0f} GiB RAM\n", style="dim")
-            if self.ctx.gpu and self.ctx.gpu.vram_gib and m.min_vram_gib > self.ctx.gpu.vram_gib:
-                t.append(f"⚠ more VRAM than the selected GPU has ({self.ctx.gpu.vram_gib:.0f} GiB)\n", style="yellow")
-            for s_ in m.sources:
-                t.append(f"  hf.co/{s_.repo}  [{', '.join(s_.include)}] → {self.ctx.cfg.models_dir / s_.dest}\n", style="dim")
-            for d in m.dirs(self.ctx.cfg.models_dir) if m.method == "helper" else []:
-                t.append(f"  {d}  (via {eng.helper.name} download)\n", style="dim")
-            t.append(f"\nOn disk: {mdl.fmt_size(s.size)} · {s.note}\n")
-            users = [p.id for prof in eng.profiles for p in prof.presets if p.model == mid]
-            if users:
-                t.append(f"Used by presets: {', '.join(users)}\n", style="dim")
-            return t
-
-        def picked(mid: str | None) -> None:
-            if not mid:
-                return
-            m = eng.models[mid]
-            s = mdl.status(m, self.ctx.cfg.models_dir)
-            choices = [("download", "Resume download" if s.size and not s.present else
-                        ("Download again / repair" if s.present else "Download"), "bold green"),
-                       ("verify", "Verify (size + sha256)", ""), ("delete", "Delete files", "red"), ("cancel", "Cancel", "")]
-            self.push_screen(ConfirmScreen(m.name, detail(mid), choices, default=0 if not s.present else 1),
-                             lambda r: self._model_action(eng, m, r))
-        self.push_screen(PickScreen(f"{eng.name} — models", items, detail), picked)
-
     def _model_action(self, eng: Engine, m, action: str | None) -> None:
         if action in ("download", "verify"):
             fn = mdl.download if action == "download" else mdl.verify
@@ -666,36 +675,6 @@ class EnginesMixin:
             self._on_ui(self.notify, f"Delete failed: {exc}", severity="error")
         self._on_ui(self.disk_changed)
 
-    # ---------------------------------------------------- custom presets --
-    def act_custom(self, eng: Engine) -> None:
-        prof = eng.profile_for(self.ctx.gpu)
-        if not prof:
-            self.notify("No GPU profile for the selected GPU (see engines/_template.gpu-profile.toml)", severity="warning")
-            return
-        f = prof.custom_file
-        if not f.exists():
-            f.parent.mkdir(parents=True, exist_ok=True)
-            base = prof.preset(prof.default_preset) or (prof.presets[0] if prof.presets else None)
-            lines = [f"# YOUR presets for {prof.name} ({eng.name}).",
-                     "# Kept by updates; saved by Model setup → Export. Same format as _default.toml:",
-                     "# a preset with the same id as a default one replaces it, a new id adds one.",
-                     "# Preset ids must be unique across engines (used by --preset).", ""]
-            if base:
-                lines += ["[[preset]]", f'id          = "{base.id}-custom"', f'name        = "{base.variant} (custom)"',
-                          f'model       = "{base.model}"', f'description = "Copy of {base.id}; edit freely."',
-                          "env = { " + ", ".join(f'{k} = "{v}"' for k, v in base.env.items()) + " }", ""]
-            f.write_text("\n".join(lines))
-        editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or ("nano" if shutil.which("nano") else "vi")
-        self.run_in_terminal(f"Editing {f.name}", [shlex.split(editor) + [str(f)]], pause=False,
-                             after=lambda: self._custom_saved(f))
-
-    def _custom_saved(self, f) -> None:
-        try:
-            tomllib.loads(f.read_text())
-        except tomllib.TOMLDecodeError as exc:
-            self.notify(f"{f.name} has a TOML error, its presets are ignored: {exc}", severity="error", timeout=15)
-        self.reload_context()
-
     # --------------------------------------------------------- uninstall --
     def act_uninstall(self, eng: Engine) -> None:
         info = self.engine_info.get(eng.id, EngineInfo())
@@ -722,7 +701,8 @@ class EnginesMixin:
             self.notify(res, severity="error")
 
     # ------------------------------------------------- terminal handover --
-    def run_in_terminal(self, title: str, cmds: list[list[str]], after=None, pause: bool = True) -> None:
+    def run_in_terminal(self, title: str, cmds: list[list[str]], after=None, pause: bool = True,
+                        quiet: bool = False) -> None:
         """Suspend the UI and run commands in the real terminal (sudo prompts, editors)."""
         first = next(iter(self.ctx.engines.values()), None)
         env = self.ctx.env_for(first) if first else dict(os.environ)
@@ -746,4 +726,6 @@ class EnginesMixin:
                     pass
         if after:
             after()
+        if quiet and rc == 0:              # `after` tells the result
+            return
         self.notify(f"{title}: {'done' if rc == 0 else f'failed (exit {rc})'}", severity="information" if rc == 0 else "error")

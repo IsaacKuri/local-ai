@@ -197,7 +197,7 @@ class StorageMixin:
             if it.presets:
                 t.append(f"Used by presets: {', '.join(it.presets)}\n", style="dim")
             if not it.files:
-                t.append("\n(no files)  Download it in Engines → " + (it.eng.name if it.eng else "") + " → Models",
+                t.append("\n(no files)  Enter → Download",
                          style="dim")
             else:
                 t.append("\n")
@@ -355,7 +355,7 @@ class StorageMixin:
                         "that run them (add again in Model setup).", style="yellow")
         body.append(f"\nFrees about {human(total)}. ", style="bold")
         body.append("Files another downloaded model also uses are kept. This can't be undone; "
-                    "models can be downloaded again from Engines → <engine> → Models.", style="dim")
+                    "models can be downloaded again from here (a shows them).", style="dim")
         title = f"Delete {sel[0].label}?" if len(sel) == 1 else f"Delete {len(sel)} items?"
         self.push_screen(ConfirmScreen(title, body, [("cancel", "Cancel", "bold"), ("delete", "Delete", "red")]),
                          lambda r: r == "delete" and self._delete_items(sel))

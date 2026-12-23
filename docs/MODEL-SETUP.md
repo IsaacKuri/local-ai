@@ -114,7 +114,7 @@ In the UI: Enter changes a setting (toggle, next choice, or type a value: `64k`,
 Saved to `~/.config/ik-local-ai/profiles/<engine>/<card>.toml` for the selected GPU's card
 (`gpu-db/cards`; a GPU it doesn't know gets a header in `~/.config/ik-local-ai/cards/`). Its title
 is generated like every other preset (`<model> · <context> · <quant> · <slots>`), the name you
-give becomes its purpose, and it shows up in Server & presets and in the provider's `/v1/models`.
+give becomes its purpose, and it shows up in Model profiles and in the provider's `/v1/models`.
 The same id replaces the preset (`--id`).
 
 ## Your files

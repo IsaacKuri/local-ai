@@ -246,7 +246,7 @@ server_args() {
   fi
   [[ "$VISION" == 0 && " $EXTRA_ARGS " != *" --no-vision "* ]] && a+=(--no-vision)
   [[ "$REASONING" == off ]] && a+=(--no-think)
-  # Headroom you set (Server settings -> Headroom); without one xe-serve keeps its own 1024 MiB
+  # Keep VRAM free, as you set it in Safeguards; without one xe-serve keeps its own 1024 MiB
   if [[ -n "${IK_VRAM_RESERVE_MB:-}$VRAM_RESERVE_MB" && " $EXTRA_ARGS" != *" --vram-reserve-mb "* ]]; then
     local mb="${IK_VRAM_RESERVE_MB:-0}"                # xe-serve accepts 128..16384
     (( ${VRAM_RESERVE_MB:-0} > mb )) && mb=$VRAM_RESERVE_MB

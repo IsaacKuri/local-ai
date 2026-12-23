@@ -517,7 +517,7 @@ def remove(ctx: Context, pid: str) -> Path:
         raise TrialError(f"unknown preset '{pid}'")
     eng, _prof, p = found
     if not p.ai_tuned:
-        raise TrialError(f"preset '{pid}' is not AI-tuned; remove it from the UI (Customize presets) instead")
+        raise TrialError(f"preset '{pid}' is not AI-tuned; remove it in the UI (Model profiles) or with `profile reset`")
     from .config import USER_PROFILES_DIR
     path = USER_PROFILES_DIR / eng.id / f"{ms.card_id(ctx, eng)}.toml"
     text = path.read_text()

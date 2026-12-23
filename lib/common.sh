@@ -191,7 +191,7 @@ gui_pids() {
 
 gui_owned_note() {
   warn "Port $PORT is held by the local-ai terminal UI (pid $(echo $1)), which manages this server."
-  warn "Stop it from the UI (Server & presets -> Stop) or quit the UI. FORCE=1 overrides (kills the UI)."
+  warn "Stop it from the UI (Model profiles -> Stop) or quit the UI. FORCE=1 overrides (kills the UI)."
 }
 
 # Stop the server: the tmux session from 'start', plus anything still holding

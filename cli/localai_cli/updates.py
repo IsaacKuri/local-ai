@@ -226,7 +226,7 @@ def _install_in_place(ctx: Context, eng: Engine, ref: str, job: Job) -> str | No
         st.status = "failed"
         save_state(eng, st)
         back = before if before and before != ref else st.previous
-        hint = f" Roll back to {back} from Engines -> Versions." if back else ""
+        hint = f" Roll back to {back} from Engine settings -> Versions." if back else ""
         return f"install of {ref} failed (exit {rc}).{hint}"
     st.failed_ref, st.failed_at, st.failed_why = "", 0.0, ""
     if before and before != after:       # a reinstall doesn't make the installed version the previous one

@@ -21,8 +21,7 @@ import urllib.request
 from . import models as mdl
 from . import updates
 from .config import is_wsl, SUPPORTED, Context, Engine, Preset
-from . import overrides
-from .guard import Watchdog, check_load
+from . import safeguards
 from .headroom import mem_gib
 from .idle import Settings, fmt_minutes, parse_minutes
 from .provider import Controller, MainThreadQueue, catalog, make_router, pick_default
@@ -68,14 +67,14 @@ def preflight(ctx: Context, eng: Engine, p: Preset, force: bool) -> str | None:
             return msg + "  (--force to run anyway)"
         say("warning: " + msg)
     if not updates.installed_version(ctx, eng):
-        return f"{eng.name} is not installed (install it from the UI: Engines -> {eng.name})"
+        return f"{eng.name} is not installed (install it from the UI: Engine settings -> {eng.name})"
     if other := updates.built_for_other_gpu(ctx, eng):
         say("warning: " + other)
     m = eng.models.get(p.model)
     if p.model and not m:
         return f"preset '{p.id}' uses unknown model '{p.model}'"
     if m and not mdl.status(m, ctx.cfg.models_dir).present:
-        return f"model '{m.name}' is not downloaded (UI: Engines -> {eng.name} -> Models)"
+        return f"model '{m.name}' is not downloaded (UI: Model profiles, or Models & storage)"
     return None
 
 
@@ -122,21 +121,21 @@ def run(args) -> int:
     ctl = Controller(ctx, mgr, start_on_main=lambda p: mainq.call(mgr.start, p), say=say, quitting=stopping.is_set)
     mgr.wake_cb = lambda: ctl.ensure(mgr.state.preset.id) if mgr.state.preset else "no model selected"
 
-    # safeguards, as in the UI (guard.py)
-    watchdog, sg_blocked = Watchdog(), {}
-    limits = overrides.any_limits(settings, ctx)
+    # safeguards, as in the UI (safeguards.py)
+    watchdog, sg_blocked = safeguards.Watchdog(), {}
+    limits = safeguards.any_enforced(settings, ctx)
     if limits or is_wsl():                # under WSL the self-test needs the GPU counters (selftest.py)
         mgr.sampler = gpu_sampler(ctx.gpu)
         mgr.sampler.start()
     if limits:
-        say(f"safeguards: {overrides.safeguards(settings, ctx, preset).summary()}")
+        now = safeguards.effective(settings, ctx, safeguards.scope_of(preset))
+        say(f"safeguards: {safeguards.summary({k: v for k, (v, _) in now.items() if safeguards.BY_KEY[k].group == safeguards.MEMORY})}")
 
     def guard(p: Preset) -> str | None:
         if p.id in sg_blocked:
-            return f"safeguard: {p.name} went over the limits when it last ran ({sg_blocked[p.id]})"
-        avail, total = mem_gib()
-        sg = overrides.safeguards(settings, ctx, p)
-        return check_load(sg, ctx, p, total - avail, total, mgr.advise(p) if sg.enabled else None)
+            return f"safeguard: {p.name} ran short of memory when it last ran ({sg_blocked[p.id]})"
+        lim = safeguards.limits(settings, ctx, p)
+        return safeguards.refusal(lim, mgr.advise(p) if lim.enforce else None)
     mgr.guard = guard
 
     def on_signal(signum, frame) -> None:
@@ -189,7 +188,7 @@ def run(args) -> int:
 
     if preset:
         if advice := mgr.advise(preset):
-            say(f"warning: headroom: {advice.text}"
+            say(f"warning: memory: {advice.text}"
                 + (f"; {advice.context // 1024}K of context would fit" if advice.context else ""))
         err = mgr.start(preset)                 # main thread (PR_SET_PDEATHSIG)
         if err:
@@ -249,10 +248,10 @@ def run(args) -> int:
                 mgr.touch()
             if limits and time.time() - last_guard >= 1:
                 last_guard = time.time()
-                sg = overrides.safeguards(settings, ctx, st.preset)
+                lim = safeguards.limits(settings, ctx, st.preset)
                 avail, total = mem_gib()
                 vram = mgr.sampler.vram_bytes
-                over = watchdog.feed(sg, total - avail, total, vram / 2**30 if vram is not None else None, ctx.vram_gib)
+                over = watchdog.feed(lim, total - avail, total, vram / 2**30 if vram is not None else None, ctx.vram_gib)
                 if over and st.owned and st.preset and st.phase in ("starting", "ready"):
                     say(f"safeguard: {over}: {'stopping the load of' if st.phase == 'starting' else 'unloading'} "
                         f"{st.preset.id}")
@@ -308,11 +307,11 @@ def list_items(what: str) -> int:
             print(f"  {e.id:<28} {e.engine.id:<10} ctx {ctxlen:<5} slots {e.slots or '-':<2} "
                   f"{'text+image' if e.vision else 'text only ':<10}  {e.display_name}")
         if not entries:
-            print("  no models ready: install an engine and download a model (Engines view)")
+            print("  no models ready: install an engine and download a model (Engine settings, Model setup)")
     else:
         for eng, prof, p in ctx.presets():
             default = "*" if p.id == prof.default_preset else " "
-            print(f"{default} {p.id:<14} {eng.id:<10} {'ai-tuned' if p.ai_tuned else p.origin:<8} {p.model:<30} {p.name}")
+            print(f"{default} {p.id:<14} {eng.id:<10} {'customized' if p.base else 'ai-tuned' if p.ai_tuned else 'curated' if p.origin == 'default' else 'yours':<10} {p.model:<30} {p.name}")
         if not ctx.presets():
             print(f"no presets for {ctx.gpu.label if ctx.gpu else 'this machine'}")
     return 0

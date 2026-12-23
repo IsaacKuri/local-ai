@@ -372,10 +372,10 @@ def next_step(e: ModelEntry, r: QuantResult, installed: dict[str, bool], models_
     if not r.manifest:
         return f"not packaged yet: published at {r.quant.repo or 'upstream'}; add a manifest to use it"
     if not installed.get(e.engine.id):
-        return f"Engines → {e.engine.name} → Install"
+        return f"Engine settings → {e.engine.name} → Install"
     m = e.engine.models[r.manifest]
     if not mdl.status(m, models_dir).present:
-        return f"Engines → {e.engine.name} → Models → {m.name}"
+        return f"Models & storage → {m.name} → Download"
     return "ready: pick a preset below and Start, or request it through the provider"
 
 

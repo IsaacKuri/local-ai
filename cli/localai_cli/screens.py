@@ -14,7 +14,6 @@ from textual.widgets import Footer, Header, Input, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
 from . import enginelog
-from .guard import RAM_CHOICES, VRAM_CHOICES, Safeguards
 from .idle import DEFAULT_IDLE_MINUTES, IDLE_CHOICES, fmt_minutes, parse_minutes
 
 ERROR_RE = re.compile(r"error|fatal|abort|fail|segfault|exception|traceback|out of memory|oom", re.I)
@@ -251,10 +250,12 @@ class PickScreen(ModalScreen[str | None]):
     items: [(id | None, Text, disabled)]; detail(id) -> Text.
     """
 
-    BINDINGS = [Binding("escape", "dismiss_none", "Back")]
+    BINDINGS = [Binding("escape", "dismiss_none", "Back"),
+                Binding("pageup", "scroll(-1)", "Scroll up", show=False, priority=True),
+                Binding("pagedown", "scroll(1)", "Scroll down", show=False, priority=True)]
 
     def __init__(self, title: str, items: list[tuple[str | None, Text, bool]], detail=None,
-                 hint: str = "↑/↓ move · Enter select · Esc back", start: str | None = None) -> None:
+                 hint: str = "↑/↓ move · Enter select · PgUp/PgDn scroll the text · Esc back", start: str | None = None) -> None:
         super().__init__()
         self.title_text, self.items, self.detail, self.hint, self.start = title, items, detail, hint, start
 
@@ -270,7 +271,7 @@ class PickScreen(ModalScreen[str | None]):
     def on_mount(self) -> None:
         lst = self.query_one("#pick-list", OptionList)
         ids = [o.id for o in lst.options]
-        if self.start in ids:
+        if self.start and self.start in ids:      # headings have no id
             lst.highlighted = ids.index(self.start)
         else:                                   # first selectable row, not a group header
             lst.highlighted = next((i for i, o in enumerate(lst.options) if o.id and not o.disabled), 0)
@@ -286,71 +287,17 @@ class PickScreen(ModalScreen[str | None]):
         opt = lst.highlighted_option if lst.highlighted is not None else None
         if self.detail and opt and opt.id:
             self.query_one("#pick-detail", Static).update(self.detail(opt.id))
+            self.query_one("#pick-detail-wrap", VerticalScroll).scroll_home(animate=False)
+
+    def action_scroll(self, step: int) -> None:
+        body = self.query_one("#pick-detail-wrap", VerticalScroll)
+        body.scroll_relative(y=step * max(3, body.size.height - 2), animate=False)
 
     @on(OptionList.OptionSelected, "#pick-list")
     def _chosen(self, ev: OptionList.OptionSelected) -> None:
         self.dismiss(ev.option.id)
 
     def action_dismiss_none(self) -> None:
-        self.dismiss(None)
-
-
-class SafeguardScreen(ModalScreen[Safeguards | None]):
-    """Turn safeguards on/off and pick the limits. Enter toggles or cycles; Done saves."""
-
-    BINDINGS = [Binding("escape", "back", "Cancel")]
-
-    def __init__(self, current: Safeguards) -> None:
-        super().__init__()
-        self.sg = Safeguards.from_dict(current.to_dict())
-
-    def compose(self) -> ComposeResult:
-        with Vertical(id="modal-box"):
-            yield Static(Text.assemble(
-                ("Hardware safeguards\n", "bold"),
-                ("Off by default. When on, a load is refused if the preset's VRAM need is over the VRAM "
-                 "limit, if it wouldn't leave the headroom free, or if host RAM is already over the RAM limit; and if RAM or VRAM stays over its limit "
-                 "while a model loads or runs, the load is stopped or the model is unloaded.", "dim")),
-                id="modal-title")
-            yield OptionList(id="modal-choices")
-            yield Static(Text("Enter: change · Esc: cancel", style="dim"))
-
-    def on_mount(self) -> None:
-        self._fill()
-        self.query_one("#modal-choices", OptionList).focus()
-
-    def _fill(self, keep: int = 0) -> None:
-        lst = self.query_one("#modal-choices", OptionList)
-        sg = self.sg
-        lst.clear_options()
-        lst.add_options([
-            Option(Text.assemble(("Safeguards: ", "bold"), ("On", "green") if sg.enabled else ("Off", "grey62")), id="sg:toggle"),
-            Option(Text.assemble(("VRAM limit: ", "bold"), f"{sg.vram_max_pct}% of the GPU"), id="sg:vram"),
-            Option(Text.assemble(("RAM limit:  ", "bold"), f"{sg.ram_max_pct}% of host RAM"), id="sg:ram"),
-            Option(Text.assemble(("Act after:  ", "bold"), f"{sg.sustain_s} s over a limit"), id="sg:sustain"),
-            None,
-            Option(Text("✓ Done (save)", style="bold green"), id="sg:done"),
-        ])
-        lst.highlighted = keep
-
-    @on(OptionList.OptionSelected, "#modal-choices")
-    def _picked(self, ev: OptionList.OptionSelected) -> None:
-        sg, oid = self.sg, ev.option.id
-        nxt = lambda seq, cur: seq[(seq.index(cur) + 1) % len(seq)] if cur in seq else seq[0]
-        if oid == "sg:toggle":
-            sg.enabled = not sg.enabled
-        elif oid == "sg:vram":
-            sg.vram_max_pct = nxt(VRAM_CHOICES, sg.vram_max_pct)
-        elif oid == "sg:ram":
-            sg.ram_max_pct = nxt(RAM_CHOICES, sg.ram_max_pct)
-        elif oid == "sg:sustain":
-            sg.sustain_s = nxt([3, 5, 10, 30], sg.sustain_s)
-        elif oid == "sg:done":
-            self.dismiss(sg)
-            return
-        self._fill(ev.option_index)
-
-    def action_back(self) -> None:
         self.dismiss(None)
 
 
@@ -451,8 +398,10 @@ class ParamScreen(ModalScreen[dict | None]):
                 Binding("right", "step(1)", "More", priority=True)]
 
     def __init__(self, title: str, params: list, values: dict[str, str], estimate, why: list[str],
-                 defaults: dict[str, str]) -> None:
+                 defaults: dict[str, str], save: str = "✓ Save as a profile for this card…",
+                 reset: str = "↺ Back to the safe defaults") -> None:
         super().__init__()
+        self.save_label, self.reset_label = save, reset
         self.title_text, self.params, self.values, self.estimate = title, params, dict(values), estimate
         self.why, self.defaults = why, dict(defaults)
         self.editing = None
@@ -473,14 +422,14 @@ class ParamScreen(ModalScreen[dict | None]):
 
     def _label(self, p) -> Text:
         v = self.values.get(p.env, "")
-        if p.kind == "bool":
+        if p.kind == "bool" and v:
             shown = ("on", "green") if v == "1" else ("off", "grey62")
         elif p.kind == "context" and v.isdigit():
             shown = (f"{int(v) // 1024}K tokens", "")
         else:
             shown = (v or "engine default", "" if v else "grey62")
         changed = " •" if v != self.defaults.get(p.env, "") else ""
-        return Text.assemble((f"{p.label}: ", "bold"), shown, (changed, "yellow"))
+        return Text.assemble((f"{p.label:<32}", "bold"), shown, (changed, "yellow"))
 
     def _fill(self, keep: int | None = None) -> None:
         lst = self.query_one("#modal-choices", OptionList)
@@ -488,8 +437,8 @@ class ParamScreen(ModalScreen[dict | None]):
         lst.clear_options()
         lst.add_options([Option(self._label(p), id=f"p:{p.env}") for p in self.params] + [
             None,
-            Option(Text("✓ Save as a preset for this card…", style="bold green"), id="act:save"),
-            Option(Text("↺ Back to the safe defaults"), id="act:reset"),
+            Option(Text(self.save_label, style="bold green"), id="act:save"),
+            Option(Text(self.reset_label), id="act:reset"),
             Option(Text("Cancel"), id="act:cancel")])
         lst.highlighted = min(keep or 0, lst.option_count - 1)
         self._show()
@@ -522,7 +471,7 @@ class ParamScreen(ModalScreen[dict | None]):
                 help_ += ("  " if help_ else "") + "Choices: " + ", ".join(c or "engine default" for c in p.choices)
             elif p.max:
                 help_ += ("  " if help_ else "") + f"Range {p.min}..{p.max}"
-            help_ += f"   (env {p.env})"
+            help_ += f"   (env {p.env})" if not p.env.startswith("@") else ""
         self.query_one("#param-help", Static).update(Text(help_, style="dim"))
 
     def _param(self, oid: str | None):
@@ -623,7 +572,7 @@ class ParamScreen(ModalScreen[dict | None]):
 
 
 MODAL_CSS = """
-ConfirmScreen, PickScreen, IdleScreen, SafeguardScreen, CycleScreen, InputScreen, ParamScreen { align: center middle; }
+ConfirmScreen, PickScreen, IdleScreen, CycleScreen, InputScreen, ParamScreen { align: center middle; }
 #param-est { height: auto; margin-bottom: 1; }
 #param-help { height: auto; margin: 1 0; }
 #input-msg { height: auto; }

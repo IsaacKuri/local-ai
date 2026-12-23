@@ -4,8 +4,8 @@ import time
 
 import pytest
 
-from localai_cli import overrides, replies, selftest
-from localai_cli.guard import Safeguards
+from localai_cli import replies, selftest
+from localai_cli import safeguards as sg
 from localai_cli.idle import Settings
 
 GIB = 1 << 30
@@ -171,48 +171,54 @@ def preset(ctx, pid="fake-small"):
     return ctx.find_preset(pid)[2]
 
 
-def test_a_model_wins_over_the_global_values(ctx):
-    s, p = Settings(safeguards=Safeguards(enabled=True, vram_max_pct=95).to_dict(), reply_checks={"stall_min": 5}), preset(ctx)
-    overrides.save(s, "fake", "fake-model", {"vram_max_pct": 80, "noise": False})
-    sg, w = overrides.safeguards(s, ctx, p), overrides.watch(s, ctx, p)
-    assert (sg.enabled, sg.vram_max_pct, w.noise, w.stall_min) == (True, 80, False, 5)
-    assert overrides.safeguards(s, ctx, None).vram_max_pct == 95 and overrides.watch(s, ctx, None).noise
-    s.safeguards["ram_max_pct"] = 70                              # what isn't set follows the global value
-    assert overrides.safeguards(s, ctx, p).ram_max_pct == 70
-    ctx.engines["fake"].models["fake-model"].safeguards = {"vram_max_pct": 85, "ram_max_pct": 75}
-    sg = overrides.safeguards(s, ctx, p)
-    assert (sg.vram_max_pct, sg.ram_max_pct) == (80, 75)          # global < manifest < the user's
+def test_the_most_specific_value_wins(ctx):
+    s, p, m = Settings(), preset(ctx), "fake/fake-model"
+    sg.save(s, "", {"enforce": True, "vram_free_gib": 1, "stall_min": 5})
+    sg.save(s, "fake", {"vram_free_gib": 2, "ram_free_gib": 3})
+    assert sg.limits(s, ctx, p).room.vram == 2
+    ctx.engines["fake"].models["fake-model"].safeguards = {"vram_free_gib": 3, "ram_free_gib": 4}
+    sg.save(s, m, {"vram_free_gib": "auto", "noise": False})
+    lim, w = sg.limits(s, ctx, p), sg.watch(s, ctx, p)
+    assert (lim.enforce, lim.room.vram_gib, lim.room.ram_gib, w.noise, w.stall_min) == (True, None, 4, False, 5)
+    assert sg.effective(s, ctx, m)["ram_free_gib"] == (4, "model file")
+    assert sg.effective(s, ctx, m, without_own=True)["vram_free_gib"] == (3, "model file")
+    assert sg.limits(s, ctx).room.vram == 1 and sg.watch(s, ctx, None).noise
+    s.guards["all"]["stall_min"] = 30                             # what isn't set follows the general value
+    assert sg.watch(s, ctx, p).stall_min == 30
+    assert sg.exceptions(s) == ["fake", m]
+    sg.save(s, m, {})
+    assert sg.exceptions(s) == ["fake"]
 
 
 def test_one_bad_value_does_not_switch_off_the_others(ctx):
-    s = Settings(safeguards={"enabled": True}, model_safeguards={"fake/fake-model": {"vram_max_pct": "x", "ram_max_pct": 75, "bogus": 1, "enabled": 3}})
-    sg = overrides.safeguards(s, ctx, preset(ctx))
-    assert sg.enabled and sg.vram_max_pct == 95 and sg.ram_max_pct == 75
+    s = Settings(guards={"all": {"enforce": True, "ram_free_gib": -1}, "engines": "x",
+                         "models": {"fake/fake-model": {"vram_free_gib": "x", "stall_min": 7, "bogus": 1, "enforce": 3}}})
+    s.guards["engines"] = {}
+    lim = sg.limits(s, ctx, preset(ctx))
+    assert lim.enforce and lim.room.vram == 1 and lim.room.ram_gib is None and sg.watch(s, ctx, preset(ctx)).stall_min == 7
 
 
-def test_limits_for_one_model_only(ctx):
+def test_enforced_for_one_model_only(ctx):
     s = Settings()
-    assert not overrides.any_limits(s, ctx)
-    overrides.save(s, "fake", "fake-model", {"enabled": True})
-    assert overrides.any_limits(s, ctx) and not overrides.safeguards(s, ctx, None).enabled
+    assert not sg.any_enforced(s, ctx)
+    sg.save(s, "fake/fake-model", {"enforce": True})
+    assert sg.any_enforced(s, ctx) and not sg.limits(s, ctx).enforce
 
 
 def test_checks_off_for_one_model(served):
     s = Settings.load()
-    overrides.save(s, "fake", "fake-model", {"selftest": False, "noise": False})
+    sg.save(s, "fake/fake-model", {"selftest": False, "noise": False})
     s.save()
     assert served.chat("noise")[0] == 200 and self_tests(served) == 0 and served.router.recoveries == 0
 
 
-def test_cli(ctx, capsys):
+def test_cli_for_one_model(ctx, capsys):
     from localai_cli.setup_cli import run as cli
     m = ["--model", "fake/fake-model"]
-    assert cli(["settings", "safeguards", *m, "--on", "--vram-max", "85"]) == 0
-    assert cli(["settings", "reply-checks", *m, "--self-test", "off", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out.split("\n", 2)[2])["effective"]["selftest"] is False
-    assert Settings.load().model_safeguards == {"fake/fake-model": {"enabled": True, "vram_max_pct": 85, "selftest": False}}
-    assert Settings.load().safeguards == {} and Settings.load().reply_checks == {}
+    assert cli(["settings", "safeguards", *m, "--enforce", "on", "--self-test", "off", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["effective"]["selftest"] == {"value": False, "from": "this model"}
+    assert Settings.load().guards["models"] == {"fake/fake-model": {"enforce": True, "selftest": False}}
     assert cli(["settings", "safeguards", *m, "--clear"]) == 0
-    assert Settings.load().model_safeguards == {"fake/fake-model": {"selftest": False}}
+    assert Settings.load().guards["models"] == {}
     assert cli(["settings", "safeguards", "--model", "fake/nope", "--on"]) != 0
-    assert cli(["settings", "safeguards", *m, "--vram-max", "5"]) != 0
+    assert cli(["settings", "safeguards", *m, "--keep-vram", "-5"]) != 0

@@ -1,6 +1,7 @@
 """The real UI on the fake engine: start, chat, headroom question, settings, switching builds, stop."""
 import asyncio
 import time
+from pathlib import Path
 
 from conftest import call
 
@@ -10,7 +11,8 @@ def test_ui(ctx, install):
     from localai_cli import builds, updates
     from localai_cli.app import LocalAIApp, MainScreen
     from localai_cli.idle import Settings
-    from localai_cli.screens import ConfirmScreen, CycleScreen, PickScreen
+    from localai_cli import profiles
+    from localai_cli.screens import ConfirmScreen, CycleScreen, InputScreen, ParamScreen, PickScreen
 
     async def go():
         app = LocalAIApp()
@@ -44,28 +46,102 @@ def test_ui(ctx, install):
             code, text = await asyncio.to_thread(call, "/v1/chat/completions", {
                 "model": "fake-big", "messages": [{"role": "user", "content": "hello"}]})
             assert code == 200 and "three" in text
-            # settings
-            app.choose_server_settings()
-            await until(lambda: isinstance(app.screen, PickScreen))
-            await pick("hr")
-            await until(lambda: isinstance(app.screen, CycleScreen))
-            await pick("fake:vram")                         # automatic -> off
-            await pick("done")
-            assert Settings.load().headroom == {"engines": {"fake": {"vram_gib": 0.0}}}
-            app.choose_reply_checks()
-            await until(lambda: isinstance(app.screen, CycleScreen))
-            await pick("stall_min")                         # 10 -> 20
-            await pick("done")
-            assert Settings.load().reply_checks["stall_min"] == 20
-            # one model's own safeguards
-            app.choose_model()
-            await until(lambda: isinstance(app.screen, PickScreen))
+            guards = lambda: Settings.load().guards
+            view = lambda key: app.screen.show_view(key)
+
+            async def choose(menu, oid):                    # an entry of a view's own menu
+                await until(lambda: isinstance(app.screen, MainScreen) and oid in [o.id for o in app.screen.query_one(menu).options])
+                lst = app.screen.query_one(menu)
+                lst.focus()
+                lst.highlighted = [o.id for o in lst.options].index(oid)
+                await pilot.pause(0.1)
+                await pilot.press("enter")
+                await pilot.pause(0.2)
+
+            # safeguards: each limit on its own, saved at once
+            view("safeguards")
+            await choose("#sg-menu", "sg:ram_free_gib")
+            await pick("1")                                 # off
+            assert guards()["all"] == {"ram_free_gib": 0}
+            await choose("#sg-menu", "sg:enforce")
+            await choose("#sg-menu", "sg:vram_free_gib")
+            await pick("other")
+            await until(lambda: isinstance(app.screen, InputScreen) and app.screen.query("#input-line"))
+            app.screen.query_one("#input-line").value = "99"
+            await pilot.press("enter")
+            assert isinstance(app.screen, InputScreen)      # out of range: asked again
+            app.screen.query_one("#input-line").value = "1.2"
+            await pilot.press("enter")
+            await until(lambda: isinstance(app.screen, MainScreen))
+            assert guards()["all"] == {"ram_free_gib": 0, "enforce": True, "vram_free_gib": 1.2}
+            assert "should stay free" in app._guard_check(ctx.find_preset("fake-big")[2])
+            text = str(app.safeguards_detail("sg:sustain_s"))
+            assert "VRAM  less than 0.6 GiB free" in text and "Keep RAM free is off" in text and "not used" not in text
+            await choose("#sg-menu", "sg:enforce")
+            # an exception for a model, and one for an engine from its own menu
+            await choose("#sg-menu", "sg:add")
             await pick("fake/fake-model")
             await until(lambda: isinstance(app.screen, CycleScreen))
-            await pick("vram_max_pct")                      # global -> 80 %
+            await pick("stall_min")                         # as for all -> off
             await pick("done")
-            assert Settings.load().model_safeguards == {"fake/fake-model": {"vram_max_pct": 80}}
-            assert app._limits(app.selected).vram_max_pct == 80 and app.sg.vram_max_pct == 95
+            assert guards()["models"] == {"fake/fake-model": {"stall_min": 0}}
+            view("engines")
+            await choose("#engines-menu", "eng:fake:menu")
+            await pick("limits")
+            await until(lambda: isinstance(app.screen, CycleScreen))
+            await pick("vram_free_gib")                     # as for all -> automatic
+            await pick("done")
+            assert guards()["engines"] == {"fake": {"vram_free_gib": "auto"}}
+            assert app._limits(app.selected).room.vram == 1 and app._limits(None).room.vram == 1.2
+            await choose("#engines-menu", "eng:fake:menu")
+            await pick("models")
+            await until(lambda: isinstance(app.screen, MainScreen) and app.screen.query_one("#content").current == "storage")
+            # a profile: customized in the list of settings, then as text, then back
+            view("server")
+            row = lambda pid: next(str(o.prompt) for o in app.screen.query_one("#server-menu").options if o.id == f"preset:{pid}")
+            await until(lambda: any(o.id == "preset:fake-small" for o in app.screen.query_one("#server-menu").options))
+            assert "customized" not in row("fake-small")
+            await choose("#server-menu", "preset:fake-small")
+            await until(lambda: isinstance(app.screen, PickScreen) and app.screen.query_one("#pick-list").highlighted == 0)
+            assert "quit" in str(app.screen.query_one("#pick-detail").render())       # opens on Start, with its text
+            await pick("fields")
+            await until(lambda: isinstance(app.screen, ParamScreen) and app.screen.query_one("#modal-choices").options)
+            await pick("p:SLOTS")
+            app.screen.query_one("#param-input").value = "3"
+            await pilot.press("enter")
+            await pick("act:save")
+            await until(lambda: isinstance(app.screen, MainScreen) and "customized" in row("fake-small"))
+            assert "3 slots" in row("fake-small") and "customized" not in row("fake-big")
+            seen = []
+
+            def editor(title, cmds, after=None, pause=True, quiet=False):       # stands in for nano
+                f = Path(cmds[0][-1])
+                seen.append(f.read_text())
+                f.write_text(f.read_text().replace(*edits.pop(0)))
+                after()
+            app.run_in_terminal = editor
+            edits = [('"32768"', '"65536'), ('"65536', '"65536"')]              # a typo first, then fixed
+            await choose("#server-menu", "preset:fake-small")
+            await pick("text")
+            await until(lambda: isinstance(app.screen, ConfirmScreen))
+            await pick("again")
+            await until(lambda: isinstance(app.screen, MainScreen) and " 64K" in row("fake-small"))
+            assert 'SLOTS = "3"' in seen[0] and '"65536' in seen[1] and app.ctx.find_preset("fake-small")[2].context == 65536
+            await choose("#server-menu", "preset:fake-small")
+            await pick("reset")
+            await pick("go")
+            await until(lambda: isinstance(app.screen, MainScreen) and "customized" not in row("fake-small"))
+            # changing the profile that runs: an automatic reload takes the new settings
+            app.settings.guards = {}
+            app._save_setting("")
+            app._profile_try(lambda: profiles.save_fields(app.ctx, "fake-big", {"CTX": "65536", "SLOTS": "1"}))
+            await pick("later")
+            assert app.manager.state.preset.env["CTX"] == "122880"
+            app.unload_model("test")
+            await until(lambda: app.manager.state.phase == "unloaded")
+            app._reload_from_idle()
+            assert app.manager.state.preset.env["CTX"] == "65536"
+            await until(lambda: app.manager.state.phase == "ready")
             # live output shows the reply, and reloads the model
             nav = app.screen.query_one("#nav")
             nav.index = [c.id for c in nav.children].index("nav-output")
@@ -94,6 +170,37 @@ def test_headless_refuses_with_safeguards_on(ctx, install, home):
     install("v1", test=False)
     s = [sys.executable, "-m", "localai_cli"]
     env = {**os.environ, "PYTHONPATH": str(REPO / "cli")}
-    subprocess.run([*s, "settings", "safeguards", "--on", "--vram-max", "100"], env=env, check=True, capture_output=True)
+    subprocess.run([*s, "settings", "safeguards", "--enforce", "on"], env=env, check=True, capture_output=True)
     r = subprocess.run([*s, "--headless", "--preset", "fake-big"], env=env, capture_output=True, text=True, timeout=60)
     assert r.returncode == 1 and "safeguard" in r.stdout, r.stdout
+
+
+def test_every_view_fits_a_small_terminal(ctx, install):
+    """120 x 30: every view opens, no menu row wraps, and the menu keeps clear of the headings."""
+    install("v1", test=False)
+    from localai_cli.app import LocalAIApp, MainScreen
+
+    async def go():
+        app = LocalAIApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            t0 = time.time()
+            while not (isinstance(app.screen, MainScreen) and app.engine_info.get("fake")):
+                assert time.time() - t0 < 20
+                await pilot.pause(0.1)
+            scr = app.screen
+            nav = scr.query_one("#nav")
+            assert nav.index == 1 and nav.size.height < 24
+            for key in scr.VIEWS:
+                scr.show_view(key)
+                await pilot.pause(0.3)
+                assert scr.query_one("#content").current == key and scr.query(f"#{key}").first().display
+            for menu in ("#server-menu", "#sg-menu", "#engines-menu"):
+                lst = scr.query_one(menu)
+                assert lst.options and all(o.prompt.cell_len <= lst.styles.width.value - 4 for o in lst.options), menu   # padding, scrollbar
+            nav.focus()
+            nav.index = 1
+            for _ in range(11):
+                await pilot.press("down")
+                assert not nav.highlighted_child.disabled
+            app.exit()
+    asyncio.run(go())

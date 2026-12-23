@@ -161,7 +161,7 @@ def test_an_imported_file_cannot_open_the_network(home):
         f.writestr("config/../../escape", "x")
     backup.import_(z)
     s = Settings.load()
-    assert not s.lan_enabled and s.lan_allow == "LocalSubnet" and s.reply_checks["stall_min"] == 5
+    assert not s.lan_enabled and s.lan_allow == "LocalSubnet" and s.guards["all"]["stall_min"] == 5
     assert json.loads((home / "config/provider-keys.json").read_text()) == {"secret": True}
 
 

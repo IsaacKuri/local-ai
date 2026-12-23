@@ -282,7 +282,7 @@ class ModelManifest:
     origin: str = "repo"                  # repo (engines/<id>/models) | user (~/.config/ik-local-ai/models)
     defaults: dict[str, str] = field(default_factory=dict)  # [defaults]: env the engine recommends for this model
     license: str = ""
-    safeguards: dict = field(default_factory=dict)       # [safeguards]: overrides.SETTINGS for this model
+    safeguards: dict = field(default_factory=dict)       # [safeguards]: safeguards.SETTINGS for this model
 
     @property
     def base_model(self) -> str:
@@ -345,6 +345,7 @@ class Preset:
     # Set when an AI agent tuned this preset (`ik-local-ai-cli tune save`, docs/AI-TUNING.md):
     # by = "ai", agent, at (date), trial (id of the measured trial), notes, baseline (trial id).
     tuning: dict[str, str] = field(default_factory=dict)
+    base: "Preset | None" = None          # the curated preset this one of yours replaces (same id): "customized"
 
     @property
     def ai_tuned(self) -> bool:
@@ -582,7 +583,9 @@ def _load_profiles(engine_id: str, d: Path, cards: dict[str, Card], warnings: li
                 if "id" not in p:
                     warnings.append(f"{engine_id}/{pdir.name}/_{origin}.toml: preset without id")
                     continue
+                was = presets.get(p["id"])
                 presets[p["id"]] = Preset(
+                    base=(was.base if was.origin == "custom" else was) if was and origin == "custom" else None,
                     id=p["id"], engine=engine_id, name=p.get("name", p["id"]),
                     description=str(p.get("description", "")).strip(), model=p.get("model", ""),
                     env={k: str(v) for k, v in p.get("env", {}).items()}, origin=origin, profile_dir=pdir,
@@ -756,6 +759,8 @@ def load_engines(warnings: list[str] | None = None) -> dict[str, Engine]:
                 prof.presets = [p for p in prof.presets if p not in gone]
                 for p in prof.presets:
                     _name_preset(eng, p)
+                    if p.base:
+                        _name_preset(eng, p.base)
             engines[eid] = eng
         except (tomllib.TOMLDecodeError, KeyError, ValueError) as exc:
             warnings.append(f"engines/{d.name}/engine.toml: {exc}")

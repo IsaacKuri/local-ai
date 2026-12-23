@@ -52,7 +52,7 @@ Notes:
   Pro driver 32.0.101.8976 was used for the B60 measurements).
 - **Devices:** the GPU appears as `/dev/dxg` and `/dev/dri/renderD*`. Your user must
   be in the `render` and `video` groups. The GPU runtime dependency
-  (ik-local-ai-cli → Engines → Dependencies) adds them; they apply in a new shell.
+  (ik-local-ai-cli → Engine settings → Dependencies) adds them; they apply in a new shell.
 - **Intel user-space runtime:** Level Zero / OpenCL come from distro packages
   (`libze1`, `libze-intel-gpu1`, `intel-opencl-icd`); the `intel-gpu-runtime`
   dependency installs them.
@@ -135,7 +135,7 @@ Card-specific values (arch, VRAM, extra environment) come from the card header i
 cd <repo>
 ./install.sh              # GPUs, models folder, packages, ~/.local/bin/ik-local-ai-cli
 # PowerShell: wsl --shutdown   (applies .wslconfig and new group membership)
-ik-local-ai-cli           # Engines -> <engine> -> Dependencies, Install engine, Models
+ik-local-ai-cli           # Engine settings -> <engine>: Dependencies, Install; Model setup for models
 ```
 
 Per engine, the UI installs only what the registered GPU needs, for example:
@@ -158,10 +158,10 @@ engines/llama-cpp/helpers/engine.sh start     # tmux "ik-llama-cpp", 127.0.0.1:8
   with GPU presets, and shows live graphs, storage and logs. A server started from
   the UI stops when the UI exits. For services, use
   `ik-local-ai-cli --headless --preset <id>`.
-- **Models:** download, verify and delete in Engines → Models. After deleting large ones, see
+- **Models:** download, verify and delete in Models & storage. After deleting large ones, see
   [Disk space](#disk-space-wsls-disk-doesnt-shrink-by-itself).
-- **Engines:** uninstall in Engines → Uninstall engine (models are kept).
-- **Dependencies:** remove in Engines → Dependencies → Remove.
+- **Engines:** uninstall in Engine settings → <engine> → Uninstall (models are kept).
+- **Dependencies:** remove in Engine settings → Dependencies → Remove.
 - **The CLI itself:** `./install.sh uninstall` (add `--purge` to also delete
   `~/.config/ik-local-ai`).
 - **WSL memory setting:** to undo it, delete `%UserProfile%\.wslconfig` and run

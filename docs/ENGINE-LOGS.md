@@ -149,7 +149,7 @@ Plain `grep` works too: `grep -h ' E \[server\]' engines/<id>/logs/engine.log*`.
 4. **Check whether it repeats.** The same cause in several runs points at a setting, the model
    or the build; a one-off points at the moment (memory used by other apps, a network error).
 5. **Report** the cause line, the preset/model/card, the engine version
-   (`engine.sh version` or Engines view), how often it happened, and the fix you propose. Don't
+   (`engine.sh version` or Engine settings), how often it happened, and the fix you propose. Don't
    delete or truncate the logs while investigating; rotation handles the size.
 
 ## Reading exit codes
@@ -173,7 +173,7 @@ Plain `grep` works too: `grep -h ' E \[server\]' engines/<id>/logs/engine.log*`.
 | `exceeds device maxMemAllocSize` | One buffer is larger than the driver allows in one piece | The engine's allocation limit setting (xe-serve: `MAX_ALLOC_MB`), or a smaller context |
 | `device lost`, `Level Zero error 0x70000001`, `UR_RESULT_ERROR_DEVICE_LOST` | The GPU reset during work: a kernel bug, driver bug or hang | Retry once; then a smaller context, another build of the engine, or an updated GPU driver; report upstream with the start marker |
 | `invalid argument: --x` | A preset or `EXTRA_ARGS` passes a flag this engine build doesn't know | Remove the flag, or install an engine version that has it |
-| `error while loading shared libraries: X.so` | A runtime library is missing (e.g. oneAPI not loaded, a driver package missing) | Engines → Dependencies; for SYCL, that oneAPI is installed |
+| `error while loading shared libraries: X.so` | A runtime library is missing (e.g. oneAPI not loaded, a driver package missing) | Engine settings → Dependencies; for SYCL, that oneAPI is installed |
 | `Permission denied` on `engine.sh` | The helper lost its executable bit | `chmod 755 engines/<id>/helpers/engine.sh` (the CLI now runs it through bash with a warning) |
 | `No such file or directory` on a model path | The model isn't downloaded, or a preset points at a removed model | Models & storage, or `ik-local-ai-cli model check <engine> <model>` |
 | `sha256 mismatch` | A download is corrupt | Delete it in Models & storage and download again |

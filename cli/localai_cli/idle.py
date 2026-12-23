@@ -59,36 +59,50 @@ def parse_minutes(text: str) -> int | None:
     return minutes if 0 < minutes <= MAX_IDLE_MINUTES else None
 
 
+OLDER = ("safeguards", "headroom", "reply_checks")      # replaced by `guards` after 0.1.0-beta.3
+
+
+def _migrated(data: dict) -> dict:
+    if not any(k in data for k in OLDER):
+        return {}
+    from . import safeguards
+    from .config import load_gpus
+    from .headroom import mem_gib
+    gpus, selected = load_gpus()
+    gpu = next((g for g in gpus if g.id == selected), None)
+    return safeguards.migrate(data, gpu.vram_gib if gpu else 0, mem_gib()[1])
+
+
 @dataclass
 class Settings:
     idle_unload_minutes: int = DEFAULT_IDLE_MINUTES
     last_preset: str = ""
-    safeguards: dict = field(default_factory=dict)   # guard.Safeguards as a dict (off by default)
+    guards: dict = field(default_factory=dict)       # safeguards.py: {"all": {}, "engines": {}, "models": {}}
     downloads_hidden: list = field(default_factory=list)   # Downloads entries the user hid (engine:model:bytes)
     lan_enabled: bool = False             # provider reachable from the local network (through Windows, keys required)
     lan_port: int = 18748                 # the port devices use (the gateway in WSL listens on lan_port + 1)
     lan_allow: str = "LocalSubnet"        # Windows firewall remote addresses for the LAN port
     require_key_local: bool = False       # also require an API key on this computer (127.0.0.1)
-    headroom: dict = field(default_factory=dict)       # headroom.Headroom as a dict ({} = automatic)
-    reply_checks: dict = field(default_factory=dict)   # health.Watch as a dict ({} = defaults)
-    model_safeguards: dict = field(default_factory=dict)   # overrides.py: {"<engine>/<model id>": {setting: value}}
     patches_off: dict = field(default_factory=dict)    # build patches the user turned off: {engine id: [patch id]}
+    older: dict = field(default_factory=dict)          # settings of 0.1.0-beta.3, kept as they were for a rollback
 
     @classmethod
     def load(cls) -> "Settings":
         try:
             data = json.loads(SETTINGS_FILE.read_text())
             m = int(data.get("idle_unload_minutes", DEFAULT_IDLE_MINUTES))
-            sg = data.get("safeguards", {})
+            guards = data.get("guards")
+            if not isinstance(guards, dict):
+                guards = _migrated(data)
             return cls(idle_unload_minutes=m if 0 <= m <= MAX_IDLE_MINUTES else DEFAULT_IDLE_MINUTES,
-                       last_preset=str(data.get("last_preset", "")), safeguards=sg if isinstance(sg, dict) else {},
+                       last_preset=str(data.get("last_preset", "")), guards=guards,
                        downloads_hidden=[str(x) for x in data.get("downloads_hidden", []) if isinstance(x, str)],
                        lan_enabled=bool(data.get("lan_enabled", False)),
                        lan_port=int(data.get("lan_port", 18748)) if 1024 <= int(data.get("lan_port", 18748)) < 65535 else 18748,
                        lan_allow=str(data.get("lan_allow", "LocalSubnet")) or "LocalSubnet",
                        require_key_local=bool(data.get("require_key_local", False)),
                        patches_off={str(k): [str(x) for x in v] for k, v in (data.get("patches_off") or {}).items() if isinstance(v, list)},
-                       **{k: data[k] for k in ("headroom", "reply_checks", "model_safeguards") if isinstance(data.get(k), dict)})
+                       older={k: data[k] for k in OLDER if k in data})
         except (OSError, ValueError, TypeError, AttributeError):
             return cls()
 
@@ -96,12 +110,11 @@ class Settings:
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         tmp = SETTINGS_FILE.with_suffix(".tmp")
         tmp.write_text(json.dumps({"idle_unload_minutes": self.idle_unload_minutes,
-                                   "last_preset": self.last_preset, "safeguards": self.safeguards,
+                                   "last_preset": self.last_preset, "guards": self.guards,
                                    "downloads_hidden": self.downloads_hidden, "lan_enabled": self.lan_enabled,
                                    "lan_port": self.lan_port, "lan_allow": self.lan_allow,
-                                   "require_key_local": self.require_key_local, "headroom": self.headroom,
-                                   "reply_checks": self.reply_checks, "model_safeguards": self.model_safeguards,
-                                   "patches_off": self.patches_off}, indent=2) + "\n")
+                                   "require_key_local": self.require_key_local, "patches_off": self.patches_off,
+                                   **self.older}, indent=2) + "\n")
         tmp.replace(SETTINGS_FILE)
 
 

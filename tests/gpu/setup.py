@@ -53,7 +53,7 @@ async def main():
         await pilot.pause(0.5); await pilot.press("enter"); await pilot.pause(1)
         menu = scr.query_one("#setup-menu")
         ids = [menu.get_option_at_index(i).id for i in range(menu.option_count)]
-        check("setup view menu", "setup:wizard" in ids and "setup:export" in ids and "setup:search:llama-cpp" in ids, ids)
+        check("setup view menu", "setup:wizard" in ids and "setup:search:llama-cpp" in ids, ids)
         menu.highlighted = ids.index("setup:wizard"); await pilot.press("enter")
         check("1. engine picker", await wait_for(PickScreen, 5, "1. Engine"))
         await pick("llama-cpp")
@@ -124,9 +124,11 @@ async def main():
         mf = S / "models/xe-serve/qwen4-35b-a3b-exl3-365.toml"
         check("catalog model added with lm4 table", mf.exists() and "ngram_lm4_row128.bin" in mf.read_text())
         # export through the menu
-        app._setup_menu_built = None; app.tick(); await pilot.pause(0.3)
-        ids = [menu.get_option_at_index(i).id for i in range(menu.option_count)]
-        menu.focus(); menu.highlighted = ids.index("setup:export"); await pilot.press("enter")
+        async def app_action(oid):
+            scr.show_view("engines"); await pilot.pause(0.6)
+            em = scr.query_one("#engines-menu")
+            em.focus(); em.highlighted = [o.id for o in em.options].index(oid); await pilot.press("enter")
+        await app_action("setup:export")
         await wait_for(InputScreen, 5)
         await type_(str(D / "exp.zip"))
         for _ in range(20):
@@ -137,15 +139,14 @@ async def main():
         check("export zip", "config/models/llama-cpp/gemma-4-e4b-it-q4_k_m.toml" in names
               and f"config/profiles/llama-cpp/{app.ctx.gpu.profile}.toml" in names, f"{len(names)} files")
         # remove the xe model through the menu
+        scr.show_view("setup"); await pilot.pause(0.6)
         ids = [menu.get_option_at_index(i).id for i in range(menu.option_count)]
         menu.focus(); menu.highlighted = ids.index("setup:m:xe-serve:qwen4-35b-a3b-exl3-365"); await pilot.press("enter")
         await wait_for(ConfirmScreen, 5); await pick("remove")
         await wait_for(ConfirmScreen, 5); await pick("go"); await pilot.pause(1)
         check("removed from the list", not mf.exists())
         # import back
-        app._setup_menu_built = None; app.tick(); await pilot.pause(0.3)
-        ids = [menu.get_option_at_index(i).id for i in range(menu.option_count)]
-        menu.focus(); menu.highlighted = ids.index("setup:import"); await pilot.press("enter")
+        await app_action("setup:import")
         await wait_for(InputScreen, 5); await type_(str(D / "exp.zip"))
         await wait_for(ConfirmScreen, 5); await pick("keep")
         for _ in range(20):

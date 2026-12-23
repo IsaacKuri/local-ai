@@ -228,7 +228,7 @@ How the mark shows:
 | Title (UI, notifications, provider display names) | ends in `· AI-tuned` |
 | Provider model id | ends in `-ai-tuned` (for example `gemma-4-e4b-it-128k-q4_k_m-1slot-ai-tuned`) |
 | Preset id | ends in `-ai` unless you pass `--id` |
-| UI | an **AI-tuned** label in Server & presets; the detail names the agent, date, trial and changes |
+| UI | an **AI-tuned** label in Model profiles; the detail names the agent, date, trial and changes |
 | `--list presets` | origin `ai-tuned` |
 | Provider `/v1/models` | `ik_local_ai.ai_tuned: true` and `ik_local_ai.tuning` |
 | Activity log | `ai` lines for each trial, save and remove |

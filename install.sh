@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # install.sh — interactive installer for ik-local-ai-cli (the core CLI only).
 # Pure bash. Engines, their system dependencies and models are installed later
-# from the CLI itself (Engines view), per GPU.
+# from the CLI itself (Engine settings), per GPU.
 #
 # Usage:  ./install.sh [command] [-y]
 #   (none)       walk through every step: GPUs, models folder, system packages,
@@ -363,7 +363,7 @@ cmd_install() {
   echo "Start it with:   $CMD_NAME            (terminal UI)"
   echo "Headless:        $CMD_NAME --headless --preset <id>     ($CMD_NAME --list presets)"
   echo "Model provider:  http://127.0.0.1:$(ik_conf port 18740 provider)/v1   (while the UI / headless / service runs)"
-  echo "Next: open Engines in the UI to install an engine's dependencies, the engine and a model."
+  echo "Next: open Engine settings in the UI to install an engine's dependencies, the engine and a model."
 }
 
 cmd_gpus() { not_root; step_gpus; }

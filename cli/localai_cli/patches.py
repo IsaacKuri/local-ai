@@ -71,7 +71,7 @@ def blocker(ctx: Context, eng: Engine, model_id: str) -> str | None:
         return None
     names = ", ".join(f"'{p.name}'" for p in gone)
     return (f"{m.name} needs the build optimization {names}, and the installed {eng.name} was built without it. "
-            f"Rebuild {eng.name} with it on (Engines → {eng.name} → Versions, or "
+            f"Rebuild {eng.name} with it on (Engine settings → {eng.name} → Versions, or "
             f"`ik-local-ai-cli engine install {eng.id} --with {gone[0].id}`)")
 
 

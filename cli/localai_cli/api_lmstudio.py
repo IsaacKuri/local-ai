@@ -22,7 +22,7 @@ from .httpio import EngineError, Request, sse
 from .provider import ModelEntry
 
 MAX_STORED_CHATS = 256
-NOT_MANAGED = "is not supported: ik-local-ai-cli downloads and manages the models (Engines → Models)"
+NOT_MANAGED = "is not supported: ik-local-ai-cli downloads and manages the models (Models & storage)"
 
 
 def _err(router, req: Request, writer, code: int, etype: str, message: str, param: str | None = None) -> None:
