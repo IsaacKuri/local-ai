@@ -182,6 +182,7 @@ def run(args) -> int:
         return 2
 
     if preset:
+        mgr.await_vram(preset)
         if advice := mgr.advise(preset):
             say(f"warning: memory: {advice.text}"
                 + (f"; {advice.context // 1024}K of context would fit" if advice.context else ""))

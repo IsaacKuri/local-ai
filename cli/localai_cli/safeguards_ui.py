@@ -125,7 +125,6 @@ class SafeguardsMixin:
 
     def _set_safeguards(self, scope: str, values: dict, said: str) -> None:
         sg.save(self.settings, scope, values)
-        self.manager.short.clear()
         self._save_setting(said)
 
     def _change_safeguard(self, s: sg.Setting) -> None:

@@ -109,9 +109,11 @@ class Controller:
                 if self.mgr.limiter.wait_s(pid) > 0:
                     time.sleep(0.25)
                     continue
+                load = st.reload_preset if same and st.phase != "stopped" else p
+                self.mgr.await_vram(load)
                 self.say(f"loading '{pid}' ({eng.name}) for a request")
                 try:
-                    err = self.start_on_main(st.reload_preset if same and st.phase != "stopped" else p)
+                    err = self.start_on_main(load)
                 except Exception as exc:
                     err = str(exc)
                 attempted = True

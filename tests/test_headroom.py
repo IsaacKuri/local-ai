@@ -108,6 +108,40 @@ def test_stale_vram_samples_are_ignored(ctx):
     assert mgr.vram_in_use() is None
 
 
+class Others:
+    """A GPU sampler: what other programs hold."""
+    available, gib = True, 0
+    vram_bytes = property(lambda self: self.gib * 2**30)
+    updated = property(lambda self: time.time())
+
+
+def test_a_load_right_after_another_waits_for_the_vram_reading(served):
+    save("", enforce=True)
+    served.mgr.sampler = Others()
+    assert served.chat("hello")[0] == 200
+    served.mgr.stop()
+    served.mgr.sampler.gib = 13
+    code, text = served.chat("hello")
+    assert code == 503 and "11.0 GiB is free" in text
+    served.mgr.sampler.available = False                                  # no counters: no waiting
+    assert not served.mgr.vram_pending(preset(served.ctx, "fake-small"))
+
+
+def test_a_profile_that_ran_short_is_blocked_until_its_limits_change(served):
+    """Wherever they are changed: here in the settings file, as the command line does."""
+    p = preset(served.ctx, "fake-small")
+    save("", enforce=True, vram_free_gib=4, sustain_s=5)
+    assert served.chat("hello")[0] == 200
+    assert "of VRAM left" in [served.mgr.check_memory(0, 50, 23, 24) for _ in range(5)][-1]
+    served.mgr.unload()
+    code, text = served.chat("hello")
+    assert code == 503 and "ran short" in text
+    save("other-engine", vram_free_gib=2)
+    assert "ran short" in served.mgr.refusal(p)
+    save("", enforce=True, vram_free_gib=1)
+    assert served.mgr.refusal(p) is None and served.chat("hello")[0] == 200
+
+
 def test_cli(ctx, capsys):
     from localai_cli.setup_cli import run as cli
     assert cli(["settings", "safeguards", "--keep-vram", "2", "--keep-ram", "off", "--enforce", "on", "--stall", "5"]) == 0

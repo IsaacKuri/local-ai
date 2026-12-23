@@ -442,7 +442,19 @@ class LocalAIApp(ProfilesMixin, RecommendMixin, SetupMixin, DownloadsMixin, Stor
                 self.stats.reset_rates()
                 self.notify(f"Starting {p.name} — bound to this window; quitting stops it.")
             self.tick()
-        self.with_support_check(eng, "start", go)
+
+        def check() -> None:
+            if self.manager.vram_pending(p):
+                self.notify("Checking how much VRAM is free…")
+                self._when_vram_known(p, go)
+            else:
+                go()
+        self.with_support_check(eng, "start", check)
+
+    @work(thread=True, group="server")
+    def _when_vram_known(self, p: Preset, then) -> None:
+        self.manager.await_vram(p)
+        self._on_ui(then)
 
     @work(thread=True, group="server")
     def _stop_then(self, after=None) -> None:
@@ -504,7 +516,7 @@ class LocalAIApp(ProfilesMixin, RecommendMixin, SetupMixin, DownloadsMixin, Stor
         finally:
             self._unloading = False
         if ok:
-            after = ("It stays unloaded until a safeguard changes." if reason.startswith("safeguard")
+            after = ("It stays unloaded until one of its memory limits changes." if reason.startswith("safeguard")
                      else "The next request loads it again.")
             self._on_ui(self.notify, f"Model unloaded ({reason}); VRAM freed. {after}", timeout=12)
         self._on_ui(self.tick)

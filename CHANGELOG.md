@@ -44,6 +44,11 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
   `--ram-max` still work. Their `--json` output has a new shape.
 
 ### Fixed
+- **The VRAM limit also holds when a model is loaded right after another one.** The check used to count the whole card as
+  free then, so a profile could be refused or loaded depending on what ran before. With *Enforce the limits* on, such a
+  load now waits a few seconds for a fresh reading.
+- A profile that was unloaded because memory ran low is allowed again as soon as one of its limits changes, also when
+  the change comes from the command line or the app runs without the UI.
 - **An open UI no longer undoes settings changed from the command line**, or the other way round: each saves only what it changed.
 - Settings given for one run (`--set`, or the smaller context offered when memory is short) stay when the model is
   unloaded and loaded again. Before, the reload silently used the saved profile.

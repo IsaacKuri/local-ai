@@ -138,7 +138,8 @@ class ServerManager:
         # set by the app: blocking call that loads the model again (main-thread start)
         self.wake_cb = lambda: "not available"
         self.watchdog = safeguards.Watchdog()
-        self.short: dict[str, str] = {}   # preset id -> what ran short when it last ran, until a safeguard changes
+        # preset id -> what ran short when it last ran, and the limits it had: it stays blocked until they change
+        self.short: dict[str, tuple[str, safeguards.Limits]] = {}
         self.limiter = CrashLimiter()   # automatic reloads of a preset that keeps failing
         self.sampler = None             # a stats.gpu_sampler when the owner runs one (VRAM in use)
         self.last_exit = 0.0            # when our last engine ended: older VRAM samples still contain it
@@ -232,6 +233,18 @@ class ServerManager:
             return None
         return s.vram_bytes / 2**30
 
+    def vram_pending(self, preset: Preset) -> bool:
+        """The limits of `preset` need to know what other programs hold on the GPU, and the next sample will tell."""
+        lim, s = self.limits(preset), self.sampler
+        return bool(lim.enforce and lim.room.vram and s and s.available and self.vram_in_use() is None)
+
+    def await_vram(self, preset: Preset, timeout: float = 10) -> None:
+        """Blocks until that is known. Without it, a load right after another engine ended would be checked as if
+        the card were empty."""
+        end = time.time() + timeout
+        while self.vram_pending(preset) and time.time() < end:
+            time.sleep(0.1)
+
     def limits(self, preset: Preset | None) -> safeguards.Limits:
         return safeguards.limits(Settings.load(), self.ctx, preset)
 
@@ -244,9 +257,11 @@ class ServerManager:
         lim = self.limits(preset)
         if not lim.enforce:
             return None
-        if preset.id in self.short:
-            return (f"safeguard: {preset.name} ran short of memory when it last ran ({self.short[preset.id]}). "
-                    "Change a safeguard to allow it again.")
+        msg, before = self.short.get(preset.id, ("", None))
+        if msg and lim == before:
+            return (f"safeguard: {preset.name} ran short of memory when it last ran ({msg}). "
+                    "Change one of its memory limits to allow it again.")
+        self.short.pop(preset.id, None)
         return safeguards.refusal(lim, self.advise(preset))
 
     def check_memory(self, ram_used: float, ram_total: float, vram_used: float | None, vram_total: float | None) -> str | None:
@@ -254,7 +269,7 @@ class ServerManager:
         st = self.state
         msg = self.watchdog.feed(self.limits(st.preset), ram_used, ram_total, vram_used, vram_total)
         if msg and st.owned and st.preset and st.phase in ("starting", "ready"):
-            self.short[st.preset.id] = msg      # its next load would run short again
+            self.short[st.preset.id] = msg, self.limits(st.preset)      # its next load would run short again
         return msg
 
     # --------------------------------------------------------------- start --
