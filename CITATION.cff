@@ -9,7 +9,7 @@ abstract: >-
   OpenAI-, Anthropic-, Ollama- and LM Studio-compatible APIs.
 authors:
   - alias: IsaacKuri
-version: 0.1.0-beta.4
+version: 0.1.0-beta.5
 date-released: "2026-12-23"
 license: MIT
 repository-code: "https://github.com/IsaacKuri/local-ai"

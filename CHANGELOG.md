@@ -17,6 +17,8 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
 ## [Unreleased]
 
+## [0.1.0-beta.5] - 2026-12-23
+
 ### Added
 - **Custom models for xe-serve from Hugging Face.** Model setup → Search Hugging Face, or
   `model search|files|add … --engine xe-serve`, takes a repository or its link and says whether xe-serve can run it, and
@@ -412,7 +414,8 @@ First public beta.
 - `REFERENCES.MD` (dated sources and measurements), `CITATION.cff`, `AGENTS.md`
   standards.
 
-[Unreleased]: https://github.com/IsaacKuri/local-ai/compare/v0.1.0-beta.4...HEAD
+[Unreleased]: https://github.com/IsaacKuri/local-ai/compare/v0.1.0-beta.5...HEAD
+[0.1.0-beta.5]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.5
 [0.1.0-beta.4]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.4
 [0.1.0-beta.3]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.3
 [0.1.0-beta.2]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.2
