@@ -7,6 +7,7 @@
   ik-local-ai-cli model files REPO [--engine E]       what the engine can run from a repo, options and fit
   ik-local-ai-cli model add ENGINE ID|REPO[:QUANT]    add a model (manifest) [--option k=v] [--download]
   ik-local-ai-cli model download ENGINE MODEL         download it (resumable, size-checked)
+  ik-local-ai-cli model originals ENGINE MODEL        converted models: what they were made from [--delete]
   ik-local-ai-cli model check ENGINE [MODEL] [--fix]  do the sources hold the weights? (repairs branches)
   ik-local-ai-cli model params ENGINE MODEL           its settings, the safe defaults and the memory plan
   ik-local-ai-cli model preset ENGINE MODEL           save a preset for this card [--set k=v] [--name N]
@@ -92,7 +93,7 @@ def _fit_text(r, base: float = 0) -> str:
 def _cand_dict(ctx: Context, eng: Engine, c: ms.Candidate) -> dict:
     return {"id": c.id, "name": c.name, "family": c.family, "quant": c.quant, "origin": c.origin, "badge": c.badge,
             "description": c.description, "size_gib": round(c.size_gib, 2), "capabilities": c.capabilities,
-            "features": c.features, "license": c.license,
+            "features": c.features, "license": c.license, "converted_here": c.made_note,
             "downloaded": bool(c.manifest and mdl.status(c.manifest, ctx.cfg.models_dir).present),
             "sources": [asdict(s) for s in c.sources],
             "options": [{"id": g.id, "label": g.label, "default": g.default().id,
@@ -128,18 +129,26 @@ def _find(ctx: Context, eng: Engine, spec: str, revision: str = "main") -> ms.Ca
     return c
 
 
-def _download(ctx: Context, eng: Engine, m, as_json: bool) -> int:
+def _download(ctx: Context, eng: Engine, m, as_json: bool, drop: bool = False) -> int:
     def progress(j) -> str:
         p = j.progress
+        if j.stage:
+            return f"{m.id}: {j.stage}" + (f"  {p * 100:.1f} %" if p is not None else "") + (f", {j.eta / 60:.0f} min left" if j.eta else "")
         return f"{m.id}: " + (f"{p * 100:5.1f} %  {j.done_bytes / 2**30:.2f} / {j.total_bytes / 2**30:.2f} GiB"
                               if p is not None else "starting…")
     job = cliutil.run_job(eng, f"download {m.id}", eng.log_dir / "models.log", lambda j: mdl.download(ctx, eng, m, j),
                           None if as_json else progress)
+    left = sum(p.stat().st_size for p in mdl.source_files(ctx, m)) if job.status == "ok" else 0
+    freed = mdl.delete_sources(ctx, eng, m, source="cli") if left and drop else 0
     if as_json:
-        print(json.dumps({"model": m.id, "status": job.status, "message": job.message,
-                          "bytes": job.done_bytes, "log": str(job.log_file)}))
+        print(json.dumps({"model": m.id, "status": job.status, "message": job.message, "bytes": job.done_bytes,
+                          "log": str(job.log_file), "originals_bytes": left - freed}))
     else:
         print(f"{m.id}: {job.status}{': ' + job.message if job.message else ''}  (log: {job.log_file})")
+        if left:
+            print(f"Deleted the originals it was converted from ({mdl.fmt_size(freed)})" if freed else
+                  f"The originals it was converted from still take {mdl.fmt_size(left)}. It doesn't need them: "
+                  f"ik-local-ai-cli model originals {eng.id} {m.id} --delete")
     return 0 if job.status == "ok" else 1
 
 
@@ -215,6 +224,7 @@ def run(argv: list[str]) -> int:
     p.add_argument("--option", action="append", metavar="GROUP=CHOICE")
     p.add_argument("--revision", default="main")
     p.add_argument("--download", action="store_true")
+    p.add_argument("--delete-originals", action="store_true", help="converted models: delete what it was made from afterwards")
     p = cmd(mp, "check", "check on Hugging Face that models' sources hold their weights")
     p.add_argument("engine")
     p.add_argument("model", nargs="?", default="", help="one model (default: every model the engine lists)")
@@ -222,6 +232,11 @@ def run(argv: list[str]) -> int:
     p = cmd(mp, "download", "download a model's files")
     p.add_argument("engine")
     p.add_argument("model")
+    p.add_argument("--delete-originals", action="store_true", help="converted models: delete what it was made from afterwards")
+    p = cmd(mp, "originals", "converted models: the files it was made from")
+    p.add_argument("engine")
+    p.add_argument("model")
+    p.add_argument("--delete", action="store_true")
     p = cmd(mp, "params", "settings and safe defaults")
     p.add_argument("engine")
     p.add_argument("model")
@@ -464,7 +479,7 @@ def _run(a) -> int:
              f"Added {m.id} ({m.file})\n  {_fit_text(r, ms.base_gib(c, picks))}\n"
              f"Next: ik-local-ai-cli model download {eng.id} {m.id}")
         if a.download:
-            return _download(ctx, eng, eng.models[m.id], a.json)
+            return _download(ctx, eng, eng.models[m.id], a.json, a.delete_originals)
         return 0
     m = eng.models.get(a.model)
     if not m and a.cmd == "remove":               # already gone: clear the presets left behind
@@ -476,7 +491,14 @@ def _run(a) -> int:
     if not m:
         raise SystemExit(f"{eng.name}: no model '{a.model}' added (see: ik-local-ai-cli model list {eng.id})")
     if a.cmd == "download":
-        return _download(ctx, eng, m, a.json)
+        return _download(ctx, eng, m, a.json, a.delete_originals)
+    if a.cmd == "originals":
+        left = sum(p.stat().st_size for p in mdl.source_files(ctx, m))
+        freed = mdl.delete_sources(ctx, eng, m, source="cli") if a.delete and left else 0
+        cliutil.out(a, {"model": m.id, "originals_bytes": left - freed, "freed_bytes": freed},
+             f"Deleted {mdl.fmt_size(freed)}" if freed else f"{mdl.fmt_size(left)} can be deleted (--delete)" if left else
+             f"{m.id} keeps no originals it could do without")
+        return 0
     if a.cmd == "remove":
         gone = ms.remove(ctx, eng, m, source="cli", files=a.files)
         cliutil.out(a, {"removed": m.id, "presets": gone, "files_deleted": a.files},

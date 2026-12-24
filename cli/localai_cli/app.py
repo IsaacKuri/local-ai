@@ -319,7 +319,13 @@ class LocalAIApp(ProfilesMixin, RecommendMixin, SetupMixin, DownloadsMixin, Stor
     def _job_changed(self, job) -> None:
         self.rebuild_menus()
         name = self._dl_name(job.engine, job.target) if job.kind in ("download", "verify") else job.title
-        if job.status == "ok" and job.kind == "download":
+        e = self.ctx.engines.get(job.engine)
+        m = e.models.get(job.target) if e else None
+        if job.status == "ok" and job.kind == "download" and m and m.made:
+            self.bell()
+            self.notify(f"{name} is converted and ready. Start it in Model profiles.", title="Conversion finished", timeout=30)
+            self.ask_originals(e, m)
+        elif job.status == "ok" and job.kind == "download":
             self.bell()
             self.notify(f"{name} is downloaded ({mdl.fmt_size(job.total_bytes)}). Start it in Model profiles, "
                         "or make a profile for it in Model setup.", title="Download finished", timeout=30)

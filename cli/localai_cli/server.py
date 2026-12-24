@@ -27,7 +27,7 @@ from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import enginelog, headroom, patches, safeguards, sandbox
+from . import enginelog, gpulock, headroom, patches, safeguards, sandbox
 from .config import DATA_DIR, Context, Engine, Preset, helper_argv, mem_gib
 from .health import CrashLimiter
 from .idle import Settings, WakeProxy
@@ -293,6 +293,8 @@ class ServerManager:
     def hopeless(self, preset: Preset) -> str | None:
         """Why `preset` can't load even on an empty card, or None. Asked before a running model is given up for it."""
         lim = self.limits(preset)
+        if job := gpulock.holder():
+            return f"the GPU is busy: {job}"
         if err := patches.blocker(self.ctx, self.engines[preset.engine], preset.model):
             return err
         if preset.id in self.short:
@@ -316,6 +318,8 @@ class ServerManager:
         """
         if self.state.phase in ("starting", "ready", "stopping"):
             return f"{self.state.engine.name if self.state.engine else 'A server'} is already running"
+        if job := gpulock.holder():
+            return f"the GPU is busy: {job}. Wait for it, or stop it in Downloads (it resumes later)"
         if err := self.refusal(preset):
             return err
         reload = self.state.phase == "unloaded"

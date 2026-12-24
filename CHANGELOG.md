@@ -17,6 +17,18 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
 ## [Unreleased]
 
+### Added
+- **Convert models to EXL3 on an Intel GPU.** Model setup and `model add|download … xe-serve` take the 16-bit weights of
+  Muse Glimmer 1.5, or a GGUF repository with a LoRA for it, and make the EXL3 version xe-serve runs. It takes about
+  3 hours on an Arc Pro B60, can be stopped and resumed, and measures how close the result is to the original. Images and
+  Meta's drafter fit next to a 128K context on 24 GB. How it works: `docs/EXL3-CONVERSION.md`.
+- `model originals ENGINE MODEL [--delete]` and a question after the conversion: delete the files a model was made from.
+
+### Fixed
+- **EXL3 models on xe-serve under WSL2** lost the GPU after a few words or on the second prompt (Muse Glimmer, Gemma-4
+  12B). The engine now starts with Intel's workaround for a driver fault. `WDDM_CHUNK_MB=` (empty) turns it off.
+- Muse Glimmer repositories no longer show a warning that they may not run.
+
 ## [0.1.0-beta.5] - 2026-12-23
 
 ### Added

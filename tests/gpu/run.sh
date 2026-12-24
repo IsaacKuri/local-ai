@@ -2,9 +2,15 @@
 # tests/gpu/run.sh — UI walk-throughs with your real engines, models and GPU (made for the Arc Pro B60
 # presets). Uses a copy of your config, its own data folder and test ports; loads one model at a time.
 #   ./tests/gpu/run.sh [ui|setup]      default: both. `setup` searches Hugging Face (needs the network).
+#   ./tests/gpu/run.sh convert         xe-serve's EXL3 converter; needs its tools, which the first conversion installs
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 [[ -z "$(ss -ltnH | grep -E ':2874[0-9] ')" ]] || { echo "test ports 28740-28749 are busy" >&2; exit 1; }
+if [[ ${1:-} == convert ]]; then
+  py="${XDG_DATA_HOME:-$HOME/.local/share}/ik-local-ai/engines/xe-serve/convert/venv/bin/python"
+  [[ -x "$py" ]] || { echo "the conversion tools aren't installed" >&2; exit 1; }
+  ZE_ENABLE_ALT_DRIVERS="${ZE_ENABLE_ALT_DRIVERS:-libze_intel_gpu.so.1}" PYTHONWARNINGS=ignore exec "$py" tests/gpu/convert.py
+fi
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 export IK_PROVIDER_PORT=28741 PORT=28742 IK_CONFIG_DIR="$work/config" PYTHONPATH="$PWD/cli"
 for t in ${1:-ui setup}; do

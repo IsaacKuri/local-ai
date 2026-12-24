@@ -207,6 +207,7 @@ class ModelSource:
     revision: str = ""                    # branch, tag or commit on Hugging Face ("" = main)
     exclude: list[str] = field(default_factory=list)
     size_gib: float = 0                   # expected size of what it brings (0 = unknown); checks downloads
+    temporary: bool = False               # only needed to make the model ([convert]); can go afterwards
 
     def wants(self, path: str) -> bool:
         return (not path.startswith(".") and any(fnmatch.fnmatch(path, pat) for pat in self.include)
@@ -306,6 +307,8 @@ class ModelManifest:
     defaults: dict[str, str] = field(default_factory=dict)  # [defaults]: env the engine recommends for this model
     license: str = ""
     safeguards: dict = field(default_factory=dict)       # [safeguards]: safeguards.SETTINGS for this model
+    made: str = ""                        # [convert] to: the folder the engine's `prepare` makes from the sources
+    made_note: str = ""                   # [convert] note: what that takes, for the user
 
     @property
     def base_model(self) -> str:
@@ -343,7 +346,7 @@ class ModelManifest:
     def dirs(self, models_dir: Path) -> list[Path]:
         if self.paths_raw:
             return [Path(p.replace("{models}", str(models_dir))) for p in self.paths_raw]
-        return [models_dir / s.dest for s in self.sources]
+        return ([models_dir / self.made] if self.made else []) + [models_dir / s.dest for s in self.sources]
 
 
 @dataclass
@@ -502,6 +505,7 @@ class Engine:
     kv_bytes: float = 2.0                 # bytes per KV element with the default KV type (estimates from model configs)
     max_buffer_gib: float = 0             # largest single GPU buffer the engine handles here (0 = no known limit)
     max_buffer_note: str = ""
+    max_buffer_ok: list[str] = field(default_factory=list)   # architectures known to run here although they go over it
     # guided model setup (engine.toml [setup]); see docs/MODEL-SETUP.md
     setup_models: str = "manifests"       # manifests | catalog (the build's own list) | gguf (any GGUF from Hugging Face)
     catalog_file: str = ""                # shipped list of the models the build supports (helper `catalog` refreshes it)
@@ -667,7 +671,8 @@ def _load_models(engine_id: str, d: Path, warnings: list[str]) -> dict[str, Mode
                 min_vram_gib=float(m.get("min_vram_gib", 0)), min_ram_gib=float(m.get("min_ram_gib", 0)),
                 method=m.get("method", "hf"),
                 sources=[ModelSource(s["repo"], s["dest"], list(s.get("include", ["*"])), str(s.get("revision", "")),
-                                     list(s.get("exclude", [])), float(s.get("size_gib", 0) or 0))
+                                     list(s.get("exclude", [])), float(s.get("size_gib", 0) or 0),
+                                     bool(s.get("temporary", False)))
                          for s in data.get("source", [])],
                 env_raw={k: str(v) for k, v in data.get("env", {}).items()},
                 paths_raw=list(m.get("paths", [])), family=str(m.get("family", "")),
@@ -684,7 +689,8 @@ def _load_models(engine_id: str, d: Path, warnings: list[str]) -> dict[str, Mode
                 features=[str(x) for x in m.get("features", [])], origin=origin,
                 needs_patches=[str(x) for x in m.get("needs_patches", [])],
                 defaults={k: str(v) for k, v in data.get("defaults", {}).items()}, license=str(m.get("license", "")),
-                safeguards=dict(data.get("safeguards", {})))
+                safeguards=dict(data.get("safeguards", {})), made=str(data.get("convert", {}).get("to", "")),
+                made_note=str(data.get("convert", {}).get("note", "")))
         except (tomllib.TOMLDecodeError, KeyError, ValueError, TypeError) as exc:
             warnings.append(f"{engine_id}/models/{f.name}: {exc}" if origin == "repo" else f"{f}: {exc}")
     return out
@@ -770,6 +776,7 @@ def load_engines(warnings: list[str] | None = None) -> dict[str, Engine]:
                 kv_bytes=float(data.get("fit", {}).get("kv_bytes", 2.0)),
                 max_buffer_gib=float(data.get("fit", {}).get("max_buffer_gib", 0) or 0),
                 max_buffer_note=str(data.get("fit", {}).get("max_buffer_note", "")),
+                max_buffer_ok=[str(x) for x in data.get("fit", {}).get("max_buffer_ok", [])],
                 isolated=bool(data.get("build", {}).get("isolated", False)),
                 build_disk_gib=float(data.get("build", {}).get("disk_gib", 2.0)),
                 build_activate=bool(data.get("build", {}).get("activate", False)),

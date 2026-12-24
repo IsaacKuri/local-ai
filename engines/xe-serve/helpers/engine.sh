@@ -24,7 +24,8 @@
 #   download         download the XeBit4.3 checkpoint + PLE table (resumable)
 #   catalog          the models this build lists for the selected card, as JSON (guided model setup)
 #   repo <id> [rev]  what it can run from a Hugging Face repository, as JSON (guided model setup)
-#   prepare          convert what needs converting after a download (a LoRA, DeepSeek's Engram hash data)
+#   prepare          convert what needs converting after a download (a LoRA, DeepSeek's Engram hash data,
+#                    16-bit weights to EXL3)
 #   models [list]    model files, sizes, free disk space
 #   models verify    check every file against Hugging Face (size + sha256)
 #   uninstall        stop the server and delete the xe-serve checkout/build,
@@ -92,6 +93,11 @@ HOT_PROFILE="${HOT_PROFILE:-}"     # file that remembers the most used experts, 
 LORA="${LORA:-}"                   # Qwen4: a LoRA as published (GGUF adapter or PEFT folder) ...
 LORA_DIR="${LORA_DIR:-}"           # ... and the folder for the form xe-serve loads (lora.py)
 LORA_SCALE="${LORA_SCALE:-}"       # its strength; empty = 1, 0 = the original model
+CONVERT_FROM="${CONVERT_FROM:-}"   # 16-bit original that MODEL_DIR is made from (exl3.py) ...
+CONVERT_BITS="${CONVERT_BITS:-4}"  # ... at this many bits per weight
+CONVERT_LORA="${CONVERT_LORA:-}"   # a GGUF LoRA added first, as strongly as in the 8-bit GGUF at this address
+CONVERT_STRENGTH_FROM="${CONVERT_STRENGTH_FROM:-}"
+CONVERT_TOOLS="${CONVERT_TOOLS:-$IK_DATA_DIR/engines/xe-serve/convert}"    # PyTorch and the calibration texts
 VISION="${VISION:-1}"              # 0 = --no-vision (frees the vision tower's VRAM); 1 = engine default (on when the checkpoint has one)
 REASONING="${REASONING:-on}"       # off = --no-think (no reasoning unless a request asks); on = engine default
 EXTRA_ARGS="${EXTRA_ARGS:-}"       # anything else, passed through verbatim
@@ -104,6 +110,13 @@ EXTRA_ARGS="${EXTRA_ARGS:-}"       # anything else, passed through verbatim
 MAX_ALLOC_MB="${MAX_ALLOC_MB-$(if is_wsl; then echo 3584; fi)}"
 if [[ -n "$MAX_ALLOC_MB" ]]; then
   export NEOReadDebugKeys=1 OverrideMaxMemAllocSizeMb="$MAX_ALLOC_MB"
+fi
+# WSL2: Windows can refuse the driver's address reservations (dmesg: dxgkio_reserve_gpu_va -75), seen on a PC with an
+# Arc Pro B60 and an integrated GPU. EXL3 models then lost the device after a few words. Intel's workaround, a debug
+# key, reserves in bigger pieces [ref: neo-1032]. Empty = driver default.
+WDDM_CHUNK_MB="${WDDM_CHUNK_MB-$(if is_wsl; then echo 4096; fi)}"
+if [[ -n "$WDDM_CHUNK_MB" ]]; then
+  export NEOReadDebugKeys=1 ForceWddmHugeChunkSizeMB="$WDDM_CHUNK_MB"
 fi
 
 # ----------------------------------------------------------------- helpers --
@@ -267,7 +280,48 @@ server_args() {
 
 cmd_repo() { python3 "$SCRIPT_DIR/repo.py" "${1:?usage: $0 repo <owner/name> [revision]}" "${2:-main}" "$XS_DIR"; }
 
+# exl3.py's own Python environment and exllamav3's calibration texts, made on the first conversion
+convert_tools() {
+  local want="$SCRIPT_DIR/exl3-requirements.txt" have="$CONVERT_TOOLS/installed.txt" name sum
+  local texts=https://raw.githubusercontent.com/turboderp-org/exllamav3/4a6d9e2255f475bad2dee41a3e07c7e6783f3733/exllamav3/conversion/standard_cal_data
+  if ! cmp -s "$want" "$have"; then
+    echo "status installing the conversion tools (PyTorch, about 7 GiB, once)"
+    local free; mkdir -p "$CONVERT_TOOLS"
+    free="$(df --output=avail -BG "$CONVERT_TOOLS" | tail -1 | tr -dc 0-9)"
+    (( free >= 12 )) || die "the conversion tools need about 12 GiB while they install; $free GiB free in $CONVERT_TOOLS"
+    rm -rf "$CONVERT_TOOLS/venv"
+    python3 -m venv "$CONVERT_TOOLS/venv" || die "could not make a Python environment (package python3-venv)"
+    "$CONVERT_TOOLS/venv/bin/python" -m pip install --quiet --disable-pip-version-check --no-cache-dir -r "$want" \
+      || die "could not install the conversion tools"
+    cp "$want" "$have"
+  fi
+  mkdir -p "$CONVERT_TOOLS/texts"
+  while read -r sum name; do
+    [[ -f "$CONVERT_TOOLS/texts/$name" ]] && echo "$sum  $CONVERT_TOOLS/texts/$name" | sha256sum --check --status && continue
+    curl -fsSL --retry 5 -o "$CONVERT_TOOLS/texts/$name" "$texts/$name" || die "could not download the calibration text $name"
+    echo "$sum  $CONVERT_TOOLS/texts/$name" | sha256sum --check --status || die "the calibration text $name isn't the expected file"
+  done <<'TEXTS'
+2daf1ef16e02dbd337f86296acd4c3f2eb703800ad21fd1f48b40280c699cd41 c4.utf8
+12a80d96af7e16b3ecbf2e6899a9c70aee2f4e0003b581979fe6876944e2d891 code.utf8
+68182e06506ead0d2676673fdee4bbe6564ccb06cee3b8373b7e4824297ea91e multilingual.utf8
+7cac2a0ddd7bc4db19e52e3b12ced3812514059f1f11bfc427b7849e0077a2ee technical.utf8
+51449c33b579f8b12e776dcbfa58ef47bab69f6ab7f44e972b7d98c4cfcac7fd tiny.utf8
+d53fe0aeadf3355eb5d32b48bf8691575244c31caccae88ed46be8e1b40209c7 wiki.utf8
+TEXTS
+}
+
+convert_model() {
+  convert_tools
+  local -a a=("$CONVERT_FROM" "$MODEL_DIR" --texts "$CONVERT_TOOLS/texts" --bits "$CONVERT_BITS")
+  [[ -n "$CONVERT_LORA" ]] && a+=(--lora "$CONVERT_LORA")
+  [[ -n "$CONVERT_STRENGTH_FROM" ]] && a+=(--strength-from "$CONVERT_STRENGTH_FROM")
+  GPU_PCI="$GPU_PCI" PYTHONWARNINGS=ignore PYOPENCL_NO_CACHE=1 "$CONVERT_TOOLS/venv/bin/python" "$SCRIPT_DIR/exl3.py" "${a[@]}" \
+    || die "the conversion to EXL3 failed"
+}
+
 cmd_prepare() {
+  # conversion.json is written last. Without the original there is nothing to do here: serve says what is missing.
+  if [[ -n "$CONVERT_FROM" && ! -f "$MODEL_DIR/conversion.json" && -f "$CONVERT_FROM/config.json" ]]; then convert_model; fi
   if [[ -n "$ENGRAM_DIR" && ! -f "$MODEL_DIR/engram_meta.safetensors" ]]; then
     log "Preparing the Engram hash data (once)"
     "$SCRIPT_DIR/engram-meta.sh" "$MODEL_DIR" "$ENGRAM_DIR" || die "could not prepare the Engram hash data"
@@ -369,13 +423,14 @@ cmd_uninstall() {
   echo "  - stops the server (tmux '$SESSION' / port $PORT)"
   echo "  - deletes the xe-serve checkout + build: $XS_DIR"
   echo "  - deletes $link (if it points into $XS_DIR), ~/.cache/xe-serve, ~/.local/share/xe-serve"
+  [[ -d "$CONVERT_TOOLS" ]] && echo "  - deletes the EXL3 conversion tools: $CONVERT_TOOLS"
   echo "  - deletes logs: $LOG_DIR"
   echo "Models stay in $MODELS_ROOT (delete them from the CLI: Models & storage)."
   echo "System packages stay; they may be shared with other engines."
   confirm "Continue?" || die "aborted"
   stop_server || die "nothing was removed: the server is still running"
   if [[ -L "$link" && "$(readlink -f "$link")" == "$XS_DIR"/* ]]; then rm -f "$link" && log "Removed $link"; fi
-  safe_rm "$XS_DIR" "$HOME/.cache/xe-serve" "$HOME/.local/share/xe-serve" "$LOG_DIR"
+  safe_rm "$XS_DIR" "$CONVERT_TOOLS" "$HOME/.cache/xe-serve" "$HOME/.local/share/xe-serve" "$LOG_DIR"
   log "xe-serve uninstalled."
 }
 

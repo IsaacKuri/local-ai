@@ -7,6 +7,7 @@ a build and a download of the same engine never race.
 from __future__ import annotations
 
 import os
+import re
 import signal
 import subprocess
 import threading
@@ -32,6 +33,9 @@ class Job:
     ended: float = 0.0
     done_bytes: int = 0
     total_bytes: int = 0
+    stage: str = ""                      # what it does after the download ("layer 3 of 52"); "" = still counting bytes
+    stage_done: float | None = None      # 0..1
+    stage_left: float | None = None      # seconds
     lines: deque = field(default_factory=lambda: deque(maxlen=200))
     cancel: threading.Event = field(default_factory=threading.Event)
     proc: subprocess.Popen | None = None
@@ -63,6 +67,8 @@ class Job:
 
     @property
     def eta(self) -> float | None:
+        if self.stage:
+            return self.stage_left
         s = self.speed
         return (self.total_bytes - self.done_bytes) / s if s and self.total_bytes > self.done_bytes else None
 
@@ -91,7 +97,20 @@ class Job:
 
     @property
     def progress(self) -> float | None:
+        if self.stage:
+            return self.stage_done
         return self.done_bytes / self.total_bytes if self.total_bytes else None
+
+    def report(self, line: str) -> bool:
+        """A helper says how far it is: "status TEXT" or "progress 0.42 left SECONDS". True = that's all the line was."""
+        word, _, rest = line.strip().partition(" ")
+        if word == "status" and rest:
+            self.stage = rest
+        elif word == "progress" and (m := re.fullmatch(r"([01](?:\.\d+)?)(?: left (\d+))?", rest)):
+            self.stage, self.stage_done = self.stage or "working", float(m[1])
+            self.stage_left = float(m[2]) if m[2] else None
+            return True
+        return False
 
     def run_cmd(self, args: list[str], env: dict[str, str], cwd: Path | None = None, show: str = "") -> int:
         """Run a command, streaming its output into the job log. Returns the exit code."""
@@ -108,7 +127,8 @@ class Job:
             return 127
         assert self.proc.stdout is not None
         for line in self.proc.stdout:
-            self.log(line)
+            if not self.report(line):
+                self.log(line)
             if self.cancel.is_set():
                 self.proc.terminate()
         rc = self.proc.wait()

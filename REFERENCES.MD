@@ -40,6 +40,20 @@ xe-serve docs/CLI-REFERENCE.md — https://github.com/SergiioB/xe-serve/blob/mai
 - Used for: serve flags (`--max-seq`, `--max-concurrent`, `--dspark`, `--device`, `--kv-dtype`).
 - Cited in: `engines/xe-serve/helpers/engine.sh`.
 
+### exllamav3
+exllamav3 1.7.4 (turboderp, MIT) — https://github.com/turboderp-org/exllamav3 at `4a6d9e2255f475bad2dee41a3e07c7e6783f3733`
+- Referenced: 2026-12-23 · Checked: 2026-12-23
+- Used for: the EXL3 method (calibrated LDLQ, trellis search, scale refit), its constants, the file layout, and the
+  calibration texts, which are downloaded and not part of this repository.
+- Cited in: `engines/xe-serve/helpers/exl3.py`, `engines/xe-serve/helpers/engine.sh`, `docs/EXL3-CONVERSION.md`.
+
+### neo-1032
+Intel compute-runtime issue 1032 — https://github.com/intel/compute-runtime/issues/1032
+- Referenced: 2026-12-23 · Checked: 2026-12-23
+- Used for: `ForceWddmHugeChunkSizeMB`, the workaround for refused address reservations under WSL2. Intel calls it a
+  debug key that may change or go away.
+- Cited in: `engines/xe-serve/helpers/engine.sh`.
+
 ### llama-cpp
 llama.cpp — https://github.com/ggml-org/llama.cpp
 - Referenced: 2026-12-12 · Checked: 2026-12-16

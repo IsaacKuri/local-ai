@@ -102,7 +102,7 @@ The CLI calls the helper with this environment:
 | `uninstall [-y]` | Delete the source, build and logs. Never models or system packages. |
 | `start` `stop` `status` `check` `bench` `download` `models verify` | Optional, for standalone use and `method = "helper"` models. |
 | `repo <owner/name> <revision>` | Engines with `[setup] repos = true`: print what the engine can run from a Hugging Face repository as JSON (*Repositories* below). Reads headers, never weights. |
-| `prepare` | Engines with `[setup] prepare = true`: runs after a model's download with the model's env. Converts what the engine can't load as published; does nothing when there is nothing to do. Non-zero exit: the download counts as failed. |
+| `prepare` | Engines with `[setup] prepare = true`: runs after a model's download with the model's env. Converts what the engine can't load as published; does nothing when there is nothing to do. Non-zero exit: the download counts as failed. Lines `status <text>` and `progress <0..1> left <seconds>` are shown as its progress. |
 | `catalog` | Engines with `[setup] models = "catalog"`: print the installed build's model list as JSON (format below). Loopback only; leaves nothing running. |
 
 The helpers also read `~/.config/ik-local-ai/{config,gpus}.toml` through
@@ -234,6 +234,12 @@ include = ["*"]                # globs on repo paths
 # revision = "4.17bpw_h5_ng8"  # a branch/tag/commit instead of main (EXL3 repos keep sizes on branches)
 # exclude = ["ngram_embedding.safetensors"]
 
+# temporary = true             # only needed to make the model ([convert]); the user can delete it afterwards
+
+# [convert]                    # `engine.sh prepare` makes the model from the sources, with the GPU for itself
+# to   = "My-Model-EXL3-4bpw"  # folder it makes; the model is there once this is complete
+# note = "Takes 3 hours."      # shown before the download
+
 # [defaults]                   # env the engine recommends for this model; the setup starts from it
 # MAX_SEQ = "131072"
 
@@ -323,7 +329,7 @@ affects = "context"       # context | slots | kv | offload: what the memory esti
 
 - **Engine `[fit] max_buffer_gib` / `max_buffer_note`:** the largest single GPU buffer the engine
   handles on this platform. The setup compares the model's embedding table (vocab × hidden × 2,
-  from its metadata) and warns before the download.
+  from its metadata) and warns before the download, except for the architectures in `max_buffer_ok`.
 - **Engine `[fit] kv_bytes`:** bytes per KV element with the default KV type (q8_0 = 1.0625, bf16 = 2). The setup estimates `kv_kib_per_token` from the model's own metadata (GGUF header or `config.json`: full-attention layers, KV heads, head size; sliding-window, hybrid and shared-KV layers counted apart) [ref: gguf-spec].
 - **Safe defaults:** the param defaults, the model's `[defaults]`, then the machine: the largest context that keeps the estimate within 88 % of VRAM (at most 128K), one request at a time, CPU offload only when the weights don't fit, features on when their files exist. The context is halved until the estimate fits.
 

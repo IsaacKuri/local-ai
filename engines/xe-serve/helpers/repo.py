@@ -4,12 +4,15 @@
 
   a checkpoint in a format xe-serve loads (EXL3 mul1, XeBit, ...)  -> judged by the build's own checker
   a LoRA for Qwen4-35B-A3B (GGUF adapter or PEFT)                  -> runs on the XeBit4.3 weights (lora.py)
-  only GGUF weights, 16-bit weights, another model                 -> an error that says what to do instead
+  16-bit weights of a model exl3.py converts (CONVERTS)            -> converted here, after the download
+  a GGUF repository with a LoRA for such a model                   -> its original with the LoRA, converted here
+  only GGUF weights, another model                                 -> an error that says what to do instead
 """
 from __future__ import annotations
 
 import importlib.util
 import json
+import math
 import os
 import re
 import struct
@@ -20,7 +23,7 @@ import urllib.parse
 from pathlib import Path
 
 from catalog import FAMILY, PLE_ALT
-from lora import Unsupported, check_gguf, check_peft, fetch, gguf_header
+from lora import Unsupported, check_gguf, check_peft, dense_name, fetch, gguf_header, vision_bits
 
 HF = "https://huggingface.co"
 GIB = 2**30
@@ -37,6 +40,12 @@ TYPES = {
     "muse_glimmer": ("muse_glimmer", {"exl3", "fractional_q4"}),
     "qwen3_5": ("qwen3_hybrid", {"exl3", "hf_int4_g16"}),
 }
+# Models exl3.py was tried with, start to finish. Others would need a look at their layers first.
+CONVERTS = {"muse_glimmer"}
+# Meta's drafter for Muse Glimmer 1.5 30B, as this manifest sets it up, and the (width, layers) of the model it belongs to
+MUSE, MUSE_SHAPE = QWEN4.with_name("muse-glimmer-15-30b-int4.toml"), (6656, 52)
+HOURS = 3
+BITS = (4, 5, 3)                                 # offered sizes, the usual one first
 DOCS = {"readme.md", "license", "license.md", "notice", ".gitattributes"}
 
 
@@ -70,6 +79,8 @@ class Repo:
         rev = urllib.parse.quote(revision, safe="")
         self.files = {f["path"]: int(f.get("size", 0) or 0) for f in api(f"{repo}/tree/{rev}?recursive=1") if f.get("type") == "file"}
         card = api(repo).get("cardData") or {}
+        base = card.get("base_model")
+        self.base = str((base[0] if isinstance(base, list) and base else base) or "")
         self.license = str(card.get("license") or "")
         self.dest = os.environ.get("IK_REPO_DEST") or self.short + ("" if revision == "main" else "-" + revision.replace("/", "-"))
 
@@ -133,6 +144,85 @@ class Repo:
         if any(f.endswith(".gguf") and f not in (file,) and "mmproj" not in f and s > GIB for f, s in self.files.items()):
             e["notes"].insert(0, "xe-serve can't read the repository's GGUF weights; this applies its LoRA to the original model instead")
         return e
+
+    # ------------------------------------------------------- conversions --
+    def tensors(self) -> dict[str, list[int]]:
+        """name -> shape of every weight, from the headers of the safetensors files."""
+        out = {}
+        for f in (f for f in self.files if f.endswith(".safetensors") and "/" not in f):
+            n = struct.unpack("<Q", self.read(f, 7))[0]
+            out |= {k: v["shape"] for k, v in json.loads(self.read(f, 7 + n)[8:]).items() if k != "__metadata__"}
+        return out
+
+    def convertible(self) -> bool:
+        if "config.json" not in self.files or not any(f.endswith(".safetensors") for f in self.files):
+            return False
+        cfg = json.loads(self.read("config.json"))
+        return cfg.get("model_type") in CONVERTS and not cfg.get("quantization_config") and "quantization_config.json" not in self.files
+
+    def conversions(self, edited: Repo | None = None, lora: str = "") -> list[dict]:
+        """This 16-bit model as EXL3 made on this machine; with `lora`, a file of `edited`, added to it first."""
+        me = edited or self
+        cfg = json.loads(self.read("config.json"))
+        kind, text = cfg["model_type"], cfg.get("text_config", {})
+        keep = head = layers = 0
+        for name, shape in self.tensors().items():
+            size = 2 * math.prod(shape)
+            if bits := vision_bits(name, shape):             # each group of 32 has a 2-byte scale; 4 bits also an offset
+                keep += math.prod(shape) * (17 / 16 if bits == 8 else 5 / 8)
+            elif "vision" in name or "embed_tokens" in name or len(shape) != 2:
+                keep += size
+            elif name.startswith("lm_head"):
+                head += size
+            else:
+                layers += size
+        weights = [f for f in self.files if f.lower() not in DOCS and "/" not in f and not f.startswith(".")]
+        size = sum(self.files[f] for f in weights)
+        sources = [{**self.source(weights, size), "dest": self.short, "temporary": True}]
+        env = {"CONVERT_FROM": "{models}/" + self.short}
+        notes = [f"made on this machine from the 16-bit original: about {HOURS} hours on an Arc Pro B60 with nothing else on the GPU; you can stop and resume"]
+        if lora:
+            sources.append({**me.source([lora], me.files[lora]), "temporary": True})
+            env["CONVERT_LORA"] = "{models}/" + f"{me.dest}/{lora}"
+            q8 = next((f for f in me.files if re.search(r"Q8_0\.gguf$", f, re.I) and not re.search("mmproj|dflash|mtp", f, re.I)), "")
+            if q8:
+                env["CONVERT_STRENGTH_FROM"] = f"{HF}/{me.id}/resolve/{urllib.parse.quote(me.rev, safe='')}/{urllib.parse.quote(q8)}"
+            notes.insert(0, "xe-serve can't read the repository's GGUF weights; this applies its LoRA to the original model and converts that")
+        drafter = 0.0
+        if (text.get("hidden_size"), text.get("num_hidden_layers")) == MUSE_SHAPE:
+            muse = tomllib.loads(MUSE.read_text())
+            sources.append(muse["source"][1])
+            env |= {k: muse["env"][k] for k in ("DFLASH", "DFLASH_K")}
+            drafter = muse["source"][1]["size_gib"]
+        info = FAMILY[TYPES[kind][0]]
+        out = []
+        for bits in BITS:
+            made = (keep + head * 6 / 16 + layers * bits / 16) * 1.004
+            folder = f"{me.title}-EXL3-{bits}bpw"
+            out.append(me.entry(me.title, f"EXL3 {bits} bpw", format="exl3",
+                description=f"{me.id}, converted on this machine to EXL3 with {bits} bits per weight.",
+                capabilities=info["caps"], features=info["features"], sources=sources,
+                env={"MODEL_DIR": "{models}/" + folder, "CONVERT_BITS": str(bits), **env}, defaults={}, options=[],
+                fit={"file_gib": round(made / GIB + drafter, 2)}, notes=notes,
+                convert={"to": folder, "note": f"Converting takes about {HOURS} hours on an Arc Pro B60 and needs the whole GPU."}))
+        return out
+
+    def edited_original(self) -> list[dict]:
+        """A GGUF repository with a LoRA: its original model with that LoRA, if exl3.py can convert it."""
+        loras = [f for f in self.files if f.endswith(".gguf") and re.search(r"lora|adapter", f, re.I)]
+        if not loras or not re.fullmatch(r"[\w.-]+/[\w.-]+", self.base):
+            return []
+        try:
+            base = Repo(self.base, "main")
+        except urllib.error.HTTPError:
+            return []
+        if not base.convertible():
+            return []
+        for f in loras:
+            _, tensors, _ = gguf_header(self.read(f, min(self.files[f], 4 << 20) - 1))
+            if odd := next((t for t in tensors if not dense_name(t.rsplit(".lora_", 1)[0])), None):
+                raise Unsupported(f"{f} changes {odd}, which the conversion can't add to the original model")
+        return [e for f in loras[:1] for e in base.conversions(self, f)]
 
     # ------------------------------------------------------- checkpoints --
     def checkpoint(self, checker) -> dict | None:
@@ -212,6 +302,8 @@ def look(repo: str, revision: str, src: Path) -> dict:
     checker = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(checker)
     r = Repo(repo, revision)
+    if made := r.conversions() if r.convertible() else r.edited_original():
+        return {"models": made}
     found, why = [], []
     for look_for in (lambda: [r.checkpoint(checker)], r.loras):         # one may run although the other doesn't
         try:

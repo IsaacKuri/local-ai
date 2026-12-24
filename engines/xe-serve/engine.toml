@@ -73,6 +73,7 @@ kv_bytes = 2.0                     # bf16 KV by default
 # on an Arc Pro B60: plain text works, the chat template's special tokens (ids ~248K) crash.
 max_buffer_gib  = 2.0
 max_buffer_note = "xe-serve 0.15 loses the GPU (Level Zero 0x70000001) on tokens stored past 2 GiB, i.e. the chat template's special tokens; seen on an Arc Pro B60"
+max_buffer_ok   = ["muse_glimmer_text", "muse_glimmer"]   # 2.5 GiB, and its chat runs fine [ref: m-xe-b60-presets]
 
 # Guided model setup (docs/MODEL-SETUP.md): xe-serve runs particular checkpoints only, so the setup
 # lists what the installed build's own catalog offers (`xe-serve launcher`), refreshed after every

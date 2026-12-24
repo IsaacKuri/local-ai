@@ -85,6 +85,8 @@ class Candidate:
     manifest: ModelManifest | None = None   # curated/added: already a manifest
     notes: list[str] = field(default_factory=list)
     engine_fit: bool | None = None        # catalog: the engine's own verdict for this machine
+    made: str = ""                        # the folder the engine makes the model in ([convert] in the manifest)
+    made_note: str = ""
     repaired: bool = False                # check_sources picked a branch the listing didn't name
 
     @property
@@ -111,7 +113,7 @@ def resolve(c: Candidate, picks: dict[str, str] | None = None) -> tuple[list[Mod
             merged[k].include = list(dict.fromkeys(merged[k].include + s.include))
             merged[k].size_gib = 0 if not (merged[k].size_gib and s.size_gib) else merged[k].size_gib + s.size_gib
         else:
-            merged[k] = ModelSource(s.repo, s.dest, list(s.include), s.revision, list(s.exclude), s.size_gib)
+            merged[k] = replace(s, include=list(s.include), exclude=list(s.exclude))
     return list(merged.values()), env, gpu, host, feats
 
 
@@ -148,13 +150,15 @@ def from_manifest(eng: Engine, m: ModelManifest) -> Candidate:
                      params=m.params, format=m.format, publisher=m.publisher, license=m.license,
                      sources=m.sources, env=m.env_raw, defaults=m.defaults, capabilities=m.capabilities,
                      features=m.features + (["vision"] if m.can_see else []), thinking=m.thinking,
+                     made=m.made, made_note=m.made_note,
                      file_gib=fd.file_gib if fd else m.size_gib, host_gib=fd.host_gib if fd else 0, fit=fd, manifest=m)
 
 
 def _sources(items: list[dict]) -> list[ModelSource]:
     return [ModelSource(str(s["repo"]), str(s.get("dest") or s["repo"].split("/")[-1]),
                         [str(x) for x in s.get("include") or ["*"]], str(s.get("revision", "")),
-                        [str(x) for x in s.get("exclude", [])], float(s.get("size_gib", 0) or 0)) for s in items]
+                        [str(x) for x in s.get("exclude", [])], float(s.get("size_gib", 0) or 0),
+                        bool(s.get("temporary", False))) for s in items]
 
 
 def _arch_cached(key: str, fetch) -> modelinfo.ArchInfo | None:
@@ -215,7 +219,8 @@ def from_catalog(eng: Engine, e: dict, origin: str = "catalog") -> Candidate:
                   defaults={k: str(v) for k, v in e.get("defaults", {}).items()}, capabilities=caps,
                   features=[str(x) for x in e.get("features", [])], thinking=str(e.get("thinking", "")),
                   file_gib=gpu, host_gib=0, options=opts,
-                  notes=[str(n) for n in e.get("notes", [])],
+                  notes=[str(n) for n in e.get("notes", [])], made=str((e.get("convert") or {}).get("to", "")),
+                  made_note=str((e.get("convert") or {}).get("note", "")),
                   engine_fit=bool(e["fits_here"]) if "fits_here" in e else None)
     if w := buffer_warning(eng, info):
         c.notes.insert(0, "⚠ may not run here: " + w)
@@ -416,6 +421,10 @@ def manifest_text(c: Candidate, picks: dict[str, str] | None = None) -> str:
             lines.append(f"exclude = {_tv(s.exclude)}")
         if s.size_gib:
             lines.append(f"size_gib = {_tv(round(s.size_gib, 3))}")
+        if s.temporary:
+            lines.append("temporary = true   # only needed for the conversion")
+    if c.made:
+        lines += ["", "[convert]   # the engine makes the model from the sources", f"to   = {_tv(c.made)}", f"note = {_tv(c.made_note)}"]
     if env:
         lines += ["", "[env]"] + [f"{_tk(k)} = {_tv(v)}" for k, v in env.items()]
     if c.defaults:
@@ -463,7 +472,7 @@ def _bits(text: str) -> str:
 
 def buffer_warning(eng: Engine, info: modelinfo.ArchInfo | None) -> str:
     """The engine's known single-buffer limit against the model's embedding table (from its metadata)."""
-    if not (eng.max_buffer_gib and info and info.embed_gib > eng.max_buffer_gib):
+    if not (eng.max_buffer_gib and info and info.embed_gib > eng.max_buffer_gib) or info.arch in eng.max_buffer_ok:
         return ""
     return (f"its embedding table ({info.vocab:,} tokens × {info.hidden:,}) is one {info.embed_gib:.2f} GiB buffer, over the "
             f"{eng.max_buffer_gib:g} GiB {eng.name} handles here" + (f": {eng.max_buffer_note}" if eng.max_buffer_note else ""))
@@ -527,7 +536,7 @@ def check_sources(c: Candidate, picks: dict[str, str] | None = None, log=lambda 
         if w := buffer_warning(eng, info):
             res.warnings.append(w)
     _, _, gpu, host, _ = resolve(c, picks)
-    if not res.problems and gpu + host and res.remote_gib < MIN_SHARE * (gpu + host):
+    if not c.made and not res.problems and gpu + host and res.remote_gib < MIN_SHARE * (gpu + host):
         res.problems.append(f"the sources hold {res.remote_gib:.2f} GiB of the ~{gpu + host:.1f} GiB this model needs")
     res.ok = not res.problems
     if res.fixes:

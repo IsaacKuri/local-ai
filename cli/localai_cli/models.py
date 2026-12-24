@@ -5,6 +5,8 @@ method = "hf":     files come from Hugging Face repos listed in [[source]];
                    for that version, and becomes <file> once its size and LFS sha256 match.
 method = "helper": the engine helper does it (engine.sh download / models verify),
                    for models that need post-processing (llama.cpp engram swap).
+[convert]:         the engine makes the model from its sources (engine.sh prepare); the model is then
+                   the folder it made, and sources marked `temporary` can be deleted.
 """
 from __future__ import annotations
 
@@ -14,10 +16,10 @@ import os
 import re
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import activity
+from . import activity, gpulock
 from .diskspace import free_bytes
 from .config import Context, Engine, ModelManifest
 from .jobs import Job
@@ -39,7 +41,7 @@ class ModelStatus:
 
 def _folder(m: ModelManifest, models_dir: Path) -> Path:
     """Where the notes about a model go. The download folder: `paths` may name a file."""
-    return models_dir / m.sources[0].dest if m.sources else m.dirs(models_dir)[0]
+    return models_dir / m.sources[0].dest if m.sources and not m.made else m.dirs(models_dir)[0]
 
 
 def _marker(m: ModelManifest, models_dir: Path) -> Path:
@@ -74,16 +76,34 @@ def _missing_shards(files: list[Path]) -> bool:
     return any(len(have) < int(k[2]) for k, have in sets.items())
 
 
-def _local_files(m: ModelManifest, models_dir: Path) -> list[Path]:
-    """Files on disk that belong to this manifest."""
+def _is_made(m: ModelManifest, models_dir: Path) -> bool:
+    """The engine finished making this model, and what it made is still there."""
+    try:
+        files = json.loads(_marker(m, models_dir).read_text()).get("files") or {}
+        mine = {f: v for f, v in files.items() if f.startswith(f"{m.made}/")}
+        return bool(m.made and mine) and all((models_dir / f).stat().st_size == v[1] for f, v in mine.items())
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _made_files(m: ModelManifest, models_dir: Path) -> list[Path]:
+    d = models_dir / m.made
+    return [p for p in d.rglob("*") if p.is_file() and not p.name.startswith(MARKER.split("{")[0])] if m.made and d.is_dir() else []
+
+
+def _local_files(m: ModelManifest, models_dir: Path, needed: bool = False) -> list[Path]:
+    """Files on disk that belong to this manifest. needed=True leaves out what it was only made from."""
     if m.method == "helper":
         out = []
         for d in m.dirs(models_dir):
             if d.is_dir():
                 out += [p for p in d.rglob("*") if p.is_file()]
         return out
-    out = []
+    out = _made_files(m, models_dir)
+    done = needed and _is_made(m, models_dir)
     for s in m.sources:
+        if done and s.temporary:
+            continue
         d = models_dir / s.dest
         if d.is_dir():
             for p in d.rglob("*"):
@@ -96,6 +116,12 @@ def _local_files(m: ModelManifest, models_dir: Path) -> list[Path]:
 def status(m: ModelManifest, models_dir: Path) -> ModelStatus:
     files = _local_files(m, models_dir)
     size = sum(f.stat().st_size for f in files if f.exists())
+    if m.made:
+        if _is_made(m, models_dir):
+            rest = [s for s in m.sources if not s.temporary for pat in s.include
+                    if not any(c in pat for c in "*?[") and not (models_dir / s.dest / pat).is_file()]
+            return ModelStatus(not rest, not rest, size, "made here and checked" if not rest else f"missing files of {rest[0].repo}")
+        return ModelStatus(False, False, size, "not finished: Download resumes it" if size else "not downloaded")
     expected = m.size_gib * 2**30 if m.method == "hf" else 0
     if expected and size < 0.5 * expected:   # marker or not: these aren't the model's files (wrong branch)
         return ModelStatus(False, False, size, "not downloaded" if not size else
@@ -136,6 +162,10 @@ def _remote_files(m: ModelManifest) -> list[tuple[str, str, str, int, str | None
             if s.wants(f["path"]):
                 out.append((s.repo, s.dest, f["path"], int(f.get("size", 0)), (f.get("lfs") or {}).get("oid"), s.ref))
     return out
+
+
+def _without_originals(m: ModelManifest) -> ModelManifest:
+    return replace(m, sources=[s for s in m.sources if not s.temporary])
 
 
 def _url(repo: str, rev: str, path: str) -> str:
@@ -211,9 +241,10 @@ def download(ctx: Context, eng: Engine, m: ModelManifest, job: Job) -> str | Non
             return f"engine helper download exited with {rc}"
         _write_marker(m, md)
         return None
-    files = _remote_files(m)
+    made = _is_made(m, md)
+    files = _remote_files(_without_originals(m) if made else m)
     need = sum(f[3] for f in files)
-    if m.size_gib and need < 0.5 * m.size_gib * 2**30:
+    if not m.made and m.size_gib and need < 0.5 * m.size_gib * 2**30:
         where = ", ".join(f"hf.co/{s.repo}@{s.ref}" for s in m.sources)
         return (f"{where} holds {fmt_size(need)} of the ~{m.size_gib:.1f} GiB this model needs: not the model's "
                 f"weights (wrong branch?). Nothing downloaded. Repair: Model setup → set it up again, or "
@@ -226,8 +257,10 @@ def download(ctx: Context, eng: Engine, m: ModelManifest, job: Job) -> str | Non
         n = f.stat().st_size if f.exists() else 0
         return n if n == size else part.stat().st_size if part.exists() else 0
     have = sum(there(*f) for f in files)
-    if need - have > free:
-        return f"not enough disk space: need {(need - have) / 2**30:.1f} GiB more, {free / 2**30:.1f} GiB free on {md}"
+    room = 0 if made or not m.made else max(0, m.size_gib * 2**30 * 1.3 - sum(p.stat().st_size for p in _made_files(m, md)))
+    if need - have + room > free:
+        return (f"not enough disk space: need {(need - have + room) / 2**30:.1f} GiB more"
+                f"{' (with the converted model)' if room else ''}, {free / 2**30:.1f} GiB free on {md}")
     job.total_bytes = need
     known, pending = _checked(md), _pending(m, md)
     pending.parent.mkdir(parents=True, exist_ok=True)
@@ -249,12 +282,65 @@ def download(ctx: Context, eng: Engine, m: ModelManifest, job: Job) -> str | Non
         _fetch(job, _url(repo, rev, path), p, size, sha)
     if gone := [p for _, d, p, _, _, _ in files if not (md / d / p).is_file()]:
         return f"{gone[0]} was deleted while the download ran; Retry fetches it again"
-    if eng.setup_prepare and job.run_cmd([str(eng.helper), "prepare"], ctx.env_for(eng, _preset_like(m)), cwd=eng.dir):
-        return f"downloaded, but {eng.name} can't use it yet: preparing the files failed (see the log)"
-    _write_marker(m, md, files)
+    if eng.setup_prepare and not made and (err := _prepare(ctx, eng, m, job)):
+        return err
+    _write_marker(m, md, files + (_hash_made(m, md, job) if m.made else []))
     pending.unlink(missing_ok=True)
     job.log(f"Done: {len(files)} files in {', '.join(sorted({str(md / d) for _, d, _, _, _, _ in files}))}")
     return None
+
+
+def _prepare(ctx: Context, eng: Engine, m: ModelManifest, job: Job) -> str | None:
+    """Let the engine convert what it can't load as published. Making a whole model needs the GPU for itself."""
+    def run() -> int:
+        return job.run_cmd([str(eng.helper), "prepare"], ctx.env_for(eng, _preset_like(m)), cwd=eng.dir)
+    if not m.made:
+        return f"downloaded, but {eng.name} can't use it yet: preparing the files failed (see the log)" if run() else None
+    from .server import running_engines
+    job.stage = "waiting for the GPU"
+    try:
+        with gpulock.hold(f"converting {m.name}"):
+            if busy := running_engines(ctx):
+                return (f"downloaded. The conversion needs the whole GPU, and {ctx.engines[busy[0]['engine']].name} is running: "
+                        "stop it, then Retry (nothing is downloaded again)")
+            rc = run()
+    except BlockingIOError:
+        return f"downloaded. The conversion has to wait: {gpulock.holder() or 'another job'} has the GPU. Retry when it is done"
+    if job.cancel.is_set():
+        raise InterruptedError("cancelled")
+    return "the conversion failed (see the log). Retry goes on with the layers that are done" if rc else None
+
+
+def _hash_made(m: ModelManifest, md: Path, job: Job) -> list[tuple]:
+    """Checksums of what was made here: nobody else has them, and Verify needs something to compare with."""
+    job.stage, job.stage_done, job.stage_left = "checking the converted files", None, None
+    done = job.done_bytes
+    out = [("", m.made, p.relative_to(md / m.made).as_posix(), p.stat().st_size, _sha256(p, job), "") for p in _made_files(m, md)]
+    job.done_bytes = done
+    return out
+
+
+def source_files(ctx: Context, m: ModelManifest) -> list[Path]:
+    """What a converted model no longer needs and no other model uses."""
+    md = ctx.cfg.models_dir
+    if not _is_made(m, md):
+        return []
+    keep = _kept(ctx, m) | {p.resolve() for p in _local_files(m, md, needed=True)}
+    return [p for p in _local_files(m, md) if p.resolve() not in keep]
+
+
+def delete_sources(ctx: Context, eng: Engine, m: ModelManifest, source: str = "ui") -> int:
+    """Delete the originals a converted model was made from. Returns the bytes freed."""
+    md, freed = ctx.cfg.models_dir.resolve(), 0
+    files = source_files(ctx, m)
+    for p in files:
+        if md not in p.resolve().parents:
+            raise PermissionError(f"refusing to delete outside the models folder: {p}")
+        freed += p.stat().st_size
+        p.unlink()
+    _drop_empty([ctx.cfg.models_dir / s.dest for s in m.sources if s.temporary])
+    activity.record("delete", f"originals of {m.name}", engine=eng.id, size=freed, source=source, detail=f"{len(files)} files")
+    return freed
 
 
 def verify(ctx: Context, eng: Engine, m: ModelManifest, job: Job) -> str | None:
@@ -265,7 +351,12 @@ def verify(ctx: Context, eng: Engine, m: ModelManifest, job: Job) -> str | None:
             return "verification failed (see log)"
         _write_marker(m, md)
         return None
-    files = _remote_files(m)
+    files = _remote_files(_without_originals(m) if m.made else m)
+    if m.made:
+        if not _is_made(m, md):
+            return "the converted model isn't complete. Download again / repair makes it again"
+        files += [("made here", m.made, f[len(m.made) + 1:], v[1], v[0], "") for f, v in
+                  json.loads(_marker(m, md).read_text())["files"].items() if f.startswith(f"{m.made}/")]
     job.total_bytes = sum(f[3] for f in files)
     bad = 0
     for repo, dest, path, size, sha, _ in files:
@@ -310,20 +401,36 @@ def own_size(ctx: Context, m: ModelManifest) -> int:
     for e in ctx.engines.values():
         for o in e.models.values():
             if o is not m and status(o, ctx.cfg.models_dir).present:
-                shared.update(p.resolve() for p in _local_files(o, ctx.cfg.models_dir))
+                shared.update(p.resolve() for p in _local_files(o, ctx.cfg.models_dir, needed=True))
     return sum(p.stat().st_size for p in _local_files(m, ctx.cfg.models_dir)
                if p.exists() and p.resolve() not in shared)
 
 
-def _delete(ctx: Context, m: ModelManifest) -> tuple[list[Path], int, int]:
-    md = ctx.cfg.models_dir.resolve()
+def _kept(ctx: Context, m: ModelManifest) -> set[Path]:
+    """Files other models need."""
     keep: set[Path] = set()
     for other_eng in ctx.engines.values():
         for o in other_eng.models.values():
             # also what a running download has fetched already
             if o.id != m.id and (status(o, ctx.cfg.models_dir).present or
                                  (o.method == "hf" and _pending(o, ctx.cfg.models_dir).is_file())):
-                keep.update(p.resolve() for p in _local_files(o, ctx.cfg.models_dir))
+                keep.update(p.resolve() for p in _local_files(o, ctx.cfg.models_dir, needed=True))
+    return keep
+
+
+def _drop_empty(folders: list[Path]) -> None:
+    for d in folders:                             # deepest first
+        if d.is_dir():
+            for sub in sorted((x for x in d.rglob("*") if x.is_dir()), key=lambda x: -len(x.parts)):
+                if not any(sub.iterdir()):
+                    sub.rmdir()
+            if not any(d.iterdir()):
+                d.rmdir()
+
+
+def _delete(ctx: Context, m: ModelManifest) -> tuple[list[Path], int, int]:
+    md = ctx.cfg.models_dir.resolve()
+    keep = _kept(ctx, m)
     removed, freed, kept = [], 0, 0
     for p in _local_files(m, ctx.cfg.models_dir):
         rp = p.resolve()
@@ -337,13 +444,7 @@ def _delete(ctx: Context, m: ModelManifest) -> tuple[list[Path], int, int]:
             kept += 1
     _marker(m, ctx.cfg.models_dir).unlink(missing_ok=True)
     _pending(m, ctx.cfg.models_dir).unlink(missing_ok=True)
-    for d in m.dirs(ctx.cfg.models_dir):          # remove now-empty folders, deepest first
-        if d.is_dir():
-            for sub in sorted((x for x in d.rglob("*") if x.is_dir()), key=lambda x: -len(x.parts)):
-                if not any(sub.iterdir()):
-                    sub.rmdir()
-            if not any(d.iterdir()):
-                d.rmdir()
+    _drop_empty(m.dirs(ctx.cfg.models_dir))
     return removed, freed, kept
 
 

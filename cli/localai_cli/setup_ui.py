@@ -238,7 +238,8 @@ class SetupMixin:
             have = c.manifest and mdl.status(c.manifest, self.ctx.cfg.models_dir).present
             items.append((c.id, Text.assemble((f"{rec.FIT_ICON[fit]} ", rec.FIT_STYLE[fit]), c.name[:58],
                                               (f"  {c.size_gib:.1f} GiB", "dim"), ("  ✓ downloaded" if have else "", "green"),
-                                              (f"  {c.badge}" if c.badge else "", "cyan")), False))
+                                              (f"  {c.badge}" if c.badge else "", "cyan"),
+                                              ("  converted here" if c.made and not have else "", "cyan")), False))
         if not cands:
             items.append((None, Text("No models listed", style="dim"), True))
 
@@ -365,6 +366,10 @@ class SetupMixin:
         size = chk.remote_gib if chk and chk.remote_gib else gpu + host
         t.append(f"\n\nDownload: {size:.1f} GiB" + (" (as listed on Hugging Face)" if chk and chk.remote_gib else "")
                  + f" into {self.ctx.cfg.models_dir} ({free:.0f} GiB free)\n")
+        made = 0 if present or not c.made else gpu
+        if made:
+            t.append(f"Then: converted on this machine, {made:.1f} GiB more. {c.made_note} You can stop it and go on later.\n"
+                     "Afterwards you are asked whether to delete the originals.\n", style="yellow")
         for f in (chk.fixes if chk else []):
             t.append(f"✔ fixed: {f}\n", style="yellow")
         for p in (chk.problems if chk else []):
@@ -377,8 +382,8 @@ class SetupMixin:
         for g in c.options:
             ch = next((x for x in g.choices if x.id == picks.get(g.id)), g.default())
             t.append(f"{g.label}: {ch.label}\n")
-        if size > free:
-            t.append("\n⚠ not enough free disk space for the download\n", style="red")
+        if size + made > free:
+            t.append("\n⚠ not enough free disk space for the download" + (" and the conversion" if made else "") + "\n", style="red")
         if r and r.fit == rec.NONE:
             t.append("\n⚠ it doesn't fit this machine; you can still add it (for another GPU, or to try)\n", style="yellow")
         if c.license:
@@ -457,7 +462,10 @@ class SetupMixin:
         choices = [("params", "Make a profile (settings)…", "bold green"),
                    ("download", "Resume download" if s.size and not s.present else
                     ("Download again / repair" if s.present else "Download"), ""),
-                   ("verify", "Verify (size + sha256)", ""),
+                   ("verify", "Verify (size + sha256)", "")]
+        if left := sum(p.stat().st_size for p in mdl.source_files(self.ctx, m)):
+            choices.append(("originals", f"Delete the originals it was converted from ({mdl.fmt_size(left)})…", ""))
+        choices += [
                    ("remove", "Remove…", "red"), ("cancel", "Cancel", "")]
         self.push_screen(ConfirmScreen(m.name, self.setup_detail(f"setup:m:{e.id}:{m.id}"), choices, wide=True),
                          lambda r: self._setup_model_do(e, m, r))
@@ -467,6 +475,8 @@ class SetupMixin:
             self.setup_params(e, m)
         elif r in ("download", "verify"):
             self._model_action(e, m, r)
+        elif r == "originals":
+            self.ask_originals(e, m)
         elif r == "remove":
             if self.in_use(e, m):
                 return
@@ -480,6 +490,28 @@ class SetupMixin:
                 [("go", "Remove" + (", keep the files" if size else ""), "red"), ("cancel", "Cancel", "bold")]
             self.push_screen(ConfirmScreen(f"Remove {m.name}?", body, choices, default=len(choices) - 1),
                              lambda x: x in ("go", "files") and not self.in_use(e, m) and self._setup_remove(e, m, x == "files"))
+
+    def ask_originals(self, e: Engine, m) -> None:
+        """A converted model is done: the files it was made from are usually no longer wanted."""
+        size = sum(p.stat().st_size for p in mdl.source_files(self.ctx, m))
+        if not size:
+            return
+        self.push_screen(ConfirmScreen(
+            f"{m.name} is ready. Delete the originals?",
+            f"The files it was converted from take {mdl.fmt_size(size)} and aren't needed to run it. Converting it again, or with "
+            "another size, would download them again.",
+            [("delete", f"Delete the originals ({mdl.fmt_size(size)})", "bold"), ("keep", "Keep them", "")]),
+            lambda r: r == "delete" and self._delete_originals(e, m))
+
+    @background
+    def _delete_originals(self, e: Engine, m) -> None:
+        try:
+            freed = mdl.delete_sources(self.ctx, e, m)
+        except OSError as exc:
+            self._on_ui(self.notify, f"Delete failed: {exc}", severity="error")
+            return
+        self._on_ui(self.notify, f"Deleted the originals of {m.name} ({mdl.fmt_size(freed)})")
+        self._on_ui(self.disk_changed)
 
     @work(thread=True, group="setup")
     def _setup_remove(self, e: Engine, m, files: bool = False) -> None:

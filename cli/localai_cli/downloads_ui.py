@@ -115,10 +115,13 @@ class DownloadsMixin:
             t.append(f"{self._dl_name(j.engine, j.target)}\n", style="bold")
             t.append(f"{j.engine} · {j.kind} · ", style="dim")
             t.append(f"{icon} {j.status}\n\n", style=style)
-            if j.total_bytes:
+            if j.stage and j.status == "running":
+                t.append(f"{_bar(j.progress)}" + (f"  {j.progress * 100:.1f}%" if j.progress is not None else "") + f"\n{j.stage}")
+                t.append(f"   ·   {_dur(j.eta)} left" if j.eta else "")
+            elif j.total_bytes:
                 t.append(f"{_bar(j.progress)}  {j.progress * 100:.1f}%\n" if j.progress is not None else "")
                 t.append(f"{mdl.fmt_size(j.done_bytes)} of {mdl.fmt_size(j.total_bytes)}")
-            if j.status == "running":
+            if j.status == "running" and not j.stage:
                 sp = j.speed
                 t.append(f"   ·   {mdl.fmt_size(sp)}/s   ·   {_dur(j.eta)} left" if sp else "   ·   measuring speed…")
             t.append(f"\nstarted {time.strftime('%H:%M:%S', time.localtime(j.started))}, "

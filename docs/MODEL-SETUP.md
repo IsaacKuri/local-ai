@@ -133,7 +133,9 @@ xe-serve reads its own weight formats, not GGUF. What the setup accepts from a r
 |---|---|
 | EXL3 (`mul1`) or XeBit weights of Qwen4, Gemma-4, Muse Glimmer or Qwen3.5/3.8 | Runs as it is, when the build's own checker accepts it. `--revision` picks a branch when each size has its own. |
 | A LoRA for Qwen4-35B-A3B (GGUF adapter or PEFT) | Runs on the XeBit4.3 weights. Several fine-tunes share those weights and the n-gram table, so each one adds only its LoRA. |
-| GGUF weights without a LoRA, 16-bit weights, other quantizations | Refused, with the reason. GGUF runs on llama.cpp; for the others look for an EXL3 version. |
+| 16-bit weights of Muse Glimmer 1.5 | Converted to EXL3 on this machine, see below. |
+| GGUF weights and a LoRA for Muse Glimmer 1.5 | The LoRA is added to the 16-bit original the repository names, and the result is converted. |
+| GGUF weights without a LoRA, 16-bit weights of other models, other quantizations | Refused, with the reason. GGUF runs on llama.cpp; for the others look for an EXL3 version. |
 
 Example: `SC117/Qwen4-35B-A3B-abliterated-UD-GGUF` holds GGUF weights and the LoRA they were made with.
 xe-serve runs the original model in XeBit4.3 with that LoRA. This is the same edit on another
@@ -147,6 +149,35 @@ quantization, so replies are not word for word those of the GGUF files.
 - **MTP on Qwen4 EXL3 weights** uses xe-serve's separate drafter (0.43 GiB, downloaded with the model): the drafter
   inside these checkpoints stops xe-serve 0.19.0 [ref: m-xe-lora].
 - **Accepted isn't tested:** the checker compares formats. The setup shows a note on models nobody has run here yet.
+
+### Converting to EXL3 on this machine
+
+exllamav3's converter needs an NVIDIA or AMD card. `helpers/exl3.py` does the same on an Intel one, so the setup offers a
+model's 16-bit weights as *EXL3 4 bpw* (also 5 and 3), marked *converted here*. The steps are the same as for any model;
+*Download* includes the conversion. How it works, and which code does it: [EXL3-CONVERSION.md](EXL3-CONVERSION.md).
+
+```bash
+ik-local-ai-cli model files <owner/name> --engine xe-serve                      # converted_here says what it takes (--json)
+ik-local-ai-cli model add xe-serve "<owner/name>:EXL3 4 bpw"
+ik-local-ai-cli model download xe-serve <model-id>                              # hours: agents run it in the background
+ik-local-ai-cli model originals xe-serve <model-id> --delete                    # or --delete-originals on download
+```
+
+- **Time:** about 3 hours for a 30B model on an Arc Pro B60, plus the download. Progress is in Downloads and in the
+  engine's `models.log`. Stop it at any time: Retry goes on with the next layer.
+- **The GPU is taken** meanwhile. No model can start, and a conversion doesn't start while one is loaded.
+- **Disk:** the 16-bit originals, the result, and about 7 GiB once for the tools (PyTorch, in the engine's data folder;
+  uninstalling xe-serve removes them). When it is done you are asked whether to delete the originals. Nothing is deleted
+  without an answer.
+- **Quality is measured, not assumed.** Text the conversion never saw runs through the original and the converted
+  layers. `conversion.json` in the model's folder has the result: how often both choose the same next word
+  (`same_top_word`), the distance between their predictions (`kl`, 0 = the same) and the perplexity of each.
+- **Images and the drafter:** the image part is stored in 4 and 8 bits, so both fit next to a 128K context on 24 GB.
+  Meta's drafter for Muse Glimmer 1.5 30B is downloaded with the model.
+- **A LoRA's strength** isn't in its file. The converter compares one tensor of the repository's 8-bit GGUF with the
+  original and uses what it finds. If the published model differs in more than the LoRA, it stops.
+- **Other models** are added to `CONVERTS` in `helpers/repo.py` once one was converted and run. Mixture-of-experts models
+  need more than that: their experts see too little of the calibration text.
 
 ## Your files
 
@@ -178,6 +209,9 @@ engine source folders) and `gpus.toml` are machine-specific: they are restored o
 manifests say exactly what you had).
 
 ## For maintainers: engines that take repositories
+
+An engine that makes a model from what was downloaded adds `convert = {"to": "<folder>", "note": "<what it takes>"}` to the
+entry and `"temporary": true` to the sources it doesn't need afterwards, and does the work in `engine.sh prepare`.
 
 Set `[setup] repos = true` and implement `helpers/engine.sh repo <owner/name> <revision>`; the setup, the UI and the
 command line need nothing else. Format: `engines/README.md` → *Repositories*.
