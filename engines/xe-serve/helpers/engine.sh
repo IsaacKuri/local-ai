@@ -272,7 +272,10 @@ cmd_prepare() {
     log "Preparing the Engram hash data (once)"
     "$SCRIPT_DIR/engram-meta.sh" "$MODEL_DIR" "$ENGRAM_DIR" || die "could not prepare the Engram hash data"
   fi
-  if [[ -n "$LORA_DIR" && ! -f "$LORA_DIR/adapter_model.safetensors" ]]; then
+  local lora_file="$LORA"
+  if [[ -d "$LORA" ]]; then lora_file="$LORA/adapter_model.safetensors"; fi
+  # missing, or older than the LoRA: a newer version was downloaded
+  if [[ -n "$LORA_DIR" && ( ! -f "$LORA_DIR/adapter_model.safetensors" || "$lora_file" -nt "$LORA_DIR/adapter_model.safetensors" ) ]]; then
     log "Converting the LoRA for xe-serve (once)"
     python3 "$SCRIPT_DIR/lora.py" "$LORA" "$LORA_DIR" || die "could not convert the LoRA"
   fi

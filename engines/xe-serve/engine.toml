@@ -42,7 +42,8 @@ live_caps       = "/v1/capabilities"          # refines reasoning_efforts once a
 live_efforts    = "reasoning_efforts"
 live_default    = "default_reasoning_effort"   # Gemma-4 defaults to off: "on" then maps to a real level
 # every token score is NaN: the model's memory is damaged, all replies are empty until a restart [ref: m-wsl-evict]
-broken_errors   = ["no valid token can continue the structured response"]
+# (the second: device lost. /health stays green, but every later request fails until the engine starts again)
+broken_errors   = ["no valid token can continue the structured response", "Level Zero error 0x70000001"]
 
 [build]                           # cli/localai_cli/builds.py
 isolated = true                   # each version in its own folder, sandboxed, load-tested, previous one kept

@@ -5,12 +5,12 @@ Deleting files is not done here: that is Models & storage.
 """
 from __future__ import annotations
 
-import threading
 import time
 
 from rich.text import Text
 
 from . import models as mdl
+from .background import spawn
 from .idle import Settings
 from .screens import ConfirmScreen
 from .views import MenuPane
@@ -204,6 +204,8 @@ class DownloadsMixin:
 
     def _clear_files(self, e, m) -> None:
         """Delete a not-finished model's files (models.delete keeps files another present model uses)."""
+        if self.in_use(e, m):               # an old entry of a download that was started again
+            return
         try:
             removed = mdl.delete(self.ctx, e, m, source="ui")
         except Exception as exc:
@@ -222,7 +224,7 @@ class DownloadsMixin:
                     break
                 time.sleep(0.1)
             self._on_ui(self._clear_files, e, m)
-        threading.Thread(target=wait, daemon=True).start()
+        spawn(self, wait)
 
     def _downloads_do(self, j, r: str | None) -> None:
         if r in ("stop", "stopclear"):

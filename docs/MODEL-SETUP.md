@@ -95,7 +95,9 @@ the same rule, and Models & storage shows such a model as *incomplete*, not down
 
 `model add` writes a manifest to `~/.config/ik-local-ai/models/<engine>/<id>.toml`, in the same
 format as the curated ones (`engines/README.md`), with the sources, the env the engine needs and
-the memory estimate. Downloads resume, are size-checked, and Verify also checks the sha256.
+the memory estimate. Downloads resume, and each file is checked (sha256)
+before it counts as downloaded; until then it is a `.part` file. Verify checks the files again, and *Download again /
+repair* replaces the damaged ones.
 Progress: the **Downloads** view (stop, retry/resume, a notification when it's done), Logs →
 *&lt;engine&gt; models*, or the CLI's progress lines. Deleting files is in Models & storage.
 

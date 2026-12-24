@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 from rich.text import Text
-from textual import work
 from textual.widgets.option_list import Option
 
 from . import membench
 from . import recommend as rec
+from .background import background
 from .views import MenuPane
 
 
@@ -27,7 +27,7 @@ class RecommendMixin:
             self._recs_failed = False
             self._compute_recs()
 
-    @work(thread=True, exclusive=True, group="recommend")
+    @background
     def _compute_recs(self) -> None:
         try:
             installed = {e: bool(i.version) for e, i in self.engine_info.items()}

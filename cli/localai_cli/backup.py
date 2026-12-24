@@ -18,10 +18,12 @@ they are restored only with `paths=True` (same machine, or a fresh install with 
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import platform
 import time
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -86,9 +88,19 @@ def export(dest: Path, source: str = "ui") -> tuple[Path, int]:
     return dest, len(files)
 
 
+@contextlib.contextmanager
+def _opened(src: Path):
+    """The zip, with a damaged one as a ValueError."""
+    try:
+        with zipfile.ZipFile(Path(src).expanduser()) as z:
+            yield z
+    except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
+        raise ValueError(f"{src} is damaged or not a zip file: {exc}") from None
+
+
 def inspect(src: Path) -> dict:
     """The export's manifest (raises ValueError when it isn't one of ours)."""
-    with zipfile.ZipFile(Path(src).expanduser()) as z:
+    with _opened(src) as z:
         if MANIFEST not in z.namelist():
             raise ValueError(f"{src} is not an ik-local-ai settings export (no {MANIFEST})")
         info = json.loads(z.read(MANIFEST))
@@ -115,7 +127,9 @@ def import_(src: Path, paths: bool = False, source: str = "ui") -> ImportResult:
     src = Path(src).expanduser()
     res = ImportResult(info=inspect(src))
     res.backup, _ = export(DATA_DIR / "backups" / f"before-import-{time.strftime('%Y%m%d-%H%M%S')}.zip", source=source)
-    with zipfile.ZipFile(src) as z:
+    with _opened(src) as z:
+        if bad := z.testzip():            # reads everything first: a damaged export changes nothing
+            raise ValueError(f"{src} is damaged: {bad}")
         for zi in z.infolist():
             name = zi.filename
             if zi.is_dir() or name == MANIFEST:

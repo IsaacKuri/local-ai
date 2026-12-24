@@ -60,12 +60,12 @@ def env(ctx: Context, eng: Engine) -> dict[str, str]:
     return {"IK_PATCHES": "\n".join("\t".join([p.id, *(str(eng.dir / f) for f in p.files)]) for p in wanted(ctx, eng))}
 
 
-def blocker(ctx: Context, eng: Engine, model_id: str) -> str | None:
-    """Why the active build can't run this model here: it lacks a patch the model's manifest needs."""
+def blocker(ctx: Context, eng: Engine, model_id: str, src=None) -> str | None:
+    """Why the active build (or the one in `src`) can't run this model here: it lacks a patch the model needs."""
     m = eng.models.get(model_id)
     if not m or not m.needs_patches:
         return None
-    have = applied(eng.src_dir(ctx.cfg))
+    have = applied(src or eng.src_dir(ctx.cfg))
     gone = [p for p in available(ctx, eng) if p.id in m.needs_patches and p.id not in have]
     if not gone:
         return None

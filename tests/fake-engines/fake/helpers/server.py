@@ -1,5 +1,5 @@
 """Scripted OpenAI-style server. The last user message picks the behaviour: noise, short-noise, late-noise,
-stall, hollow (tokens, no text), empty (finished, no text), nan (error of a damaged model), silent (no answer at all), crash, cut (closes mid-reply), unframed (the reply ends with the connection), drop (the same, but it dies mid-reply), linger (drop, but its process takes 2 s to exit), slow; anything else gets a normal reply."""
+stall, hollow (tokens, no text), empty (finished, no text), nan (error of a damaged model), silent (no answer at all), crash, cut (closes mid-reply), unframed (the reply ends with the connection), drop (the same, but it dies mid-reply), linger linger (drop, but its process takes 2 s to exit), slow, chatty (prints a lot first), error-event (a damaged model's error inside the stream); anything else gets a normal reply."""
 import json
 import os
 import socket
@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 if os.environ.get("FAKE_EAT_MB"):
     x = bytearray(int(os.environ["FAKE_EAT_MB"]) << 20)
     print("ate", len(x), flush=True)
+time.sleep(float(os.environ.get("FAKE_LOAD_S", 0)))
 if os.environ.get("FAKE_MODE") == "load-crash":
     print("error: out of device memory", flush=True)
     sys.exit(4)
@@ -45,6 +46,8 @@ class H(BaseHTTPRequestHandler):
         if mode == "crash":
             print("error: device lost", flush=True)
             os._exit(9)
+        if mode == "chatty":
+            print("a line of the log\n" * 20000, flush=True)
         if mode == "silent":
             time.sleep(60)
         if mode == "damage":
@@ -93,6 +96,9 @@ class H(BaseHTTPRequestHandler):
             else:
                 ev({"model": "x", "choices": [{"index": 0, "delta": {"content": t}}]})
         try:
+            if mode == "error-event":
+                ev({"error": {"message": "all scores are NaN"}})
+                return
             if mode == "slow":                      # a long prompt: pings, then text
                 for _ in range(15):
                     ev(None, b": ping\n\n")

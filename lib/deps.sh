@@ -9,7 +9,7 @@ BUILD_PKGS=(build-essential cmake git curl libssl-dev)
 INTEL_GPU_PKGS=(ocl-icd-libopencl1 intel-opencl-icd libze1 libze-intel-gpu1 libze-dev clinfo)
 
 pkg_ver() { dpkg-query -W -f='${Version}' "$1" 2>/dev/null || true; }
-apt_install() { not_root; sudo apt-get update && sudo apt-get install -y "$@"; }
+apt_install() { not_root; apt_update; sudo apt-get install -y "$@"; }
 apt_purge_installed() {
   local -a pk
   mapfile -t pk < <(dpkg-query -W -f='${Package} ${Status}\n' "$@" 2>/dev/null | awk '/install ok installed/{print $1}')
@@ -60,7 +60,8 @@ dep_nvidia_driver_install() {
     warn "then run 'wsl --shutdown' from Windows. Never install a Linux NVIDIA driver inside WSL."
     return 1
   fi
-  not_root; sudo apt-get update && sudo apt-get install -y ubuntu-drivers-common && sudo ubuntu-drivers install
+  not_root; apt_update
+  { sudo apt-get install -y ubuntu-drivers-common && sudo ubuntu-drivers install; } || die "the driver was not installed"
   warn "Reboot to load the driver."
 }
 dep_nvidia_driver_remove() { warn "Remove the NVIDIA driver with your distribution's tools (not done here)."; }

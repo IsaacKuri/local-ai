@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import enginelog, headroom, patches, safeguards, sandbox
-from .config import Context, Engine, Preset, helper_argv
+from .config import DATA_DIR, Context, Engine, Preset, helper_argv, mem_gib
 from .health import CrashLimiter
 from .idle import Settings, WakeProxy
 
@@ -65,6 +65,18 @@ def port_pid(port: int) -> int | None:
         if tok.startswith("pid="):
             return int(tok[4:])
     return None
+
+
+def is_engine(pid: int, eng: Engine, paths: dict[str, str]) -> bool:
+    """The process runs from the engine's folders, or is ik-local-ai-cli serving it. Any program may use the port."""
+    try:
+        args = Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace").split("\0")
+        args.append(os.readlink(f"/proc/{pid}/exe"))
+    except OSError:
+        return False
+    dirs = {str(eng.dir), str(DATA_DIR / "engines" / eng.id), *(paths.get(k, "") for k in ("ENGINE_DIR", "BIN"))} - {""}
+    dirs |= {os.path.realpath(d) for d in dirs}
+    return any("localai_cli" in a or any(a == d or a.startswith(d + "/") for d in dirs) for a in args)
 
 
 def http_ok(url: str, timeout: float = 2.0) -> bool:
@@ -121,7 +133,7 @@ def _key_ok(req) -> bool:
     ks = security.store()
     return not lanwin.effective(Settings.load())[1] or bool(ks.check(ks.presented(req.header)))
 
-EXIT_WAIT_S = 20         # how long an engine that stopped answering may take to exit
+EXIT_WAIT_S = 20         # how long an engine that stopped answering, or was killed, may take to exit
 
 
 class ServerManager:
@@ -130,6 +142,9 @@ class ServerManager:
         self.state = ServerState()
         self.proc: subprocess.Popen | None = None
         self.lost_at = 0.0                    # when the engine stopped answering
+        self.dying = False                    # killed, but still there: poll() notices when it is gone
+        self.stops = 0                        # stops asked for (not model switches): requests that waited give up
+        self.run_lines: deque[str] = deque(maxlen=300)      # output of the current run, for the cause of a crash
         self.lines: deque[str] = deque(maxlen=5000)
         self._lock = threading.Lock()
         self._paths_cache: dict[tuple, dict[str, str]] = {}
@@ -157,15 +172,21 @@ class ServerManager:
         if key not in self._paths_cache:
             info: dict[str, str] = {}
             try:
-                out = engine.run(["info"], self.ctx.env_for(engine, preset), timeout=15).stdout
-                for line in out.splitlines():
+                r = engine.run(["info"], self.ctx.env_for(engine, preset), timeout=15)
+                for line in r.stdout.splitlines():
                     if "=" in line:
                         k, v = line.split("=", 1)
                         info[k.strip()] = v.strip()
+                if r.returncode or not info.get("PORT"):
+                    return info                 # a failed call is asked again
             except Exception:
-                pass
+                return info
             self._paths_cache[key] = info
         return self._paths_cache[key]
+
+    def serves(self, eng: Engine) -> bool:
+        """The current server is of this engine. By id: a config reload makes new Engine objects."""
+        return self.state.engine is not None and self.state.engine.id == eng.id
 
     def clear_cache(self) -> None:
         self._paths_cache.clear()
@@ -180,7 +201,7 @@ class ServerManager:
             pid = port_pid(port) if port else None
             if pid == os.getpid():          # our own wake proxy, not an external server
                 return
-            if pid:
+            if pid and is_engine(pid, eng, p):
                 if not (self.state.phase == "external" and self.state.pid == pid):
                     self.state = ServerState(engine=eng, port=port, host=p.get("HOST", "127.0.0.1"),
                                              pid=pid, owned=False, phase="external",
@@ -194,11 +215,16 @@ class ServerManager:
         """Advance the state machine; called about once a second by the UI."""
         st = self.state
         proc = self.proc
-        if st.owned and proc is not None:
+        if self.dying:
+            if proc is None or proc.poll() is not None:
+                self.dying, self.proc, self.last_exit = False, None, time.time()
+                self.close_proxy()
+                self.state = ServerState(phase="stopped", engine=st.engine, preset=st.preset)
+        elif st.owned and proc is not None:
             rc = proc.poll()
             if rc is not None and st.phase not in ("stopped", "stopping"):
                 st.exit_code = rc
-                st.error = enginelog.last_error(list(self.lines)[-300:])
+                st.error = enginelog.last_error(list(self.run_lines))
                 st.phase = "crashed"
                 st.pid = None
                 self.last_exit = time.time()
@@ -264,6 +290,15 @@ class ServerManager:
         self.short.pop(preset.id, None)
         return safeguards.refusal(lim, self.advise(preset))
 
+    def hopeless(self, preset: Preset) -> str | None:
+        """Why `preset` can't load even on an empty card, or None. Asked before a running model is given up for it."""
+        lim = self.limits(preset)
+        if err := patches.blocker(self.ctx, self.engines[preset.engine], preset.model):
+            return err
+        if preset.id in self.short:
+            return self.refusal(preset)
+        return safeguards.refusal(lim, headroom.check(self.ctx, preset, lim.room, None, avail=mem_gib()[1]))
+
     def check_memory(self, ram_used: float, ram_total: float, vram_used: float | None, vram_total: float | None) -> str | None:
         """Call once a second. A message when memory stayed short: the caller then stops or unloads our model."""
         st = self.state
@@ -285,7 +320,6 @@ class ServerManager:
             return err
         reload = self.state.phase == "unloaded"
         if reload and self.state.preset and self.state.preset.id != preset.id:
-            self.close_proxy()          # a different preset may use a different port
             reload = False
         self.scan_external()
         if self.state.phase == "external":
@@ -301,13 +335,15 @@ class ServerManager:
             return "the engine script reports no PORT"
         backend = public + 1
         host = p.get("HOST", "127.0.0.1")
-        if self.proxy and (self.proxy.port, self.proxy.backend_port, self.proxy.host) != (public, backend, host):
-            self.close_proxy()
+        # every check comes before the proxy is closed: a refused start leaves an unloaded model reachable
+        moved = self.proxy and (self.proxy.port, self.proxy.backend_port, self.proxy.host) != (public, backend, host)
         if port_pid(backend):
             return f"port {backend} (engine behind the proxy) is busy"
+        if (moved or self.proxy is None) and port_pid(public) not in ((None, os.getpid()) if moved else (None,)):
+            return f"port {public} is busy"
+        if moved:
+            self.close_proxy()
         if self.proxy is None:
-            if port_pid(public):
-                return f"port {public} is busy"
             proxy = WakeProxy(host, public, backend, is_ready=lambda: self.state.phase == "ready",
                               wake=lambda: self.wake_cb(), on_activity=self.touch, key_ok=_key_ok)
             err = proxy.start()
@@ -338,35 +374,48 @@ class ServerManager:
                                  pid=self.proc.pid, owned=True, phase="starting",
                                  started_at=time.time(), log_file=log_file, reloads=reloads, ram_limit_gib=limit)
         self.touch()
-        threading.Thread(target=self._pump, args=(self.proc, log_file, preset, reload), daemon=True).start()
+        self.run_lines = deque(maxlen=300)
+        threading.Thread(target=self._pump, args=(self.proc, log_file, preset, reload, self.run_lines), daemon=True).start()
         return None
 
-    def _pump(self, proc: subprocess.Popen, log_file: Path, preset: Preset, append: bool = False) -> None:
-        """Copy server output to the ring buffer, logs/server.log (this run) and logs/engine.log (history)."""
+    def _pump(self, proc: subprocess.Popen, log_file: Path, preset: Preset, append: bool, run_lines: deque[str]) -> None:
+        """Copy server output to the ring buffers, logs/server.log (this run) and logs/engine.log (history)."""
         log_dir = self._log_dir_for(preset)
         elog = enginelog.for_dir(log_dir) if log_dir else None
-        with open(log_file, "a" if append else "w", buffering=1) as fh:
-            why = "reloaded on request after idle unload" if append else "started"
-            gpu = self.ctx.gpu.label if self.ctx.gpu else "no GPU registered"
-            head = (f"=== {why} by ik-local-ai-cli {time.strftime('%F %T')} preset={preset.id} "
-                    f"model={preset.model or '-'} gpu={gpu} env={preset.env}\n")
-            fh.write(head)
-            self.lines.append(head.rstrip())
+        fh = None
+        with contextlib.suppress(OSError):
+            fh = open(log_file, "a" if append else "w", buffering=1)
+
+        def write(text: str) -> None:
+            # A full disk must not end this thread: an engine whose output nobody reads blocks.
+            if fh:
+                with contextlib.suppress(OSError):
+                    fh.write(text)
+        why = "reloaded on request after idle unload" if append else "started"
+        gpu = self.ctx.gpu.label if self.ctx.gpu else "no GPU registered"
+        head = (f"=== {why} by ik-local-ai-cli {time.strftime('%F %T')} preset={preset.id} "
+                f"model={preset.model or '-'} gpu={gpu} env={preset.env}\n")
+        write(head)
+        self.lines.append(head.rstrip())
+        if elog:
+            elog.write("server", head, "I")
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            write(line)
+            self.lines.append(line.rstrip("\n"))
+            run_lines.append(line.rstrip("\n"))
             if elog:
-                elog.write("server", head, "I")
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                fh.write(line)
-                self.lines.append(line.rstrip("\n"))
-                if elog:
-                    elog.write("server", line)
-            rc = proc.wait()
-            fh.write(f"=== server exited with code {rc}\n")
-            if elog:
-                stopped = rc == 0 or self.state.phase in ("stopping", "stopped", "unloaded")
-                cause = "" if stopped else enginelog.last_error(list(self.lines)[-300:]) or "no error line printed"
-                elog.write("server", f"=== server exited with code {rc}" + (" (stopped)" if stopped else f" (crash: {cause})"),
-                           "I" if stopped else "E")
+                elog.write("server", line)
+        rc = proc.wait()
+        write(f"=== server exited with code {rc}\n")
+        if fh:
+            with contextlib.suppress(OSError):
+                fh.close()
+        if elog:
+            stopped = rc == 0 or self.state.phase in ("stopping", "stopped", "unloaded")
+            cause = "" if stopped else enginelog.last_error(list(run_lines)) or "no error line printed"
+            elog.write("server", f"=== server exited with code {rc}" + (" (stopped)" if stopped else f" (crash: {cause})"),
+                       "I" if stopped else "E")
 
     def _log_dir_for(self, preset: Preset) -> Path | None:
         eng = self.engines.get(preset.engine) if preset else None
@@ -385,7 +434,11 @@ class ServerManager:
         except subprocess.TimeoutExpired:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait(5)
+            try:
+                proc.wait(EXIT_WAIT_S)
+            except subprocess.TimeoutExpired:   # the driver is still giving its memory back: poll() finishes this
+                self.dying = True
+                return None
         rc = proc.returncode
         self.proc = None
         self.last_exit = time.time()
@@ -404,6 +457,8 @@ class ServerManager:
                 return False
             st.phase = "stopping"
             rc = self._terminate(timeout)
+            if self.dying:
+                return False
             self.state = ServerState(engine=st.engine, preset=st.reload_preset, port=st.port, public_port=st.public_port,
                                      host=st.host, owned=True, phase="unloaded", exit_code=rc,
                                      log_file=st.log_file, unloaded_at=time.time(), reloads=st.reloads)
@@ -419,8 +474,9 @@ class ServerManager:
         self.limiter.failed(st.preset.id)
         return self.unload()
 
-    def stop(self, timeout: float = 20.0) -> str:
+    def stop(self, timeout: float = 20.0, switching: bool = False) -> str:
         """Stop the current server (blocking). Safe to call from a worker thread."""
+        self.stops += not switching
         with self._lock:                       # not while unload() is ending the same engine
             return self._stop(timeout)
 
@@ -433,11 +489,18 @@ class ServerManager:
         if st.owned and self.proc is not None and self.proc.poll() is None:
             st.phase = "stopping"
             rc = self._terminate(timeout)
+            if self.dying:
+                return "The engine was killed but hasn't ended yet; it is still freeing its memory"
             self.close_proxy()
             self.state = ServerState(phase="stopped", exit_code=rc, engine=st.engine, preset=st.preset)
             return "Server stopped"
         if st.phase == "external" and st.engine:
-            st.engine.run(["stop"], self.ctx.env_for(st.engine, st.preset), timeout=60)
+            try:
+                r = st.engine.run(["stop"], self.ctx.env_for(st.engine, st.preset), timeout=60)
+            except subprocess.TimeoutExpired:
+                return "The external server did not stop within 60 s"
+            if r.returncode:
+                return f"Not stopped: {enginelog.last_error((r.stderr + r.stdout).splitlines()) or (r.stderr or r.stdout).strip()[-200:]}"
             self.state = ServerState()
             return "External server stopped"
         self.close_proxy()              # e.g. after a crash the proxy may still hold the port
@@ -467,11 +530,12 @@ def running_engines(ctx: Context) -> list[dict]:
         if e.scaffold:
             continue
         try:
-            port = int(mgr.engine_paths(e).get("PORT", 0) or 0)
+            paths = mgr.engine_paths(e)
+            port = int(paths.get("PORT", 0) or 0)
         except (ValueError, OSError):
-            port = 0
+            continue
         for p in {port, port + 1} - {0, 1}:
             pid = port_pid(p)
-            if pid:
+            if pid and is_engine(pid, e, paths):
                 out.append({"engine": e.id, "port": p, "pid": pid})
     return out

@@ -163,10 +163,18 @@ step_migrate() {
 }
 
 write_config() {
-  PROVIDER_PORT_SEL="$(ik_conf port 18740 provider)"
-  [[ "$PROVIDER_PORT_SEL" =~ ^[0-9]+$ ]] || PROVIDER_PORT_SEL=18740
+  local tmp line
   mkdir -p "$IK_CONFIG_DIR"
-  local tmp line; tmp="$(mktemp "$IK_CONFIG_DIR/.config.XXXXXX")"
+  if [[ -s "$IK_CONFIG_FILE" ]]; then          # yours: only what was answered differently changes
+    [[ "$(ik_conf models_dir)" == "$MODELS_DIR_SEL" ]] || ik_conf_set models_dir "$(_toml_str "$MODELS_DIR_SEL")"
+    for line in "${ENGINE_SRC_LINES[@]}"; do
+      [[ "$(ik_conf src "" "engines.${line%%=*}")" == "${line#*=}" ]] \
+        || ik_conf_set src "$(_toml_str "${line#*=}")" "engines.${line%%=*}"
+    done
+    log "Checked $IK_CONFIG_FILE"
+    return 0
+  fi
+  tmp="$(mktemp "$IK_CONFIG_DIR/.config.XXXXXX")"
   {
     echo "# ~/.config/ik-local-ai/config.toml — written by install.sh (safe to edit)."
     echo "models_dir = $(_toml_str "$MODELS_DIR_SEL")"
@@ -174,7 +182,7 @@ write_config() {
     echo "# Model provider: one OpenAI-compatible endpoint (http://127.0.0.1:<port>/v1) that"
     echo "# lists every ready preset as a model and loads the requested one. 0 = off."
     echo "[provider]"
-    echo "port = $PROVIDER_PORT_SEL"
+    echo "port = 18740"
     echo
     echo "# Where each engine's source + build lives. Default when absent:"
     echo "# ~/.local/share/ik-local-ai/engines/<engine>/src"
@@ -193,7 +201,8 @@ step_packages() {
   if (( ${#miss[@]} )); then
     echo "Needed by the CLI: ${miss[*]}"
     ask_yes "Install them now with sudo apt?" y || die "required packages missing: ${miss[*]}"
-    sudo apt-get update && sudo apt-get install -y "${miss[@]}"
+    apt_update
+    sudo apt-get install -y "${miss[@]}" || die "apt could not install: ${miss[*]}"
   else
     log "All present: ${CORE_PKGS[*]}"
   fi
@@ -220,9 +229,9 @@ _venv() {
   [[ -d "$1" && "$have" != "$want" ]] && clear=(--clear)       # built by another Python: its packages don't fit
   log "Creating $1 (Python $want)"
   "$py" -m venv "${clear[@]}" "$1"
-  "$1/bin/pip" install --quiet --upgrade pip
+  "$1/bin/python" -m pip install --quiet --upgrade pip
   log "Installing $(grep -c '==' "$2") packages from ${2#"$REPO_ROOT/"}"
-  "$1/bin/pip" install --quiet --require-hashes --only-binary :all: -r "$2"
+  "$1/bin/python" -m pip install --quiet --require-hashes --only-binary :all: -r "$2"
 }
 
 step_venv() {
@@ -400,7 +409,7 @@ cmd_uninstall() {
   [[ -L "$CMD_LINK" ]] && rm -f "$CMD_LINK" && log "Removed $CMD_LINK"
   rc="$(_rc_file)"
   if grep -qF "$RC_BEGIN" "$rc" 2>/dev/null; then
-    sed -i "/$RC_BEGIN/,/$RC_END/d" "$rc" && log "Removed the PATH block from $rc"
+    sed -i --follow-symlinks "/$RC_BEGIN/,/$RC_END/d" "$rc" && log "Removed the PATH block from $rc"
   fi
   if (( purge )) && [[ -d "$IK_CONFIG_DIR" ]]; then safe_rm "$IK_CONFIG_DIR"; fi
 }

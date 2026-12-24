@@ -355,5 +355,4 @@ async def _generate(router, req: Request, writer, chat: bool) -> None:
     finally:
         router.release()
         if unload_after:
-            await writer.drain()
-            await router.unload(e)
+            router.unload_soon(e)

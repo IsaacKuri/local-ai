@@ -51,9 +51,15 @@ class WinStatus:
 
 
 def _ps(script: str, timeout: float = 30) -> subprocess.CompletedProcess:
+    # Windows answers in its console code page unless told otherwise, and reports progress as XML on stderr
+    script = ("$ProgressPreference = 'SilentlyContinue'\n"
+              "try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}\n" + script)
     enc = base64.b64encode(script.encode("utf-16-le")).decode()
-    return subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc],
-                          capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc],
+                       capture_output=True, encoding="utf-8", errors="replace", timeout=timeout, stdin=subprocess.DEVNULL)
+    r.stdout = r.stdout.lstrip("\ufeff")
+    r.stderr = "\n".join(ln for ln in r.stderr.splitlines() if not ln.startswith(("#< CLIXML", "<Objs")))
+    return r
 
 
 def status(lan_port: int) -> WinStatus:

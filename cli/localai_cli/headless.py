@@ -137,7 +137,8 @@ def run(args) -> int:
         stopping.set()
     signal.signal(signal.SIGINT, on_signal)
     signal.signal(signal.SIGTERM, on_signal)
-    signal.signal(signal.SIGHUP, on_signal)
+    if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:      # started with nohup: keep running
+        signal.signal(signal.SIGHUP, on_signal)
 
     say(f"GPU {ctx.gpu.label if ctx.gpu else '-'}"
         + (f" · engine {ctx.engines[preset.engine].name} · preset {preset.id} ({preset.name})" if preset else ""))
@@ -150,6 +151,8 @@ def run(args) -> int:
     threading.Thread(target=tell_wsl_disk, daemon=True).start()      # asks Windows, which can take seconds
 
     router = None
+    if preset:
+        ctl.hold().acquire()              # before the port opens: early requests wait for this load
     port = ctx.cfg.provider_port
     if port:
         other = port_pid(port)
@@ -187,6 +190,10 @@ def run(args) -> int:
             say(f"warning: memory: {advice.text}"
                 + (f"; {advice.context // 1024}K of context would fit" if advice.context else ""))
         err = mgr.start(preset)                 # main thread (PR_SET_PDEATHSIG)
+        if err:
+            stopping.set()
+            mainq.close()
+        ctl.hold().release()
         if err:
             say(f"cannot start: {err}")
             mgr.shutdown()
@@ -253,7 +260,7 @@ def run(args) -> int:
     finally:
         say("stopping…")
         stopping.set()
-        mainq.run_pending()
+        mainq.close()
         if router:
             router.stop()
         mgr.shutdown()

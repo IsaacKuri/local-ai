@@ -125,7 +125,7 @@ class OutputView(View, Horizontal):
     def act(self, oid: str) -> None:
         if oid == "out:restart":
             self.app.notify("Reloading the model…")
-            self.app.stop_then_start(self.app.manager.state.preset)
+            self.app.stop_then_start(self.app.manager.state.reload_preset)
         else:
             self._pick = 0 if oid == "out:new" else int(oid.split(":")[1])
             self._shown = ()

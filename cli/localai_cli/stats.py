@@ -128,11 +128,21 @@ while ($true) {
     elseif ($s.Path -like "*shared usage") { $shared[$l] = [int64]$s.CookedValue }
     elseif ($s.Path -match "engtype_([a-z0-9]+)") { $k = "$l|" + $matches[1]; $util[$k] = [double]$util[$k] + $s.CookedValue }
   }
-  [Console]::Out.WriteLine((@{ mem = $mem; shared = $shared; util = $util } | ConvertTo-Json -Compress))
+  # which counter belongs to which card; again each time, a driver restart gives new ids
+  $cards = @{}
+  Get-ChildItem "HKLM:\SOFTWARE\Microsoft\DirectX" | ForEach-Object {
+    $p = Get-ItemProperty $_.PSPath
+    if ($p.AdapterLuid) {
+      $l = "0x{0:x8}_0x{1:x8}" -f ($p.AdapterLuid -shr 32), ($p.AdapterLuid -band 0xffffffffL)
+      $cards[$l] = "{0:x4}:{1:x4}" -f $p.VendorId, $p.DeviceId
+    }
+  }
+  [Console]::Out.WriteLine((@{ cards = $cards; mem = $mem; shared = $shared; util = $util } | ConvertTo-Json -Compress))
   [Console]::Out.Flush()
 }'''
 
-    def __init__(self) -> None:
+    def __init__(self, pci: str = "") -> None:
+        self._want = pci.lower()
         self.vram_bytes: float | None = None
         self.shared_bytes: float | None = None    # RAM the GPU uses; grows when Windows moves data out of VRAM
         self.util: float | None = None
@@ -165,27 +175,32 @@ while ($true) {
     def _read(self) -> None:
         assert self._proc and self._proc.stdout
         for line in self._proc.stdout:
-            try:
-                d = json.loads(line)
-            except ValueError:
-                continue
-            mem: dict[str, float] = d.get("mem") or {}
-            if not mem:
-                continue
-            # The dGPU is the adapter with the most dedicated memory in use;
-            # stick to it once it has been seen holding > 1 GiB.
-            busiest = max(mem, key=lambda k: mem[k])
-            if self._luid is None or (mem.get(self._luid, 0) < 2**30 and mem[busiest] > 2**30):
-                self._luid = busiest
-            self.vram_bytes = mem.get(self._luid)
-            self.shared_bytes = (d.get("shared") or {}).get(self._luid)
-            per_type: dict[str, float] = {}
-            for k, v in (d.get("util") or {}).items():
-                luid, _, et = k.partition("|")
-                if luid == self._luid:
-                    per_type[et] = per_type.get(et, 0.0) + float(v)
-            self.util = min(100.0, max(per_type.values())) if per_type else 0.0
-            self.updated = time.time()
+            self.parse(line)
+
+    def parse(self, line: str) -> None:
+        try:
+            d = json.loads(line)
+        except ValueError:
+            return
+        mem: dict[str, float] = {k.lower(): v for k, v in (d.get("mem") or {}).items()}
+        if not mem:
+            return
+        # The selected card; when Windows doesn't tell which that is, the adapter with the most dedicated
+        # memory in use. Stick to it once it has been seen holding > 1 GiB (also for two equal cards).
+        cards = d.get("cards") or {}
+        ours = [k for k in mem if self._want and cards.get(k) == self._want] or list(mem)
+        busiest = max(ours, key=lambda k: mem[k])
+        if self._luid not in ours or (mem[self._luid] < 2**30 and mem[busiest] > 2**30):
+            self._luid = busiest
+        self.vram_bytes = mem[self._luid]
+        self.shared_bytes = {k.lower(): v for k, v in (d.get("shared") or {}).items()}.get(self._luid)
+        per_type: dict[str, float] = {}
+        for k, v in (d.get("util") or {}).items():
+            luid, _, et = k.lower().partition("|")
+            if luid == self._luid:
+                per_type[et] = per_type.get(et, 0.0) + float(v)
+        self.util = min(100.0, max(per_type.values())) if per_type else 0.0
+        self.updated = time.time()
 
     def stop(self) -> None:
         self._stopped = True
@@ -231,9 +246,12 @@ class NvidiaSmiSampler:
             return
         try:
             self.vram_bytes = float(parts[1]) * 2**20
-            self.util = float(parts[2])
         except ValueError:
             return
+        try:
+            self.util = float(parts[2])
+        except ValueError:                  # [N/A]: some cards report only the memory
+            self.util = None
         self.updated = time.time()
 
     def stop(self) -> None:
@@ -298,7 +316,7 @@ def gpu_sampler(gpu=None):
         s = AmdSysfsSampler(pci)
         if s.available:
             return s
-    return WindowsGpuSampler()
+    return WindowsGpuSampler(pci)
 
 
 def _weighted(pairs) -> float | None:

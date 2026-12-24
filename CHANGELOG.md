@@ -24,6 +24,32 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
   *LoRA strength* sets how much a LoRA changes the model.
 - `model search` shows the format of each repository; `--engine` searches for what that engine can run.
 
+### Changed
+- Running `./install.sh` again keeps your `config.toml` and changes only what you answered differently.
+- Stopping or uninstalling an engine never ends another program that uses its port, and such a program no longer counts
+  as a running engine.
+- A model you add from a repository whose name or id is taken gets a folder or id with the owner's name.
+- After a Stop, requests that were waiting for the model get an error instead of loading it again.
+
+### Fixed
+- **Installer:** it ended without a message on most recognised GPUs, skipped the packages when one apt source was broken,
+  failed after the clone was moved, and replaced a linked `.bashrc` or `.zshrc` on uninstall.
+- **Downloads:** a file of another version could be mixed into a download or accepted because its size matched, *repair*
+  kept damaged files, a download stopped past halfway counted as complete, and names with spaces or `#` failed.
+- **Engines:** a lost GPU device (xe-serve) now reloads the model instead of failing every later request. An engine that is
+  slow to exit, a full disk or one failed engine check no longer leave it stuck.
+- **Model switches:** a model the safeguards refuse no longer costs you the running one. Requests sent while
+  `--headless --preset` loads wait for it.
+- **Provider:** a client that disconnects frees the engine. A plain JSON answer is no longer taken for a tool call, nor
+  tool arguments for images. Errors have the shape of the API that was called, and URL-encoded model ids work.
+- **UI:** quick key presses, text in `[brackets]`, `--2` in a number field or an unreadable answer from GitHub no longer
+  close it. Files of a running model or download can't be deleted, and quitting doesn't wait for the network.
+- **Headless:** works with `nohup` and exits promptly.
+- VRAM is read from the selected card when a PC has several (WSL2), and NVIDIA cards that don't report their load still
+  show their memory.
+- An interrupted `--update` goes back to the version you had, and a damaged settings export changes nothing.
+- A `tune trial` that is killed no longer leaves its model loaded.
+
 ## [0.1.0-beta.4] - 2026-12-23
 
 ### Breaking

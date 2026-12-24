@@ -6,14 +6,13 @@ needs no administrator after the one-time Windows setup. Keys: security.py.
 """
 from __future__ import annotations
 
-import contextlib
 import shutil
 import subprocess
-import threading
 
 from rich.text import Text
 
 from . import lanwin, security
+from .background import spawn
 from .config import is_wsl
 from .screens import ConfirmScreen, InputScreen
 from .views import MenuPane
@@ -48,9 +47,8 @@ class NetworkMixin:
         def run() -> None:
             st = lanwin.status(self.settings.lan_port)
             self._net_checking = False
-            with contextlib.suppress(RuntimeError):         # the UI was closed meanwhile
-                self._on_ui(self._net_set_status, st)
-        threading.Thread(target=run, daemon=True).start()
+            self._on_ui(self._net_set_status, st)
+        spawn(self, run)
 
     def _net_set_status(self, st: lanwin.WinStatus) -> None:
         self.net_win = st
@@ -286,7 +284,7 @@ class NetworkMixin:
                 err = lanwin.setup(self.settings.lan_port, self.settings.lan_allow)
                 st = lanwin.status(self.settings.lan_port)
                 self._on_ui(self._net_after_setup, err, st, then)
-            threading.Thread(target=run, daemon=True).start()
+            spawn(self, run)
         self.push_screen(ConfirmScreen("Set up LAN access in Windows", body,
                                        [("cancel", "Cancel", "bold"), ("go", "Continue (administrator prompt)", "bold green")]),
                          go)
@@ -327,7 +325,7 @@ class NetworkMixin:
                     err = lanwin.remove(self.settings.lan_port)
                     st = lanwin.status(self.settings.lan_port)
                     self._on_ui(self._net_after_setup, err, st, lambda: self.notify("Windows forwarding removed."))
-                threading.Thread(target=run, daemon=True).start()
+                spawn(self, run)
         state = ("ready: the LAN port is forwarded and allowed in the firewall" if w and w.ready else
                  "not set up" if w and w.available else "unknown (not checked yet, or not WSL)")
         self.push_screen(ConfirmScreen("Windows forwarding", Text(f"Windows forwarding is {state}."),

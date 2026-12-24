@@ -135,7 +135,7 @@ async def _run(router, entry, path: str, body: dict, on_delta: Delta | None, rec
     from . import toolemu
     parser = None
     if path.endswith("/chat/completions") and entry.tool_mode == "prompt" and toolemu.wants(body):
-        parser = toolemu.Parser(body.get("tools") or [], body.get("parallel_tool_calls") is not False)
+        parser = toolemu.Parser([] if body.get("tool_choice") == "none" else body.get("tools") or [], body.get("parallel_tool_calls") is not False)
         body = toolemu.rewrite(body)
     body = dict(body, stream=True, stream_options={"include_usage": True})
     body = prepare_openai(router, entry, path, body)
@@ -165,6 +165,8 @@ async def _run(router, entry, path: str, body: dict, on_delta: Delta | None, rec
                 continue
             router.on_activity()
             if isinstance(d.get("error"), (dict, str)):
+                if why := guard.error(500, data.encode()):
+                    raise EngineError(502, guard.sick(why))
                 raise EngineError(500, error_message(data.encode()))
             if why := guard.feed(reply_parts(d), visible_tokens(d)):
                 raise EngineError(502, guard.sick(why))

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import struct
 import sys
@@ -70,7 +71,7 @@ class Repo:
         self.files = {f["path"]: int(f.get("size", 0) or 0) for f in api(f"{repo}/tree/{rev}?recursive=1") if f.get("type") == "file"}
         card = api(repo).get("cardData") or {}
         self.license = str(card.get("license") or "")
-        self.dest = self.short + ("" if revision == "main" else "-" + revision.replace("/", "-"))
+        self.dest = os.environ.get("IK_REPO_DEST") or self.short + ("" if revision == "main" else "-" + revision.replace("/", "-"))
 
     def read(self, name: str, last: int | None = None) -> bytes:
         url = f"{HF}/{self.id}/resolve/{urllib.parse.quote(self.rev, safe='')}/{urllib.parse.quote(name)}"
@@ -211,9 +212,16 @@ def look(repo: str, revision: str, src: Path) -> dict:
     checker = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(checker)
     r = Repo(repo, revision)
-    found = [e for e in [r.checkpoint(checker)] if e] + r.loras()
+    found, why = [], []
+    for look_for in (lambda: [r.checkpoint(checker)], r.loras):         # one may run although the other doesn't
+        try:
+            found += [e for e in look_for() if e]
+        except Unsupported as exc:
+            why.append(str(exc))
     if found:
         return {"models": found}
+    if why:
+        raise Unsupported("; ".join(why))
     if any(f.endswith(".gguf") for f in r.files):
         raise Unsupported("it holds GGUF files, which xe-serve can't read. Run it with llama.cpp, or look for an EXL3 version of it")
     if revision == "main" and (b := r.branches()):

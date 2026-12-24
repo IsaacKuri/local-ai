@@ -2,6 +2,7 @@
 says about a repository, the setup steps built on it, and xe-serve's LoRA conversion."""
 import array
 import asyncio
+import hashlib
 import json
 import random
 import struct
@@ -196,7 +197,8 @@ def test_a_download_is_prepared_before_it_counts_as_done(custom, home, monkeypat
     from localai_cli.jobs import Job
     eng = custom.engines["fake"]
     m = ms.add(custom, eng, ms.repo_candidates(custom, eng, "me/tiny")[0], {}, source="test")
-    monkeypatch.setattr(models, "_remote_files", lambda m: [("me/tiny", "tiny", "w", 1 << 20, None, "main")])
+    sha = hashlib.sha256(b"x" * (1 << 20)).hexdigest()
+    monkeypatch.setattr(models, "_remote_files", lambda m: [("me/tiny", "tiny", "w", 1 << 20, sha, "main")])
     d = home / "models/tiny"
     d.mkdir()
     (d / "w").write_bytes(b"x" * (1 << 20))

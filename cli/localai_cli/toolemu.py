@@ -205,7 +205,7 @@ class Parser:
             return None
         fn = obj.get("function") if isinstance(obj.get("function"), dict) else {}
         name = obj.get("name") or fn.get("name")
-        if not isinstance(name, str) or (self.names and name not in self.names):
+        if not isinstance(name, str) or name not in self.names:
             return None
         src = obj if any(k in obj for k in ("arguments", "parameters", "args", "input")) else fn
         args = next((src[k] for k in ("arguments", "parameters", "args", "input") if k in src), {})

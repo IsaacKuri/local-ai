@@ -192,7 +192,10 @@ cmd_serve() {
   local fails=0
   while (( ! stopping )); do
     if curl -sf -m 5 "http://$HOST:$PORT/health" >/dev/null; then fails=0; else fails=$((fails + 1)); fi
-    (( fails >= 5 )) && die "the Strata server on port $PORT stopped answering"
+    if (( fails >= 5 )); then
+      strata launch --stop || true          # it runs apart from this script and would keep its memory
+      die "the Strata server on port $PORT stopped answering"
+    fi
     sleep 2 & wait $! || true
   done
 }

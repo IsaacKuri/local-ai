@@ -18,11 +18,35 @@ ik_conf() {
   local key="$1" def="${2:-}" sec="${3:-}" val=""
   if [[ -f "$IK_CONFIG_FILE" ]]; then
     val="$(awk -v k="$key" -v s="$sec" '
-      /^\[/ { cur = $0; gsub(/^\[|\]$/, "", cur); next }
-      cur == s && $0 ~ "^"k"[ \t]*=" { sub(/^[^=]*=[ \t]*/, ""); gsub(/^"|"[ \t]*(#.*)?$/, ""); print; exit }
+      /^\[/ { cur = $0; sub(/^\[/, "", cur); sub(/\][ \t]*(#.*)?$/, "", cur); next }
+      cur == s && $0 ~ "^"k"[ \t]*=" {
+        sub(/^[^=]*=[ \t]*/, "")
+        if (/^"/) { sub(/^"/, ""); sub(/"[ \t]*(#.*)?$/, "") } else sub(/[ \t]*(#.*)?$/, "")
+        print; exit
+      }
     ' "$IK_CONFIG_FILE")"
   fi
   echo "${val:-$def}"
+}
+
+# ik_conf_set <key> <TOML value> [section]  change one key of config.toml and leave the rest as it is
+ik_conf_set() {
+  local file tmp
+  file="$(readlink -f "$IK_CONFIG_FILE")"
+  tmp="$(mktemp "$(dirname "$file")/.config.XXXXXX")"
+  K="$1" V="$2" S="${3:-}" awk '
+    function put() { print ENVIRON["K"] " = " ENVIRON["V"]; done = 1 }
+    BEGIN { s = ENVIRON["S"]; cur = "" }
+    /^\[/ {
+      if (cur == s && !done) put()
+      cur = $0; sub(/^\[/, "", cur); sub(/\][ \t]*(#.*)?$/, "", cur)
+    }
+    cur == s && !done && $0 ~ "^" ENVIRON["K"] "[ \t]*=" { put(); next }
+    { print }
+    END { if (!done) { if (cur != s) print "\n[" s "]"; put() } }
+  ' "$file" > "$tmp"
+  chmod --reference="$file" "$tmp"
+  mv -f "$tmp" "$file"
 }
 
 # Directory where models live (chosen in install.sh). Never /mnt/c (9P is slow).
@@ -93,6 +117,9 @@ ik_apply_patches() {
 }
 
 not_root() { [[ $EUID -ne 0 ]] || die "run as your normal user (no sudo); the script calls sudo itself"; }
+# One broken third-party source fails the whole update; what is needed can often be installed all the same.
+apt_update() { sudo apt-get update || warn "apt-get update failed (a broken source?): trying with the package lists already here"; }
+
 # the packages that aren't installed, one per line
 pkgs_missing() {
   local p
@@ -146,6 +173,23 @@ port_pids() {
   { ss -ltnpH "sport = :$PORT" 2>/dev/null | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u; } || true
 }
 
+# Those of port_pids that run from this engine's folders. The port may as well belong to another program of
+# the user, which must never be stopped.
+engine_pids() {
+  local p d id; local -a dirs
+  id="$(basename "$(dirname "$SCRIPT_DIR")")"
+  dirs=("$SCRIPT_DIR/" "$IK_DATA_DIR/engines/$id/")
+  while IFS= read -r d; do
+    [[ -n "$d" ]] && dirs+=("$d" "$(readlink -f "$d")")
+  done < <(cmd_info 2>/dev/null | sed -nE 's/^(ENGINE_DIR|BIN)=//p')
+  for p in $(port_pids); do
+    # no `grep -q`: it ends early, and under pipefail the writer's SIGPIPE would count as "not ours"
+    [[ -z "$({ readlink "/proc/$p/exe"; tr '\0' '\n' < "/proc/$p/cmdline"; } 2>/dev/null \
+      | grep -F -f <(printf '%s\n' "${dirs[@]}" | grep .))" ]] || echo "$p"
+  done
+  true
+}
+
 server_running() { tmux has-session -t "$SESSION" 2>/dev/null || [[ -n "$(port_pids)" ]]; }
 
 # PIDs on $PORT that belong to the local-ai terminal UI (its wake-on-request
@@ -164,10 +208,10 @@ gui_owned_note() {
   warn "Stop it from the UI (Model profiles -> Stop) or quit the UI. FORCE=1 overrides (kills the UI)."
 }
 
-# Stop the server: the tmux session from 'start', plus anything still holding
+# Stop the server: the tmux session from 'start', plus this engine's server if one still holds
 # $PORT (e.g. a foreground 'serve' in another terminal). SIGTERM, then SIGKILL.
 stop_server() {
-  local stopped=0 pids i gui
+  local stopped=0 pids gui
   gui="$(gui_pids)"
   if [[ -n "$gui" && "${FORCE:-0}" != 1 ]]; then
     gui_owned_note "$gui"
@@ -175,18 +219,20 @@ stop_server() {
   fi
   if tmux has-session -t "$SESSION" 2>/dev/null; then
     tmux send-keys -t "$SESSION" C-c 2>/dev/null || true
-    for _ in $(seq 1 20); do [[ -z "$(port_pids)" ]] && break; sleep 0.5; done
+    for _ in $(seq 1 20); do [[ -z "$(engine_pids)" ]] && break; sleep 0.5; done
     tmux kill-session -t "$SESSION" 2>/dev/null || true
     stopped=1
   fi
-  pids="$(port_pids)"
-  if [[ -n "$pids" ]]; then
+  pids="$(engine_pids) $gui"
+  if [[ -n "${pids// /}" ]]; then
     kill $pids 2>/dev/null || true
-    for _ in $(seq 1 20); do [[ -z "$(port_pids)" ]] && break; sleep 0.5; done
-    pids="$(port_pids)"; [[ -n "$pids" ]] && kill -9 $pids 2>/dev/null || true
+    for _ in $(seq 1 20); do [[ -z "$(engine_pids)$(gui_pids)" ]] && break; sleep 0.5; done
+    pids="$(engine_pids) $(gui_pids)"; [[ -n "${pids// /}" ]] && kill -9 $pids 2>/dev/null || true
     stopped=1
   fi
-  if (( stopped )); then log "Server stopped (port $PORT is free)"; else log "Server was not running"; fi
+  if (( stopped )); then log "Server stopped"; else log "Server was not running"; fi
+  pids="$(port_pids)"
+  [[ -z "$pids" ]] || warn "Port $PORT is used by another program (pid $(echo $pids)), which was left alone."
 }
 
 # ik_start <names>  run `engine.sh serve` in a detached tmux session. names: the settings to hand over, as an

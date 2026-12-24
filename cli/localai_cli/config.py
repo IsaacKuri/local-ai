@@ -21,6 +21,7 @@ import fnmatch
 import os
 import re
 import subprocess
+import threading
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -123,9 +124,12 @@ def load_gpus() -> tuple[list[Gpu], str]:
 def write_atomic(path: Path, text: str) -> None:
     """Write a whole file so that a crash or a full disk leaves the old one, never half of the new one."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text)
-    tmp.replace(path)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")     # its own: others may write too
+    try:
+        tmp.write_text(text)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def mem_gib() -> tuple[float, float]:

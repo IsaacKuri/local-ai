@@ -237,10 +237,20 @@ def _tee(argv: list[str]) -> int:
         return 2
     log = RotatingLog(Path(argv[0]))
     src = argv[1]
-    for line in sys.stdin:
-        sys.stdout.write(line)
-        sys.stdout.flush()
-        log.write(src, line)
+    rest, out = b"", sys.stdout.buffer
+    # As it comes, not by line: a question has no line end. Engines may also print bytes that aren't UTF-8.
+    while chunk := sys.stdin.buffer.read1(1 << 16):
+        if out:
+            try:
+                out.write(chunk)
+                out.flush()
+            except OSError:
+                out = None                  # the terminal is gone; the writer must not block
+        *lines, rest = re.split(rb"\r\n|\r|\n", rest + chunk)
+        for line in filter(None, lines):
+            log.write(src, line.decode(errors="replace") + "\n")
+    if rest:
+        log.write(src, rest.decode(errors="replace") + "\n")
     log.close()
     return 0
 

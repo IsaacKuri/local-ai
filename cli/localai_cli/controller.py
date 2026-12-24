@@ -19,11 +19,23 @@ class MainThreadQueue:
 
     def __init__(self) -> None:
         self.q: queue.Queue = queue.Queue()
+        self._lock = threading.Lock()
+        self._closed = False
 
     def call(self, fn, *args, timeout: float = 120):
         fut: Future = Future()
-        self.q.put((fn, args, fut))
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("ik-local-ai is shutting down")
+            self.q.put((fn, args, fut))
         return fut.result(timeout)
+
+    def close(self) -> None:
+        """No more calls: those waiting fail at once instead of holding up the exit."""
+        with self._lock:
+            self._closed = True
+        while not self.q.empty():
+            self.q.get_nowait()[2].set_exception(RuntimeError("ik-local-ai is shutting down"))
 
     def run_pending(self) -> None:
         while True:
@@ -52,9 +64,15 @@ class Controller:
         st = self.mgr.state
         return st.phase == "ready" and bool((scrape(st) or {}).get("running"))
 
-    def ensure(self, pid: str) -> str | None:
+    def ensure(self, pid: str, stops: int | None = None) -> str | None:
+        """Load `pid` unless it is loaded. `stops`: mgr.stops when the request arrived (default: now)."""
+        stops = self.mgr.stops if stops is None else stops
         with self._lock:
-            return self._ensure(pid)
+            return self._ensure(pid, stops)
+
+    def hold(self) -> threading.Lock:
+        """Held while the owner starts a preset itself: requests that arrive meanwhile wait for that load."""
+        return self._lock
 
     def unload(self) -> str | None:
         """Free the GPU now (the next request for the model loads it again)."""
@@ -68,7 +86,7 @@ class Controller:
             self.say(f"unloading '{st.preset.id if st.preset else '?'}' (API request)")
             return None if self.mgr.unload() else "the model could not be unloaded"
 
-    def _ensure(self, pid: str) -> str | None:
+    def _ensure(self, pid: str, stops: int) -> str | None:
         found = self.ctx.find_preset(pid)
         if not found:
             return f"unknown model '{pid}'"
@@ -78,6 +96,8 @@ class Controller:
         while time.time() < deadline:
             if self.quitting():
                 return "ik-local-ai is shutting down"
+            if self.mgr.stops != stops:           # someone pressed Stop: don't fill the GPU again right away
+                return "the server was stopped while the request waited"
             st = self.mgr.state
             same = st.owned and st.preset is not None and st.preset.id == pid
             if st.phase == "external":
@@ -90,14 +110,17 @@ class Controller:
             if same and st.phase == "ready":
                 return None
             if st.phase in ("starting", "stopping") and (same or not st.owned):
+                attempted = attempted or (same and st.phase == "starting")
                 time.sleep(0.25)
                 continue
             if st.owned and not same and st.phase in ("starting", "ready", "unloaded"):
+                if err := self.mgr.limiter.blocked(pid) or self.mgr.hopeless(p):
+                    return err                    # the running model stays
                 waited = time.time()
                 while self._backend_busy() and time.time() - waited < DRAIN_TIMEOUT:
                     time.sleep(1)
                 self.say(f"switching model: {st.preset.id if st.preset else '?'} -> {pid}")
-                self.mgr.stop()
+                self.mgr.stop(switching=True)
                 continue
             if attempted and st.phase == "crashed":
                 return f"{eng.name} {st.crash_text} (while loading '{pid}')"
@@ -111,6 +134,8 @@ class Controller:
                     continue
                 load = st.reload_preset if same and st.phase != "stopped" else p
                 self.mgr.await_vram(load)
+                if self.quitting():
+                    continue
                 self.say(f"loading '{pid}' ({eng.name}) for a request")
                 try:
                     err = self.start_on_main(load)

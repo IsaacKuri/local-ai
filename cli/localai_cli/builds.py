@@ -99,14 +99,14 @@ def prune(eng: Engine, log=lambda s: None) -> None:
 
 
 # --------------------------------------------------------------- load test --
-def _test_preset(ctx: Context, eng: Engine) -> Preset | None:
-    """The smallest downloaded model that has a preset for this GPU."""
+def _test_preset(ctx: Context, eng: Engine, src: Path) -> Preset | None:
+    """The smallest downloaded model that has a preset for this GPU and that the build in `src` can run."""
     prof = eng.profile_for(ctx.gpu)
     ready = []
     for p in prof.presets if prof else []:
         m = eng.models.get(p.model)
         st = mdl.status(m, ctx.cfg.models_dir) if m else None
-        if st and st.present:
+        if st and st.present and not patches.blocker(ctx, eng, p.model, src):
             ready.append((st.size, p.id, p))
     return min(ready, key=lambda x: x[:2])[2] if ready else None
 
@@ -140,9 +140,9 @@ def _ask(port: int) -> str | None:
 def load_test(ctx: Context, eng: Engine, src: Path, job: Job, ram_limit_gib: float = 0) -> str | None:
     """Start the new build with a small context, ask one question, stop it. Error string or None."""
     from .server import _bind_to_parent, http_ok, running_engines
-    p = _test_preset(ctx, eng)
+    p = _test_preset(ctx, eng, src)
     if not p:
-        job.log("warning: not load-tested: no downloaded model has a preset for this GPU")
+        job.log("warning: not load-tested: no downloaded model has a preset for this GPU that this build can run")
         return None
     if busy := running_engines(ctx):
         job.log(f"warning: not load-tested: the GPU is in use ({busy[0]['engine']} on port {busy[0]['port']})")
@@ -153,6 +153,8 @@ def load_test(ctx: Context, eng: Engine, src: Path, job: Job, ram_limit_gib: flo
         env[eng.context_env] = str(TEST_CONTEXT)
     if eng.slots_env:
         env[eng.slots_env] = "1"
+    if ram_limit_gib:                       # as in a normal start: the preset adapts to the limit
+        env["IK_RAM_LIMIT_MB"] = str(int(ram_limit_gib * 1024))
     job.log(f"Load test: {eng.models[p.model].name}, {TEST_CONTEXT // 1024}K context")
     t0 = time.time()
     log = src / "load-test.log"

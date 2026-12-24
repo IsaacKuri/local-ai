@@ -260,8 +260,30 @@ def gguf_info(repo: str, path: str, revision: str = "main") -> modelinfo.ArchInf
 
 
 def _family(repo: hf.GgufRepo) -> str:
-    base = (repo.base_model or repo.id).split("/")[-1]
-    return re.sub(r"[-_.]gguf$", "", base, flags=re.I)
+    """The base model's name for a plain conversion, the repository's own for a finetune of it."""
+    strip = lambda s: re.sub(r"([-_.](ud|i1))?[-_.]gguf$", "", s.split("/")[-1], flags=re.I)
+    plain = lambda s: re.sub(r"[^a-z0-9]", "", s.lower())
+    own, base = strip(repo.id), strip(repo.base_model or repo.id)
+    return base if plain(own).endswith(plain(base)) else own
+
+
+def _dest(ctx: Context, repo: str, revision: str) -> str:
+    """The download folder: the repository's name, with its owner when another repository has that folder."""
+    owner, name = repo.split("/", 1)
+    rev = revision or "main"
+    name += "" if rev == "main" else "-" + rev.replace("/", "-")
+    users = {(s.repo, s.ref) for e in ctx.engines.values() for m in e.models.values() for s in m.sources if s.dest == name}
+    return name if users <= {(repo, rev)} else f"{owner}--{name}"
+
+
+def _own_id(eng: Engine, repo: str, cid: str) -> str:
+    """`cid`, or a longer id when a curated model or one from another repository has it."""
+    owner = slug(repo.split("/")[0])
+    for x in (cid, f"{cid}-hf" if cid in eng.models and eng.models[cid].origin == "repo" else f"{cid}-{owner}", f"{cid}-{owner}"):
+        known = eng.models.get(x)
+        if not known or (known.origin == "user" and repo in {s.repo for s in known.sources}):
+            return x
+    return f"{cid}-{slug(repo.replace('/', '-'))}"
 
 
 def repo_info(repo: hf.GgufRepo) -> modelinfo.ArchInfo | None:
@@ -291,7 +313,7 @@ def repo_candidates(ctx: Context, eng: Engine, repo: str, revision: str = "main"
         return found
     if not eng.setup_repos:
         raise ValueError(f"{eng.name} doesn't take models from Hugging Face repositories")
-    r = eng.run(["repo", repo, revision], ctx.env_for(eng), timeout=300)
+    r = eng.run(["repo", repo, revision], {**ctx.env_for(eng), "IK_REPO_DEST": _dest(ctx, repo, revision)}, timeout=300)
     try:
         d = json.loads(r.stdout)
     except ValueError:
@@ -302,8 +324,7 @@ def repo_candidates(ctx: Context, eng: Engine, repo: str, revision: str = "main"
         raise PickBranch(repo, d["branches"])
     out = []
     for e in d.get("models", []):
-        known = eng.models.get(str(e["id"]))
-        out.append(from_catalog(eng, {**e, "id": f"{e['id']}-hf"} if known and known.origin == "repo" else e, "huggingface"))
+        out.append(from_catalog(eng, {**e, "id": _own_id(eng, repo, str(e["id"]))}, "huggingface"))
     return out
 
 
@@ -312,7 +333,7 @@ def from_gguf(ctx: Context, eng: Engine, repo: hf.GgufRepo, q: hf.GgufQuant,
     """A GGUF quantization as a candidate for an engine with [setup] models = "gguf"."""
     info = info or gguf_info(repo.id, q.first, repo.revision)
     fam = _family(repo)
-    dest = repo.id.split("/")[-1]
+    dest = _dest(ctx, repo.id, repo.revision)
     me = eng.model_env
     caps = []
     if info and "template: tools" in info.notes:
@@ -337,9 +358,7 @@ def from_gguf(ctx: Context, eng: Engine, repo: hf.GgufRepo, q: hf.GgufQuant,
             for i, f in enumerate(repo.mtp[:2])] + [Choice("none", "None")],
             "A small draft model that guesses several tokens at once: faster decode, same output."))
     feats = list(info.features) if info else []
-    fid = slug(f"{fam}-{q.name}")
-    if fid in eng.models and eng.models[fid].origin == "repo":
-        fid += "-hf"
+    fid = _own_id(eng, repo.id, slug(f"{fam}-{q.name}"))
     c = Candidate(engine=eng.id, id=fid, name=f"{fam} · {q.name} GGUF", family=fam, quant=q.name, origin="huggingface",
                   description=f"{repo.id} ({q.name}, {q.gib:.1f} GiB)" + (f"; {repo.pipeline}" if repo.pipeline else ""),
                   params=info.params if info else "", format="gguf", publisher=repo.id.split("/")[0],
@@ -362,7 +381,7 @@ def _tv(v) -> str:
         return "[" + ", ".join(_tv(x) for x in v) + "]"
     if isinstance(v, dict):
         return "{ " + ", ".join(f"{_tk(k)} = {_tv(x)}" for k, x in v.items()) + " }"
-    return json.dumps(str(v), ensure_ascii=False)
+    return json.dumps(str(v), ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def _tk(k: str) -> str:
@@ -559,7 +578,8 @@ def apply_overrides(ctx: Context, eng: Engine, p: Preset, sets: dict[str, str]) 
     for k, v in sets.items():
         prm = next((x for x in ps if k in (x.id, x.env)), None)
         if prm:
-            check_value(prm, v)
+            if v:                       # empty = the engine's default
+                check_value(prm, v)
             key = prm.env
         elif re.fullmatch(r"[A-Z][A-Z0-9_]*", k):
             key = k                     # an engine env var the setup doesn't list (EXTRA_ARGS, GGML_*, …)

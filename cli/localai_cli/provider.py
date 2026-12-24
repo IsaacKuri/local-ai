@@ -63,7 +63,7 @@ INTERNAL_HEADER = "X-IK-Internal"
 
 class ProviderRouter(LoopServer):
     def __init__(self, host: str, port: int, *, entries: Callable[[], list[ModelEntry]],
-                 current: Callable[[], tuple[str | None, str, str, int]], ensure: Callable[[str], str | None],
+                 current: Callable[[], tuple[str | None, str, str, int]], ensure: Callable[[str, int], str | None],
                  default_id: Callable[[], str | None], on_activity: Callable[[], None],
                  unload: Callable[[], str | None] | None = None,
                  idle_expiry: Callable[[], float | None] | None = None) -> None:
@@ -100,6 +100,8 @@ class ProviderRouter(LoopServer):
         self.require_key_local = False
         self._recovering = 0.0            # the engine run being replaced
         self._recovery: asyncio.Task | None = None
+        self._tasks: set[asyncio.Task] = set()
+        self.stops: Callable[[], int] = lambda: 0      # how often the server was stopped by hand
         self._lan_server = None
         self.lan_port = 0                 # gateway port in WSL while LAN access is open, else 0
         self._lan_pending = 0
@@ -192,8 +194,13 @@ class ProviderRouter(LoopServer):
             if err:
                 self.last_error = err
                 return err, 0.0
-            await self._learn(e)
-            if await self._intact(e):
+            try:
+                await self._learn(e)
+                intact = await self._intact(e)
+            except BaseException:             # the client left meanwhile
+                self.release()
+                raise
+            if intact:
                 return None, (0.0 if loaded_before else time.time() - t0)
             self.release()                    # damaged: it is being replaced, then this request goes to the fresh one
             loaded_before = False
@@ -215,6 +222,8 @@ class ProviderRouter(LoopServer):
             return True
         async with self._testing:
             run = self.engine_run()
+            if self._recovering == run and self._recovery and not self._recovery.done():
+                return False                 # the request before this one found it damaged
             t = self.test
             fresh = t is None or t.run != run
             if fresh:
@@ -228,6 +237,10 @@ class ProviderRouter(LoopServer):
             show = lambda q, a, ok: self.tape.write(rec, [("note", f"{q}\n"), ("text", a + "\n"), ("note", "right\n" if ok else "wrong\n")])
             try:
                 right = await selftest.ask(self, e, which, show)
+            except asyncio.CancelledError:
+                if fresh:
+                    self.test = None         # nothing learned: the next request asks
+                raise
             finally:
                 self.tape.end(rec)
             if right is None:                 # no answer: the request itself will show what is wrong
@@ -289,6 +302,12 @@ class ProviderRouter(LoopServer):
                 return await asyncio.get_running_loop().run_in_executor(None, self._unload)
             finally:
                 self.swapping = False
+
+    def unload_soon(self, e: ModelEntry) -> None:
+        """The same without making the caller wait."""
+        task = asyncio.get_running_loop().create_task(self.unload(e))
+        self._tasks.add(task)                 # the loop itself keeps only a weak reference
+        task.add_done_callback(self._tasks.discard)
 
     async def live_tokens(self) -> float | None:
         """Tokens the engine generated so far; None if it doesn't say or answers several requests."""
@@ -352,6 +371,7 @@ class ProviderRouter(LoopServer):
     async def _acquire(self, pid: str) -> str | None:
         """Wait until `pid` is the loaded, ready model; count the request as in flight."""
         loop = asyncio.get_running_loop()
+        stops = self.stops()                  # as the request arrives: a Stop ends the wait of everyone in the queue
         self.waiting += 1
         try:
             while True:
@@ -370,7 +390,7 @@ class ProviderRouter(LoopServer):
                             if time.time() - t0 > DRAIN_TIMEOUT:
                                 return f"timed out waiting for running requests on '{cur}' to finish"
                             await asyncio.sleep(0.2)
-                        err = await loop.run_in_executor(None, self.ensure, pid)
+                        err = await loop.run_in_executor(None, self.ensure, pid, stops)
                         if cur and cur != pid and not err:
                             self.switches += 1
                             self.live_efforts.pop(cur, None)
@@ -386,6 +406,8 @@ class ProviderRouter(LoopServer):
     def reply(self, req: Request, writer, code: int, body: object = b"", ctype: str | None = None,
               extra: list[str] | None = None) -> None:
         req.answered = True
+        if code >= 400 and isinstance(body, dict):
+            body = _in_dialect(req.path, code, body)
         writer.write(response(code, body, ctype, (extra or []) + req.cors(), head_only=req.method == "HEAD"))
 
     def start_stream(self, req: Request, writer, ctype: str, code: int = 200) -> None:
@@ -423,7 +445,7 @@ class ProviderRouter(LoopServer):
                 await linger(reader, writer)
                 return
             try:
-                await self._dispatch(req, writer)
+                await self._while_connected(reader, self._dispatch(req, writer))
             except (RecursionError, TypeError, AttributeError, KeyError) as exc:
                 # a field of the wrong type, or nested too deeply
                 if req.answered:
@@ -442,6 +464,20 @@ class ProviderRouter(LoopServer):
             except (ConnectionError, OSError):
                 pass
             writer.close()
+
+    async def _while_connected(self, reader: asyncio.StreamReader, work) -> None:
+        """Run `work`, and cancel it when the client closes the connection: an abandoned request would keep the GPU
+        busy and hold up a model switch."""
+        task, gone = asyncio.ensure_future(work), asyncio.ensure_future(reader.read(1))
+        try:
+            await asyncio.wait({task, gone}, return_when=asyncio.FIRST_COMPLETED)
+            if not task.done() and (gone.exception() or not gone.result()):
+                task.cancel()
+            await task
+        finally:
+            for t in (task, gone):
+                t.cancel()
+            await asyncio.gather(task, gone, return_exceptions=True)
 
     def _gate(self, req: Request, lan: bool) -> tuple[int, dict, list[str]] | None:
         """None when the request may pass, else the refusal: a browser page from elsewhere, no valid key
@@ -519,8 +555,24 @@ class ProviderRouter(LoopServer):
             self.reply(req, writer, 404, oai_error(f"unknown endpoint {method} {path}", code="unknown_endpoint"))
 
 
+ANTHROPIC_ERRORS = {401: "authentication_error", 403: "permission_error", 404: "not_found_error", 413: "request_too_large"}
+
+
+def _in_dialect(path: str, code: int, body: dict) -> dict:
+    """An OpenAI-style error in the shape of the API that was called."""
+    err = body.get("error")
+    if not isinstance(err, dict):
+        return body
+    if path.startswith("/v1/messages") and "type" not in body:
+        kind = ANTHROPIC_ERRORS.get(code, "api_error" if code >= 500 else "invalid_request_error")
+        return {"type": "error", "error": {"type": kind, "message": err.get("message", "")}}
+    if path.startswith("/api/") and not path.startswith(("/api/v0/", "/api/v1/")):
+        return {"error": err.get("message", "")}
+    return body
+
+
 # ============================================================ owner helper ==
-def make_router(ctx: Context, mgr, ensure: Callable[[str], str | None], default_id: Callable[[], str | None],
+def make_router(ctx: Context, mgr, ensure: Callable[[str, int], str | None], default_id: Callable[[], str | None],
                 on_activity: Callable[[], None], unload: Callable[[], str | None] | None = None,
                 idle_minutes: Callable[[], int] | None = None) -> tuple[ProviderRouter, Callable[[], None]]:
     """Router bound to a ServerManager, with a cached catalog. Returns (router, invalidate)."""
@@ -552,6 +604,7 @@ def make_router(ctx: Context, mgr, ensure: Callable[[str], str | None], default_
                             default_id=default_id, on_activity=on_activity, unload=unload, idle_expiry=idle_expiry)
     router.engine_run = lambda: mgr.state.started_at
     router.recover = mgr.recover
+    router.stops = lambda: mgr.stops
     router.lost = lambda: setattr(mgr, "lost_at", time.time())
     router.engine = lambda: mgr.state.engine
     router.watch = lambda: safeguards.watch(Settings.load(), ctx, mgr.state.preset)

@@ -288,6 +288,7 @@ def run_trial(ctx: Context, preset_id: str, sets: dict[str, str], tests: list[st
                  "engine_log": str(eng.log_dir / enginelog.NAME)}
     started = time.strftime("%Y-%m-%d %H:%M:%S")
 
+    from .server import _bind_to_parent
     from .stats import gpu_sampler
     sampler = gpu_sampler(ctx.gpu)
     peak, stop_s = [0.0], threading.Event()
@@ -314,7 +315,8 @@ def run_trial(ctx: Context, preset_id: str, sets: dict[str, str], tests: list[st
     t0 = time.time()
     with open(log_path, "w") as logf:
         proc = subprocess.Popen(cmd, cwd=CLI_DIR, env=env, stdin=subprocess.DEVNULL, stdout=logf,
-                                stderr=subprocess.STDOUT, start_new_session=True)
+                                stderr=subprocess.STDOUT, start_new_session=True,
+                                preexec_fn=_bind_to_parent)         # a trial that is killed takes its model along
     try:
         url = f"http://127.0.0.1:{pport}/v1"
         model_key = ""

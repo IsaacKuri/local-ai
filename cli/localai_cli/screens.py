@@ -6,10 +6,11 @@ from pathlib import Path
 
 from rich.text import Text
 from textual import on
+from textual.actions import SkipAction
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
-from textual.screen import ModalScreen, Screen
+from textual.screen import ModalScreen, Screen, ScreenResultType
 from textual.widgets import Footer, Header, Input, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
@@ -20,12 +21,19 @@ ERROR_RE = re.compile(r"error|fatal|abort|fail|segfault|exception|traceback|out 
 WARN_RE = re.compile(r"warn", re.I)
 
 
+class Modal(ModalScreen[ScreenResultType]):
+    """A dialog that closes once: with two quick key presses the second would close the screen below it."""
+
+    def dismiss(self, result: ScreenResultType | None = None):
+        return super().dismiss(result) if self.is_current else None
+
+
 # =============================================================== log view ==
 class LogScreen(Screen):
     """Full-screen live log viewer (a separate view, opened from the menu)."""
 
     BINDINGS = [
-        Binding("escape", "app.pop_screen", "Back"),
+        Binding("escape", "back", "Back"),
         Binding("left", "source(-1)", "◀ Source", priority=True),
         Binding("right", "source(1)", "Source ▶", priority=True),
         Binding("f", "toggle_follow", "Follow"),
@@ -110,6 +118,10 @@ class LogScreen(Screen):
                 continue
             log.write(line)
 
+    def action_back(self) -> None:
+        if self.is_current:                 # not twice: that would close the main screen
+            self.app.pop_screen()
+
     def action_source(self, step: int) -> None:
         if self.sources:
             self.idx = (self.idx + step) % len(self.sources)
@@ -134,7 +146,7 @@ class LogScreen(Screen):
 
 
 # ======================================================= idle unload picker ==
-class IdleScreen(ModalScreen[int | None]):
+class IdleScreen(Modal[int | None]):
     """Pick the auto-unload timeout: preset values or a custom duration."""
 
     BINDINGS = [Binding("escape", "back", "Cancel")]
@@ -202,7 +214,7 @@ class IdleScreen(ModalScreen[int | None]):
 
 
 # ============================================================ confirm modal ==
-class ConfirmScreen(ModalScreen[str | None]):
+class ConfirmScreen(Modal[str | None]):
     """Scrollable text + a list of choices (arrows + Enter). Esc = None.
 
     choices: [(id, label, style)]. Used for warnings, changelogs, deletes.
@@ -244,7 +256,7 @@ class ConfirmScreen(ModalScreen[str | None]):
 
 
 # =============================================================== pick modal ==
-class PickScreen(ModalScreen[str | None]):
+class PickScreen(Modal[str | None]):
     """A list to pick from, with a detail panel for the highlighted entry.
 
     items: [(id | None, Text, disabled)]; detail(id) -> Text.
@@ -301,7 +313,7 @@ class PickScreen(ModalScreen[str | None]):
         self.dismiss(None)
 
 
-class CycleScreen(ModalScreen[bool]):
+class CycleScreen(Modal[bool]):
     """A list of settings; Enter steps a setting to its next value. Rows are (id, label, values, text of a
     value, get, set); id None is a heading. Dismisses with True on Done, False on Esc."""
 
@@ -347,7 +359,7 @@ class CycleScreen(ModalScreen[bool]):
         self.dismiss(False)
 
 
-class InputScreen(ModalScreen[str | None]):
+class InputScreen(Modal[str | None]):
     """One line of text (a search, a path, a name). validate(text) returns an error or None."""
 
     BINDINGS = [Binding("escape", "dismiss_none", "Cancel")]
@@ -383,13 +395,16 @@ class InputScreen(ModalScreen[str | None]):
 
 def parse_tokens(text: str) -> int | None:
     """'65536', '64k', '64K', '1m' -> tokens."""
-    t = text.strip().lower().replace("_", "").replace(",", "")
-    mult = 1024 if t.endswith("k") else 1024 * 1024 if t.endswith("m") else 1
-    t = t.rstrip("km")
-    return int(float(t) * mult) if t.replace(".", "", 1).isdigit() else None
+    m = re.fullmatch(r"(\d+\.?\d*|\.\d+)([km]?)", text.strip().lower().replace("_", "").replace(",", ""), re.A)
+    return int(float(m[1]) * {"": 1, "k": 1024, "m": 1024 * 1024}[m[2]]) if m else None
 
 
-class ParamScreen(ModalScreen[dict | None]):
+def whole(text: str) -> int | None:
+    """A whole number, or None."""
+    return int(text) if re.fullmatch(r"-?\d+", text, re.A) else None
+
+
+class ParamScreen(Modal[dict | None]):
     """Settings of a model before it becomes a preset: Enter changes (toggle, cycle or type),
     ←/→ step down/up, with a live memory estimate. Returns the env values, or None."""
 
@@ -498,7 +513,7 @@ class ParamScreen(ModalScreen[dict | None]):
             n = n * 2 if step > 0 else max(4096, n // 2)
             self._set(p, str(n))
         else:
-            n = (int(v) if v.lstrip("-").isdigit() else (p.min or 0)) + step
+            n = (p.min or 0 if whole(v) is None else whole(v)) + step
             if p.max:
                 n = max(p.min, min(p.max, n))
             self._set(p, str(n))
@@ -541,7 +556,7 @@ class ParamScreen(ModalScreen[dict | None]):
         elif p.kind == "text":
             n, ok = raw, True
         else:
-            n = int(raw) if raw.lstrip("-").isdigit() else None
+            n = whole(raw)
             ok = n is not None and (not p.max or p.min <= n <= p.max)
         if not ok:
             self.query_one("#param-help", Static).update(Text(f"Not a valid value for {p.label}", style="red"))
@@ -557,7 +572,7 @@ class ParamScreen(ModalScreen[dict | None]):
 
     def action_step(self, step: int) -> None:
         if self.editing:
-            return
+            raise SkipAction()              # the arrows move the cursor in the text
         lst = self.query_one("#modal-choices", OptionList)
         opt = lst.highlighted_option if lst.highlighted is not None else None
         p = self._param(opt.id if opt else "")

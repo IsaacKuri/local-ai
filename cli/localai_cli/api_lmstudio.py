@@ -16,6 +16,7 @@ from __future__ import annotations
 import secrets
 import time
 from collections import OrderedDict
+from urllib.parse import unquote
 
 from . import api_openai
 from .api_common import Generation, run
@@ -51,7 +52,7 @@ async def handle(router, req: Request, writer) -> bool:
         entries = await router.catalog()
         router.reply(req, writer, 200, {"object": "list", "data": [_v0_model(router, e) for e in entries]})
     elif get and p.startswith("/api/v0/models/"):
-        key = p.split("/api/v0/models/", 1)[1]
+        key = unquote(p.split("/api/v0/models/", 1)[1])
         e = router.find(key, await router.catalog())
         if e:
             router.reply(req, writer, 200, _v0_model(router, e))

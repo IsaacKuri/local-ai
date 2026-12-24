@@ -128,7 +128,7 @@ class ModelEntry:
         if self.tools:
             out += ["tools", "tool_choice", "parallel_tool_calls"]
         if self.reasoning:
-            out += ["include_reasoning"] if self.thinking_always else ["reasoning", "reasoning_effort", "include_reasoning"]
+            out += [] if self.thinking_always else ["reasoning", "reasoning_effort"]
         if self.has("json_schema"):
             out += ["response_format", "structured_outputs"]
         if self.has("logprobs"):
@@ -236,17 +236,13 @@ def catalog(ctx: Context) -> list[ModelEntry]:
 
 
 def has_images(data: dict) -> bool:
-    """True when a chat / responses / messages body carries image parts."""
+    """True when a chat / responses / messages body carries image parts. Tool calls and their arguments are not
+    looked at: they may hold a field with the same name."""
     def walk(v) -> bool:
-        if isinstance(v, dict):
-            if v.get("type") in ("image_url", "input_image", "image"):
-                return True
-            if v.get("images"):                       # Ollama message
-                return True
-            return any(walk(x) for x in v.values() if isinstance(x, (dict, list)))
         if isinstance(v, list):
             return any(walk(x) for x in v)
-        return False
+        return isinstance(v, dict) and (v.get("type") in ("image_url", "input_image", "image") or bool(v.get("images"))
+                                        or walk(v.get("content")) or walk(v.get("output")))
     return walk(data.get("messages")) or walk(data.get("input")) or bool(data.get("images"))
 
 

@@ -83,7 +83,7 @@ gpu_resolve() {
     G_KNOWN=1
     # 0 = several cards with different memory share this id: ask the driver
     [[ "$G_VRAM" == 0 ]] && G_VRAM="$(gpu_vram_detect "$ven" "$dev")" && G_VRAM="${G_VRAM:-0}"
-    return
+    return 0                    # a bare return hands on the failed test above, which ends install.sh (set -e)
   fi
   # Unknown id: family rules from gpu-db/pci-families.tsv; the user confirms the arch.
   local v g a f k
@@ -95,13 +95,13 @@ gpu_resolve() {
   [[ "$G_ARCH" == unknown ]] && case "$G_VENDOR" in
     nvidia)
       if command -v nvidia-smi >/dev/null; then
-        IFS=', ' read -r cc mem < <(nvidia-smi --query-gpu=compute_cap,memory.total --format=csv,noheader,nounits 2>/dev/null | head -1)
+        IFS=', ' read -r cc mem < <(nvidia-smi --query-gpu=compute_cap,memory.total --format=csv,noheader,nounits 2>/dev/null | head -1) || true
         [[ -n "$cc" ]] && G_ARCH="sm_${cc/./}"
         [[ -n "$mem" ]] && G_VRAM=$(( mem / 1024 ))
       fi ;;
     amd)
       if command -v rocminfo >/dev/null; then
-        G_ARCH="$(rocminfo 2>/dev/null | grep -oE 'gfx[0-9a-f]+' | grep -v gfx000 | head -1)"; G_ARCH="${G_ARCH:-unknown}"
+        G_ARCH="$(rocminfo 2>/dev/null | grep -oE 'gfx[0-9a-f]+' | grep -v gfx000 | head -1 || true)"; G_ARCH="${G_ARCH:-unknown}"
       fi ;;
   esac
   [[ "$G_ARCH" != unknown && "$G_FAMILY" != unknown ]] && { [[ "$G_VRAM" == 0 ]] && G_VRAM="$(gpu_vram_detect "$ven" "$dev")" && G_VRAM="${G_VRAM:-0}"; return 0; }

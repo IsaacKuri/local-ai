@@ -20,6 +20,7 @@ from . import selfupdate as su
 from . import updates
 from . import builds, patches
 from . import safeguards as sg
+from .background import background
 from .updates import EngineState
 from .config import EXPERIMENTAL, SUPPORTED, DepSpec, Engine, PatchSpec, platform_label
 from .idle import fmt_minutes
@@ -50,12 +51,15 @@ class EngineInfo:
 
 
 class EnginesMixin:
+    _engines_run = _engines_shown = 0          # the last check started, the newest one shown
+
     # ------------------------------------------------------------ refresh --
     def refresh_engines(self, releases: bool = True, force: bool = False) -> None:
-        self._engines_worker(releases, force)
+        self._engines_run += 1
+        self._engines_worker(self._engines_run, releases, force)
 
-    @work(thread=True, exclusive=True, group="engines")
-    def _engines_worker(self, releases: bool, force: bool) -> None:
+    @background
+    def _engines_worker(self, run: int, releases: bool, force: bool) -> None:
         out: dict[str, EngineInfo] = {}
         for eng in self.ctx.engines.values():
             info = EngineInfo(state=updates.load_state(eng), checked=time.time())
@@ -75,22 +79,26 @@ class EnginesMixin:
             if releases and eng.github:
                 try:
                     info.releases = updates.fetch_releases(eng, force=force)
-                    info.updates = updates.updates_available(info.releases, info.version)
                 except RuntimeError as exc:
                     info.rel_error = str(exc)
-                    old = self.engine_info.get(eng.id)
-                    if old and old.releases:
-                        info.releases = old.releases
-            elif eng.id in self.engine_info:
-                old = self.engine_info[eng.id]
-                info.releases, info.rel_error = old.releases, old.rel_error
-            if info.releases and not info.updates:      # against the version installed now (after an upgrade)
-                info.updates = updates.updates_available(info.releases, info.version)
             out[eng.id] = info
-        self._on_ui(self._engines_refreshed, out)
+        self._on_ui(self._engines_refreshed, run, out)
 
-    def _engines_refreshed(self, out: dict[str, EngineInfo]) -> None:
-        self.engine_info = out
+    def _engines_refreshed(self, run: int, out: dict[str, EngineInfo]) -> None:
+        # Checks overlap: a slow one started before an install must not bring back the old version, but the
+        # releases it fetched still count.
+        late = run < self._engines_shown
+        self._engines_shown = max(run, self._engines_shown)
+        for eid, new in out.items():
+            old = self.engine_info.get(eid)
+            if late and old:
+                if new.releases:
+                    old.releases, old.rel_error = new.releases, new.rel_error
+                new = old
+            elif old and not new.releases:
+                new.releases, new.rel_error = old.releases, new.rel_error or old.rel_error
+            new.updates = updates.updates_available(new.releases, new.version) if new.releases else []
+            self.engine_info[eid] = new
         self.rebuild_menus()
         ups = [f"{e} {i.updates[0].tag}" for e, i in out.items() if i.updates and i.version]
         if ups and not self._told_updates:
@@ -394,7 +402,7 @@ class EnginesMixin:
         self.notify("Fetching ik-local-ai-cli releases…")
         self._fetch_self_versions()
 
-    @work(thread=True, exclusive=True, group="selfupdate")
+    @background
     def _fetch_self_versions(self) -> None:
         err = su.fetch()
         rels = su.releases()
@@ -588,7 +596,7 @@ class EnginesMixin:
 
     def _switch_back(self, eng: Engine) -> None:
         st = self.manager.state
-        if st.engine is eng and st.phase in ("starting", "ready", "unloaded", "external"):
+        if self.manager.serves(eng) and st.phase in ("starting", "ready", "unloaded", "external"):
             self._stop_then(lambda: self._switch_back(eng))
             return
         res = self.jobs.start(eng.id, "rollback to the kept build", eng.log_dir / "rollback.log",
@@ -629,7 +637,7 @@ class EnginesMixin:
                     "for an instant rollback.\n" if eng.isolated else
                     "Installed in place: going back later means installing the older version again.\n", style="dim")
         st = self.manager.state
-        if st.engine is eng and st.phase in ("starting", "ready", "unloaded", "external"):
+        if self.manager.serves(eng) and st.phase in ("starting", "ready", "unloaded", "external"):
             body.append("The running server of this engine will be stopped first.\n", style="yellow")
 
         def go(at: int = 0) -> None:
@@ -648,7 +656,7 @@ class EnginesMixin:
 
     def _start_install(self, eng: Engine, ref: str) -> None:
         st = self.manager.state
-        if st.engine is eng and st.phase in ("starting", "ready", "unloaded", "external"):
+        if self.manager.serves(eng) and st.phase in ("starting", "ready", "unloaded", "external"):
             self._stop_then(lambda: self._start_install(eng, ref))
             return
         log = eng.log_dir / "install.log"
@@ -671,15 +679,26 @@ class EnginesMixin:
             else:
                 self.notify(f"{action.title()} started: {m.name} — follow it in Downloads (stop / retry there)")
         elif action == "delete":
-            st = self.manager.state
-            if st.preset and st.preset.model == m.id and st.phase in ("starting", "ready", "unloaded"):
-                self.notify("That model is in use by the running server; stop it first", severity="error")
+            if self.in_use(eng, m):
                 return
             self.push_screen(ConfirmScreen(f"Delete {m.name}?",
                                            f"Deletes its files from {self.ctx.cfg.models_dir}. Files shared with "
                                            "another downloaded model are kept.",
                                            [("cancel", "Cancel", "bold"), ("delete", "Delete", "red")]),
-                             lambda r: r == "delete" and self._delete_model(eng, m))
+                             lambda r: r == "delete" and not self.in_use(eng, m) and self._delete_model(eng, m))
+
+    def in_use(self, eng: Engine, m) -> bool:
+        """Tell the user when the model's files can't go now. Asked again after the dialog: a request may have
+        loaded the model meanwhile."""
+        st = self.manager.state
+        if st.preset and st.preset.model == m.id and st.phase in ("starting", "ready", "unloaded", "external", "stopping"):
+            why = "is in use by the running server; stop it first"
+        elif any(j.target == m.id for j in self.jobs.active(eng.id)):
+            why = "is being downloaded or checked; stop that first (Downloads)"
+        else:
+            return False
+        self.notify(f"{m.name} {why}", severity="error")
+        return True
 
     @work(thread=True, group="models")
     def _delete_model(self, eng: Engine, m) -> None:
@@ -708,7 +727,7 @@ class EnginesMixin:
 
     def _uninstall(self, eng: Engine) -> None:
         st = self.manager.state
-        if st.engine is eng and st.phase in ("starting", "ready", "unloaded", "external"):
+        if self.manager.serves(eng) and st.phase in ("starting", "ready", "unloaded", "external"):
             self._stop_then(lambda: self._uninstall(eng))
             return
 

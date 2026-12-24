@@ -216,23 +216,35 @@ def _switch(target: Version, force: bool, log) -> str | None:
     before_ref = _git("rev-parse", "HEAD").stdout.strip()
     before_ver = code_version()
     req_before = _requirements(before_ref)
-    r = _git("checkout", "--quiet", "--detach", target.tag)
-    if r.returncode:
-        return f"git checkout {target.tag} failed: {r.stderr.strip()[:300]}"
-    req_after = _requirements("HEAD")
-    ok = True
-    if req_after != req_before:
-        log("Python requirements changed: installing them")
-        ok = _pip_install(log)
-    if ok:
-        ok = _imports_ok()
+    old = {k: load_state().get(k, "") for k in ("previous", "previous_ref")}
+    if str(target) != before_ver:           # first, so --rollback works even if this process is killed
+        save_state(previous=before_ver, previous_ref=before_ref)
+    installed = False
+
+    def back() -> None:
+        _git("checkout", "--quiet", "--detach", before_ref)
+        if installed:
+            _pip_install(log)
+        save_state(**old)
+    try:
+        r = _git("checkout", "--quiet", "--detach", target.tag)
+        if r.returncode:
+            save_state(**old)
+            return f"git checkout {target.tag} failed: {r.stderr.strip()[:300]}"
+        ok = _requirements("HEAD") == req_before and _imports_ok()
+        if not ok:                          # new requirements, or packages an interrupted update left half done
+            log("Installing the Python requirements")
+            installed = True
+            ok = _pip_install(log) and _imports_ok()
+    except BaseException:                   # Ctrl+C too
+        log(f"interrupted: going back to {before_ver}")
+        back()
+        raise
     if not ok:
         log(f"{target} did not install cleanly: going back to {before_ver}")
-        _git("checkout", "--quiet", "--detach", before_ref)
-        if req_after != req_before:
-            _pip_install(log)
+        back()
         return f"switching to {target} failed; still on {before_ver}"
-    save_state(version=str(target), previous=before_ver, previous_ref=before_ref)
+    save_state(version=str(target))
     return None
 
 

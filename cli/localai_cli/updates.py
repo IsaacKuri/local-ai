@@ -10,6 +10,8 @@ State: ~/.local/share/ik-local-ai/engines/<id>/state.json
 """
 from __future__ import annotations
 
+import contextlib
+import http.client
 import json
 import os
 import re
@@ -104,19 +106,24 @@ def fetch_releases(eng: Engine, force: bool = False) -> list[Release]:
     try:
         with urllib.request.urlopen(req, timeout=20) as r:
             data = json.load(r)
+        if not isinstance(data, list):
+            raise ValueError("not a list of releases")
     except urllib.error.HTTPError as exc:
         if exc.code == 403:
             raise RuntimeError("GitHub rate limit reached (60/hour without login); try again later") from exc
         raise RuntimeError(f"GitHub API: HTTP {exc.code}") from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise RuntimeError(f"cannot reach GitHub: {exc}") from exc
+    except (ValueError, http.client.HTTPException) as exc:      # cut off, or a login page of the network
+        raise RuntimeError(f"GitHub's answer can't be read: {type(exc).__name__}") from exc
     rels = [Release(tag=x["tag_name"], name=x.get("name") or x["tag_name"], date=(x.get("published_at") or "")[:10],
                     prerelease=bool(x.get("prerelease")), body=(x.get("body") or "").strip(), url=x.get("html_url", ""))
             for x in data if not x.get("draft")]
     if not eng.prereleases:
         rels = [r for r in rels if not r.prerelease]
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_text(json.dumps([asdict(r) for r in rels]))
+    with contextlib.suppress(OSError):                  # no cache on a full disk
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps([asdict(r) for r in rels]))
     return rels
 
 

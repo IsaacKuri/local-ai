@@ -7,6 +7,7 @@ import json
 import re
 import secrets
 import time
+from urllib.parse import unquote
 
 from . import replies, toolemu
 from .api_common import ReplyGuard, oai_error, run
@@ -39,7 +40,7 @@ async def handle(router, req: Request, writer) -> bool:
         router.reply(req, writer, 200, {"object": "list", "data": [e.card(router.state_of(e), router.efforts(e))
                                                                    for e in await router.catalog()]})
     elif get and path.startswith(("/v1/models/", "/models/")):
-        mid = path.split("/models/", 1)[1]
+        mid = unquote(path.split("/models/", 1)[1])
         if e := router.find(mid, await router.catalog()):
             router.reply(req, writer, 200, e.card(router.state_of(e), router.efforts(e)))
         else:
@@ -287,6 +288,10 @@ async def forward(router, req: Request, writer, target: str, body: bytes, model_
                 if b"\n" not in buf:
                     continue
                 done, buf = buf.rsplit(b"\n", 1)
+                failed = [ln for ln in done.split(b"\n") if ln[5:].lstrip().startswith(b'{"error"')]
+                if failed and (why := guard.error(500, b"".join(failed))):
+                    await broken(guard.sick(why))
+                    return
                 lines = [_sse_line(ln, model_name) for ln in done.split(b"\n")]
                 if why := guard.feed([t for _, ts, _ in lines for t in ts], max(n for _, _, n in lines)):
                     await broken(guard.sick(why))
@@ -302,6 +307,9 @@ async def forward(router, req: Request, writer, target: str, body: bytes, model_
             writer.write(_sse_line(buf, model_name or "")[0])
         if why := guard.finish():         # a short reply, already sent: only the engine can be fixed
             guard.sick(why)
+    except asyncio.CancelledError:
+        ended("the client closed the connection")
+        raise
     except Stalled as exc:
         await broken(guard.sick(str(exc)), 504)
     except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, ConnectionError):

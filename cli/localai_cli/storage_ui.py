@@ -18,6 +18,7 @@ from textual.widgets import DataTable, Static
 from . import activity, diskspace
 from . import models as mdl
 from . import modelsetup as ms
+from .background import background
 from .screens import ConfirmScreen
 from .views import View
 from .storage import StorageItem, collect, delete_other, human
@@ -80,7 +81,7 @@ class StorageMixin:
 
     storage_show_all = False
     storage = None                         # storage.collect's report, None = scan again
-    _storage_busy = False
+    _storage_busy = _storage_again = False
 
     def _storage_init(self) -> None:
         self.storage_marked: set[str] = set()
@@ -92,7 +93,10 @@ class StorageMixin:
     def refresh_storage(self, force: bool = False) -> None:
         # a scan older than RESCAN_S is redone when the view opens: files may have changed outside the UI
         stale = time.time() - self._storage_at > RESCAN_S
-        if self._storage_busy or (self.storage is not None and not force and not stale):
+        if self._storage_busy:
+            self._storage_again |= force or self.storage is None        # files changed while it scans
+            return
+        if self.storage is not None and not force and not stale:
             return
         self._storage_busy = True
         scr = self.main_screen
@@ -100,7 +104,7 @@ class StorageMixin:
             scr.query_one("#storage-summary", Static).update(Text("Scanning model folders…", style="yellow"))
         self._scan_storage()
 
-    @work(thread=True, exclusive=True, group="storage")
+    @background
     def _scan_storage(self) -> None:
         try:
             rep = collect(self.ctx)
@@ -114,6 +118,10 @@ class StorageMixin:
         return sorted(rows, key=lambda i: (KIND_ORDER[i.kind], -(i.size or 0), i.label))
 
     def _show_storage(self, rep) -> None:
+        if self._storage_again:
+            self._storage_again = False
+            self.refresh_storage(force=True)
+            return
         self.storage = rep
         self._storage_at = time.time()
         scr = self.main_screen
@@ -302,7 +310,7 @@ class StorageMixin:
         return out
 
     # ------------------------------------------------- WSL's disk file --
-    @work(thread=True, exclusive=True, group="wsl-disk")
+    @background
     def check_wsl_disk(self) -> None:
         """Tell the user when WSL's disk file holds much more than it needs; again only when it grew further."""
         d = diskspace.wsl_disk()
@@ -361,10 +369,9 @@ class StorageMixin:
         self._confirm_delete(sel)
 
     def _confirm_delete(self, sel: list[StorageItem]) -> None:
-        running = self._running_model()
-        busy = [i for i in sel if i.model and i.model.id == running]
-        if busy:
-            self.notify(f"{busy[0].label} is in use by the running server; stop it first", severity="error")
+        def blocked() -> bool:
+            return any(i.eng and i.model and self.in_use(i.eng, i.model) for i in sel)
+        if blocked():
             return
         total = sum(i.size or 0 for i in sel)
         body = Text()
@@ -382,7 +389,7 @@ class StorageMixin:
                     "models can be downloaded again from here (a shows them).", style="dim")
         title = f"Delete {sel[0].label}?" if len(sel) == 1 else f"Delete {len(sel)} items?"
         self.push_screen(ConfirmScreen(title, body, [("cancel", "Cancel", "bold"), ("delete", "Delete", "red")]),
-                         lambda r: r == "delete" and self._delete_items(sel))
+                         lambda r: r == "delete" and not blocked() and self._delete_items(sel))
 
     @work(thread=True, group="models")
     def _delete_items(self, sel: list[StorageItem]) -> None:

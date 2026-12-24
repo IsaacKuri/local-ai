@@ -18,6 +18,7 @@ from . import catalog as cat
 from . import models as mdl
 from . import modelsetup as ms
 from . import recommend as rec
+from .background import background
 from .diskspace import free_bytes
 from .config import Engine
 from .screens import ConfirmScreen, InputScreen, ParamScreen, PickScreen
@@ -207,7 +208,7 @@ class SetupMixin:
         self.notify(f"Reading {e.name}'s models…", timeout=3)
         self._setup_load_candidates(e)
 
-    @work(thread=True, group="setup")
+    @background
     def _setup_load_candidates(self, e: Engine) -> None:
         try:
             cands = ms.candidates(self.ctx, e)
@@ -273,7 +274,7 @@ class SetupMixin:
                                      placeholder="model name or owner/name"),
                          lambda q: q and self._setup_search(e, q))
 
-    @work(thread=True, group="setup")
+    @background
     def _setup_search(self, e: Engine, query: str) -> None:
         if repo := hf.repo_id(query):
             self._setup_open_repo(e, repo)
@@ -300,7 +301,7 @@ class SetupMixin:
         self.push_screen(PickScreen(f"Hugging Face: {query}", items, detail),
                          lambda rid: rid and self._setup_open_repo(e, rid))
 
-    @work(thread=True, group="setup")
+    @background
     def _setup_open_repo(self, e: Engine, repo_id: str, revision: str = "main") -> None:
         self._on_ui(self.notify, f"Reading {repo_id} (file list and headers)…", timeout=4)
         try:
@@ -346,7 +347,7 @@ class SetupMixin:
         self.push_screen(PickScreen(f"{c.name} — option: {g.label}", items, detail,
                                     start=g.default().id), picked)
 
-    @work(thread=True, group="setup")
+    @background
     def _setup_check(self, e: Engine, c: ms.Candidate, picks: dict[str, str]) -> None:
         try:
             c2, chk = ms.check_sources(c, picks, eng=e)
@@ -467,9 +468,7 @@ class SetupMixin:
         elif r in ("download", "verify"):
             self._model_action(e, m, r)
         elif r == "remove":
-            st = self.manager.state
-            if st.preset and st.preset.model == m.id and st.phase in ("starting", "ready", "unloaded"):
-                self.notify(f"{m.name} is in use by the running server; stop it first", severity="error")
+            if self.in_use(e, m):
                 return
             users = [p.id for prof in e.profiles for p in prof.presets if p.model == m.id]
             size = mdl.status(m, self.ctx.cfg.models_dir).size
@@ -480,7 +479,7 @@ class SetupMixin:
             choices = ([("files", f"Remove and delete its files ({mdl.fmt_size(size)})", "bold red")] if size else []) + \
                 [("go", "Remove" + (", keep the files" if size else ""), "red"), ("cancel", "Cancel", "bold")]
             self.push_screen(ConfirmScreen(f"Remove {m.name}?", body, choices, default=len(choices) - 1),
-                             lambda x: x in ("go", "files") and self._setup_remove(e, m, x == "files"))
+                             lambda x: x in ("go", "files") and not self.in_use(e, m) and self._setup_remove(e, m, x == "files"))
 
     @work(thread=True, group="setup")
     def _setup_remove(self, e: Engine, m, files: bool = False) -> None:
@@ -550,7 +549,7 @@ class SetupMixin:
                     + (f", merged presets {', '.join(res.merged_presets)}" if res.merged_presets else "")
                     + f". Previous settings: {res.backup}", timeout=15)
 
-    @work(thread=True, group="setup")
+    @background
     def _setup_refresh_catalogs(self) -> None:
         done = []
         for e in list(self.ctx.engines.values()):

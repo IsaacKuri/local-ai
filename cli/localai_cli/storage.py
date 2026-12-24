@@ -2,6 +2,7 @@
 models folder that no manifest claims (leftovers, other tools' downloads)."""
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import subprocess
@@ -118,6 +119,8 @@ def collect(ctx: Context) -> StorageReport:
                 except OSError:
                     continue
                 claimed.add(f)
+                with contextlib.suppress(ValueError):      # through a link: the real file is in use too
+                    claimed.add(md / f.resolve().relative_to(md.resolve()))
                 rel.append((str(f.relative_to(md)) if md in f.parents else str(f), sz))
                 rp = f.resolve()
                 if rp not in seen:

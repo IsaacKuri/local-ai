@@ -93,6 +93,8 @@ class KeyStore:
                 raise ValueError(f"a key named '{name}' exists; revoke it first or pick another name")
             if value and len(value) < MIN_CUSTOM:
                 raise ValueError(f"a key you choose must have at least {MIN_CUSTOM} characters")
+            if not value.isascii() or any(c.isspace() for c in value):
+                raise ValueError("a key you choose can only have plain letters, digits and symbols, without spaces")
             secret = value or generate()
             if any(hmac.compare_digest(k.sha256, _hash(secret)) for k in self.keys):
                 raise ValueError("that key is already in use")

@@ -22,6 +22,7 @@ from textual.widgets import ContentSwitcher, Footer, Header, Label, ListItem, Li
 
 from . import activity, enginelog
 from . import models as mdl
+from .background import UIClosed
 from .bench_ui import BenchMixin
 from .config import REPO_ROOT, SUPPORTED, Context, Engine, Preset
 from .dashboard_ui import PHASE_STYLE, DashboardView, fmt_uptime
@@ -307,7 +308,13 @@ class LocalAIApp(ProfilesMixin, RecommendMixin, SetupMixin, DownloadsMixin, Stor
         """Run fn on the UI thread from any thread. call_from_thread raises when already on it."""
         if threading.get_ident() == self._ui_thread:
             return fn(*args, **kwargs)
+        if self._loop is None or self._loop.is_closed():
+            raise UIClosed("the UI is closed")
         return self.call_from_thread(fn, *args, **kwargs)
+
+    def notify(self, message: str, *, markup: bool = False, **kwargs) -> None:
+        """Plain text: names and error messages may hold [brackets], which Textual would read as markup."""
+        super().notify(message, markup=markup, **kwargs)
 
     def _job_changed(self, job) -> None:
         self.rebuild_menus()
@@ -352,7 +359,7 @@ class LocalAIApp(ProfilesMixin, RecommendMixin, SetupMixin, DownloadsMixin, Stor
             if eng.scaffold:
                 continue
             lf = self.manager.engine_paths(eng).get("LOG_FILE") or str(eng.log_dir / "server.log")
-            if self.manager.state.engine is eng:
+            if self.manager.serves(eng):
                 start = len(sources) + 1                # its server log (the live view)
             sources.append((f"{eng.name} engine log (history: server, builds, downloads)", eng.log_dir / enginelog.NAME))
             sources.append((f"{eng.name} server", Path(lf)))
@@ -396,8 +403,9 @@ class LocalAIApp(ProfilesMixin, RecommendMixin, SetupMixin, DownloadsMixin, Stor
             return f"model not downloaded: {m.name} (Enter on the profile → Download)"
         return None
 
-    def start_selected(self) -> None:
-        p = self.selected
+    def start_selected(self, preset: Preset | None = None) -> None:
+        """Start the selected profile, or `preset` without selecting it."""
+        p = preset or self.selected
         if not p:
             self.notify("Select a preset first", severity="warning")
             return
@@ -438,7 +446,8 @@ class LocalAIApp(ProfilesMixin, RecommendMixin, SetupMixin, DownloadsMixin, Stor
             if err:
                 self.notify(err, severity="error", timeout=8)
             else:
-                self._remember(self.selected)
+                if preset is None:
+                    self._remember(self.selected)
                 self.stats.reset_rates()
                 self.notify(f"Starting {p.name} — bound to this window; quitting stops it.")
             self.tick()
@@ -466,10 +475,7 @@ class LocalAIApp(ProfilesMixin, RecommendMixin, SetupMixin, DownloadsMixin, Stor
 
     def stop_then_start(self, p: Preset | None) -> None:
         """Load a model again: the running one, which may not be the selected one."""
-        def go() -> None:
-            self.selected = p or self.selected
-            self.start_selected()
-        self._stop_then(go)
+        self._stop_then(lambda: self.start_selected(p))
 
     def stop_server(self) -> None:
         if self.manager.state.phase in ("stopped", "crashed"):
