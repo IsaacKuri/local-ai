@@ -160,7 +160,7 @@ Order: `0.2.0-beta.1 < 0.2.0-beta.2 < 0.2.0-rc.1 < 0.2.0`. Tags are `v<version>`
   tag (`git push origin main v<version>`) publishes the GitHub release via
   `.github/workflows/release.yml`; beta and rc are pre-releases. Ask before pushing.
 - **Updates and rollbacks** of the CLI go through `selfupdate.py` (`--update`,
-  `--rollback`, Engines → versions): changelog first, explicit Accept, automatic
+  `--rollback`, Engine settings → *Version*): changelog first, explicit Accept, automatic
   restore of the previous version if the switch fails. Never switch a development
   clone (a clone on a branch).
 - **Compatibility:** code reads the config, settings and state files of older
@@ -298,7 +298,8 @@ The provider (port 18740) speaks four dialects to clients and one to engines:
   18743. Use test ports 28740–28743 (`IK_PROVIDER_PORT=28740 PORT=28742`) after
   checking they are free, and stop everything you started.
 - **Before reporting done:**
-  - Python is pyflakes-clean and the shell scripts pass `bash -n`;
+  - `./tests/run.sh` passes, and `tests/gpu/run.sh` for changes to the UI, engines
+    or model setup;
   - `ik-local-ai-cli --list engines|presets|provider` loads without warnings;
   - provider changes passed the review suite (OpenAI, Ollama and LM Studio
     sections) against a real model for each affected engine.

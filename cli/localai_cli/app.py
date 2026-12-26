@@ -39,9 +39,11 @@ from .server import ServerManager, port_pid
 from .recommend_ui import RecommendMixin
 from .stats import StatsCollector
 from .downloads_ui import DownloadsMixin
+from .memory_ui import MemoryMixin
 from .network_ui import NetworkMixin
 from .setup_ui import SetupMixin
 from .storage_ui import StorageMixin, StorageView
+from .colors import HIGHLIGHT, ReadableColors
 from .views import CSS as VIEW_CSS
 from .views import View
 
@@ -60,6 +62,7 @@ class MainScreen(Screen):
     NAV = [("", "RUN", None), ("dashboard", "Dashboard", lambda app: DashboardView(id="dashboard")),
            ("output", "Live output", lambda app: OutputView()), ("server", "Model profiles", ProfilesMixin.profiles_view),
            ("", "MODELS", None), ("recommend", "Recommended", RecommendMixin.recommend_view),
+           ("memory", "Memory map", MemoryMixin.memory_view),
            ("setup", "Model setup", SetupMixin.setup_view), ("downloads", "Downloads", DownloadsMixin.downloads_view),
            ("storage", "Models & storage", lambda app: StorageView(id="storage")),
            ("", "SETTINGS", None), ("engines", "Engine settings", EnginesMixin.engines_view),
@@ -127,7 +130,7 @@ class MainScreen(Screen):
         self.view.rescan()
 
 
-class LocalAIApp(ProfilesMixin, RecommendMixin, SetupMixin, DownloadsMixin, StorageMixin, EnginesMixin, SafeguardsMixin,
+class LocalAIApp(ProfilesMixin, MemoryMixin, RecommendMixin, SetupMixin, DownloadsMixin, StorageMixin, EnginesMixin, SafeguardsMixin,
                  NetworkMixin, BenchMixin, App):
     TITLE = "ik-local-ai-cli"
     CSS = """
@@ -141,6 +144,7 @@ class LocalAIApp(ProfilesMixin, RecommendMixin, SetupMixin, DownloadsMixin, Stor
     BINDINGS = [Binding("ctrl+c", "quit_app", "Quit", show=False, priority=True)]
 
     def __init__(self, args=None) -> None:
+        self._readable = ReadableColors()
         super().__init__()
         self.args = args
         self.repo_root = REPO_ROOT
@@ -356,6 +360,14 @@ class LocalAIApp(ProfilesMixin, RecommendMixin, SetupMixin, DownloadsMixin, Stor
         if (scr := self.main_screen) and scr.view and scr.view.id in ("storage", "recommend"):
             scr.view.rescan()
         self.tick()
+
+    # -------------------------------------------------------------- colours --
+    def get_line_filters(self) -> list:
+        return [*super().get_line_filters(), self._readable]
+
+    def get_css_variables(self) -> dict[str, str]:
+        dark = {"block-cursor-background": HIGHLIGHT, "block-cursor-foreground": "#ffffff"} if self.current_theme.dark else {}
+        return {**super().get_css_variables(), **dark}
 
     # ------------------------------------------------------------- actions --
     def action_open_logs(self) -> None:

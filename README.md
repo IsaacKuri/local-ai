@@ -8,6 +8,8 @@ terminal UI, with a headless mode for scripts and services. It:
 - serves them to your apps through the OpenAI, Anthropic, Ollama and LM Studio APIs;
 - measures them: speed, memory use, and a benchmark with a leaderboard.
 
+[![The dashboard: graphs of tokens per second, prompt processing, memory and GPU use while Qwen4 answers three chats](docs/images/dashboard.png)](docs/images/dashboard.png)
+
 > **Made with AI.** The code, presets and documentation were written with an AI coding assistant,
 > working with the repository owner, who made the decisions. Benchmark numbers were measured on the
 > owner's machine. Review the scripts before you run them, especially the ones that call `sudo` or
@@ -45,6 +47,18 @@ ik-local-ai-cli --headless --preset xe-agents    # serve one profile
 ik-local-ai-cli --list presets                   # profiles for your GPU
 ./install.sh service install                     # run the provider in the background
 ```
+
+## A look at the UI
+
+You move with the arrow keys and Enter. Click a picture to enlarge it.
+
+| **Recommended:** which models fit your GPU | **Model profiles:** pick one and start it |
+|---|---|
+| [![Recommended: models grouped by engine, with what they are good for](docs/images/recommended.png)](docs/images/recommended.png) | [![Model profiles: the list of profiles and the details of the selected one](docs/images/model-profiles.png)](docs/images/model-profiles.png) |
+| **Memory map:** where a model's memory goes | **Live output:** replies as they are written |
+| [![Memory map: parts of the model in VRAM and host RAM, by context length](docs/images/memory-map.png)](docs/images/memory-map.png) | [![Live output: the list of replies and the text of the newest one](docs/images/live-output.png)](docs/images/live-output.png) |
+
+All views are explained in [cli/README.md](cli/README.md#views).
 
 ## Documentation
 

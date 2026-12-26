@@ -274,23 +274,24 @@ def render(mm: MemoryMap, width: int = 72) -> Text:
             t.append(f"{KINDS[p.kind][0]:<21}{p.gib:6.2f} GiB\n")
     if mm.layers:
         t.append("\nLayers  ", style="bold")
-        t.append("■ VRAM", style=KINDS["layers"][1]).append("  ")
-        t.append("■ part in host RAM", style="#d9a441").append("  ")
-        t.append("■ mostly in host RAM\n", style="#b5533c")
+        colours = [(KINDS["layers"][1], "VRAM"), ("#d9a441", "part in host RAM"), ("#b5533c", "mostly in host RAM")]
+        kinds = [0 if s > 0.995 else 1 if s >= 0.5 else 2 for s in (x.vram_gib / x.gib if x.gib else 1 for x in mm.layers)]
+        for k in sorted(set(kinds)):
+            t.append(f"■ {colours[k][1]}  ", style=colours[k][0])
+        t.append("\n")
         per = max(10, (width - 6) // 20 * 10)                        # two characters each, a round number per line
         for at in range(0, len(mm.layers), per):
             t.append(f"{mm.layers[at].index:>4}  ", style="dim")
-            for x in mm.layers[at:at + per]:
-                share = x.vram_gib / x.gib if x.gib else 1
-                t.append("■ ", style=KINDS["layers"][1] if share > 0.995 else "#d9a441" if share >= 0.5 else "#b5533c")
+            for k in kinds[at:at + per]:
+                t.append("■ ", style=colours[k][0])
             t.append("\n")
         each = [x.gib for x in mm.layers]
         t.append(f"      {len(each)} layers, {min(each):.2f} to {max(each):.2f} GiB each\n", style="dim")
     if mm.contexts:
-        t.append("\nContext   KV cache  VRAM in total\n", style="bold")
+        t.append("\nContext  Cache  VRAM in total (GiB)\n", style="bold")
         for c in mm.contexts:
             icon, style = {"yes": ("✔ fits", "green"), "tight": ("◐ over the plan", "yellow"), "no": ("✖ too big", "red")}[c.fits]
-            t.append(f"{'▸' if c.context == mm.context else ' '} {ctx_label(c.context):>5}  {c.kv_gib:6.2f} GiB  {c.vram_gib:6.1f} GiB  ",
+            t.append(f"{'▸' if c.context == mm.context else ' '} {ctx_label(c.context):>5} {c.kv_gib:6.2f} {c.vram_gib:6.1f}  ",
                      style="bold" if c.context == mm.context else "")
             t.append(icon, style=style).append("  measured\n" if c.measured else "\n", style="dim")
     for n in mm.notes:

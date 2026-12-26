@@ -236,3 +236,66 @@ def test_memory_map_screen(ctx, install):
             await until(lambda: isinstance(app.screen, MainScreen))
             app.exit()
     asyncio.run(go())
+
+
+def test_memory_map_view(ctx, install):
+    """In the menu: the map of the highlighted profile, narrow enough for 120 columns; Enter opens the other lengths."""
+    install("v1", test=False)
+    from localai_cli.app import LocalAIApp, MainScreen
+    from localai_cli.screens import SideScreen
+
+    async def go():
+        app = LocalAIApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            async def until(cond):
+                t0 = time.time()
+                while not cond():
+                    assert time.time() - t0 < 20
+                    await pilot.pause(0.1)
+            await until(lambda: isinstance(app.screen, MainScreen) and app.engine_info.get("fake"))
+            app.screen.show_view("memory")
+            pane = app.screen.query_one("#memory-detail")
+            await until(lambda: "VRAM in total" in str(pane.render()))
+            before = str(pane.render())
+            table = before[before.index("VRAM in total"):].split("\n\n")[0]
+            assert max(len(x) for x in table.splitlines()) <= pane.size.width
+            await pilot.press("down")
+            await until(lambda: "VRAM in total" in str(pane.render()) and str(pane.render()) != before)
+            await pilot.press("enter")
+            await until(lambda: isinstance(app.screen, SideScreen))
+            app.exit()
+    asyncio.run(go())
+
+
+def test_colours_are_readable(ctx):
+    """Named colours on the highlighted row of a list, focused or not: contrast of at least 4.5 (WCAG AA)."""
+    from rich.text import Text
+    from textual.color import Color
+    from localai_cli.app import LocalAIApp, MainScreen
+    from localai_cli.screens import PickScreen
+    names = ("green", "red", "yellow", "cyan", "magenta")
+
+    def contrast(*colours):
+        light = [sum(w * (v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4) for w, v in zip((0.2126, 0.7152, 0.0722), c.normalized))
+                 for c in colours]
+        return (max(light) + 0.05) / (min(light) + 0.05)
+
+    async def go():
+        app = LocalAIApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            while not isinstance(app.screen, MainScreen):
+                await pilot.pause(0.1)
+            app.push_screen(PickScreen("t", [(n, Text(f"text-{n}", style=f"bold {n}"), False) for n in names]))
+            while not app.screen.query("#pick-list"):
+                await pilot.pause(0.1)
+            lst = app.screen.query_one("#pick-list")
+            for focus in (True, False):
+                lst.focus() if focus else app.screen.set_focus(None)
+                for i, n in enumerate(names):
+                    lst.highlighted = i
+                    await pilot.pause(0.1)
+                    seg = next(s for y in range(lst.size.height) for s in lst.render_lines(lst.size.region)[y] if s.text.strip() == f"text-{n}")
+                    fg, bg = (Color(*c.get_truecolor()) for c in (seg.style.color, seg.style.bgcolor))
+                    assert contrast(fg, bg) >= 4.5, (n, focus, fg, bg)
+            app.exit()
+    asyncio.run(go())

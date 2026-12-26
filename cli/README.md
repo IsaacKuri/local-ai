@@ -124,7 +124,7 @@ its menu:
 - *Start*, *Restart* or *Download the model*; *Select* chooses it without starting.
 - *Customize…* changes common settings with a live memory estimate. *Edit as text…* opens the whole
   profile in `$EDITOR`. *Copy to a new profile…* leaves the original as it is.
-- [*Memory map*](#memory-map) shows where the model's memory goes.
+- *Memory map* opens the profile's [memory map](#memory-map).
 - *Safeguards for this model…* sets its own limits.
 - *Back to the curated profile…* or *Delete this profile…* undoes your changes.
 
@@ -133,6 +133,9 @@ Tags say where a profile comes from: *customized* (a curated one you changed), *
 ### Models
 
 **Recommended** shows what fits this machine: [below](#recommended).
+
+**Memory map** shows where the model of each profile goes: VRAM, host RAM or only the disk. **Enter** shows the
+same for other context lengths. More: [below](#memory-map).
 
 **Model setup** guides you through adding a model: engine, model, quantization with its fit, options such
 as images or a drafter, download, settings. The result is a profile for your card. Details and the same
@@ -272,8 +275,10 @@ active weights once, so the slowest place they are in sets the limit:
 
 ### Memory map
 
-Model profiles → a profile → *Memory map*, the *Memory* tab of the benchmark page, or
+The *Memory map* view, the *Memory* tab of the benchmark page, or
 `ik-local-ai-cli profile memory ID [--context N] [--json]` show where a model's memory goes:
+
+![Memory map: parts of the model in VRAM and host RAM, by context length](../docs/images/memory-map.png)
 
 - **By place:** VRAM, host RAM and *on disk only* (in the files but not loaded, such as images when they are off).
 - **By part:** layers, experts, word tables, images, drafter, lookup tables, context (KV cache) and working memory.

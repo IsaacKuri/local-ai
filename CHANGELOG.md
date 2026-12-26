@@ -18,7 +18,7 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 ## [Unreleased]
 
 ### Added
-- **Memory map.** Model Profiles → a profile → *Memory map* shows which layers and parts of a model are in VRAM, in host
+- **Memory map.** A new view in the menu shows which layers and parts of a model are in VRAM, in host
   RAM or only on disk, and what other context lengths need. Also on the benchmark page and as
   `profile memory ID [--context N]`.
 - **Benchmark scores and leaderboard.** Two scores from 0 to 100 combine accuracy and time: *Single* (one question, one
@@ -39,6 +39,7 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 - PgUp and PgDn in a dialog with a long text (release notes, deletes) moved the choice below it instead of the text.
 - Installing, switching or uninstalling an engine tried for ever to stop a server that couldn't be stopped.
 - `engine.sh start` of xe-serve lost a changed `WDDM_CHUNK_MB` when tmux was already running.
+- Green and red text was nearly invisible on the highlighted row of every list.
 - Muse Glimmer repositories no longer show a warning that they may not run.
 
 ### Changed
