@@ -5,6 +5,15 @@ Every inference engine is a self-contained module in `engines/<id>/`. The CLI
 engine-specific logic, so adding or restructuring an engine means editing only
 its folder.
 
+- [Adding an engine](#adding-an-engine)
+- [`engine.toml`](#enginetoml)
+- [Dependencies](#depstoml--helpersdepssh)
+- [The helper: `engine.sh`](#helpersenginesh-contract)
+- [Patches](#patches)
+- [GPU profiles](#gpu-profiles)
+- [Model manifests](#model-manifests) and [their safeguards](#safeguards-in-a-model-manifest)
+- [Guided model setup](#guided-model-setup-setup): [catalog](#model-catalog), [repositories](#repositories)
+
 ```
 engines/<id>/
 ├── engine.toml                 metadata, GitHub source, GPU support matrix
@@ -16,9 +25,17 @@ engines/<id>/
 │   ├── _default.toml           curated presets (shipped; replaced on updates)
 │   └── _custom.toml            older home of the user's presets (still read; new ones go to ~/.config/ik-local-ai/profiles/)
 ├── models/<model-id>.toml      model manifests (weights live in the user's models folder)
-├── patches/*.patch              source patches listed in engine.toml (optional)
+├── patches/*.patch             source patches listed in engine.toml (optional)
 └── logs/                       engine.log (history, rotated), server.log, install.log, models.log (git-ignored)
 ```
+
+## Adding an engine
+
+1. Copy an existing module and set `scaffold = true` until it runs.
+2. Fill in `engine.toml` (the support matrix is the important part) and `deps.toml`.
+3. Implement `helpers/engine.sh` per [its contract](#helpersenginesh-contract).
+4. Add a manifest under `models/` and a profile under `gpu-profiles/<card>/` (the card needs a header in `gpu-db/cards/`).
+5. Check it with `ik-local-ai-cli --list engines` and `--list presets`, then install it from the UI.
 
 ## `engine.toml`
 
@@ -35,7 +52,7 @@ engines/<id>/
 | `[provider] context_env`, `context_default`, `slots_env` | How presets show up in the model provider's `/v1/models`: the env var holding the per-request context length (fallback `context_default`) and the parallel slot count. |
 | `[provider] features` | What the engine's HTTP server does, as verified through the provider: `chat`, `completions`, `responses`, `messages`, `count_tokens`, `tokenize`, `tools`, `json_schema`, `json_object`, `logprobs`, `reasoning`, `min_p`, `repeat_penalty`, `embeddings`, `rerank`. Endpoints and capabilities the engine lacks are refused or not advertised. |
 | `[provider] served_model` | `true` when the engine answers only to its own model name (Strata): the provider reads it from the engine's `/v1/models` and rewrites `model` before forwarding. |
-| `[provider] reasoning_efforts`, `live_caps`, `live_efforts` | The `reasoning_effort` values the engine accepts (low → high, plus its "off" word). `live_caps` is a GET path whose JSON has the live list at the dotted key `live_efforts`, read once a model is loaded. Requests are mapped onto these levels. |
+| `[provider] reasoning_efforts`, `live_caps`, `live_efforts` | The `reasoning_effort` values the engine accepts (low → high, plus its "off" word). `live_caps` is a GET path whose JSON has the live list at the dotted key `live_efforts`, read once a model is loaded. Requests are mapped onto these levels. `live_default` is the dotted key of the model's default effort. |
 | `[provider] broken_errors` | Texts in the engine's error replies that mean the loaded model is damaged; the provider then restarts the engine. |
 | `[build] isolated` | `true`: every version is built in its own folder (a new, empty `ENGINE_SRC`) in a sandbox and load-tested before it becomes active. `install` may then only write to `ENGINE_SRC`. |
 | `[build] disk_gib`, `activate` | Free disk space a build needs; `activate = true` calls the helper's `activate` after a switch, for things outside `ENGINE_SRC`. |
@@ -196,9 +213,14 @@ uses        = ["agents", "coding", "parallel"]   # agents coding chat reasoning 
   several cards of the same memory; each listed card needs its header in `gpu-db/cards/`. The NVIDIA
   and AMD profiles are classes (12/16/24/32 GB) and their presets are *estimates*: no `vram_gib` or
   speeds until measured ([TESTING-GPUS.md](TESTING-GPUS.md)).
-- **Your presets:** `~/.config/ik-local-ai/profiles/<engine>/<card>.toml`, same format (`[profile]` optional). A preset with the same `id` replaces the default; a new `id` adds a preset. They also work for cards with no curated profile (the card header can then live in `~/.config/ik-local-ai/cards/`). The older `gpu-profiles/<card>/_custom.toml` is still read.
-- **Editing:** the guided model setup writes presets there (Model setup view, `ik-local-ai-cli model preset`); Model profiles → a profile → *Customize…* or *Edit as text…* changes one (`ik-local-ai-cli profile set`).
-- **Curated profiles:** these are meant to move to their own repository; only the `_default.toml` files would come from there.
+- **Your presets:** `~/.config/ik-local-ai/profiles/<engine>/<card>.toml`, same format (`[profile]` optional).
+  - A preset with the same `id` replaces the default; a new `id` adds one.
+  - They also work for cards without a curated profile. The card header can then be in `~/.config/ik-local-ai/cards/`.
+  - The older `gpu-profiles/<card>/_custom.toml` is still read.
+- **Editing:** the guided model setup writes presets there (Model setup view, `ik-local-ai-cli model preset`);
+  Model profiles → a profile → *Customize…* or *Edit as text…* changes one (`ik-local-ai-cli profile set`).
+- **Curated profiles:** these are meant to move to their own repository; only the `_default.toml` files would
+  come from there.
 - **New profile:** start from `engines/_template.gpu-profile.toml`.
 
 ## Model manifests
@@ -287,15 +309,41 @@ repo     = "SergiioB/Qwen4-35B-A3B-XeBit4.9"
   `MMPROJ_FILE` (vision projector), downloaded with `method = "hf"`. Sampling then comes
   from the GGUF (`SAMPLING=model`); extra flags go in `EXTRA_ARGS`. Without `MODEL_FILE` the
   helper serves its Qwen4 model (engram table, MTP, Qwen sampling).
-- **`hf` download:** files come from Hugging Face. Downloads resume, and a file gets its name once its size and Hugging Face's LFS sha256 match (`<file>.<version>.part` until then). Verify checks them again.
-- **`helper` method:** for models that need post-processing (llama.cpp's engram table). List what they occupy in `paths = [...]`.
-- **Model provider:** `family` names the base model in `/v1/models` (ids like `qwen4-35b-a3b-128k-xebit4.3-int8-4slots`, the title as a slug; names are the preset titles, e.g. `Qwen4-35B-A3B · 128K · XeBit4.3+INT8 · 4 slots`); without it, the part of `name` before ` · ` is used. `vision` lists the files that make image input work (a vision tower, an `mmproj`); the model is advertised as `text+image` only when all of them exist and the preset doesn't set `VISION=0`.
-- **Per-model limits:** an engine runs several model families, and not every family gets every feature. `capabilities` says what *this model on this engine* does natively, `features_off` removes engine features, `thinking = "always"` marks a model whose reasoning can't be switched off, and `thinking = "off-by-default"` one that reasons only when asked (a preset with `REASONING = "on"` makes the provider ask). Presets turn vision and reasoning off with `VISION = "0"` / `REASONING = "off"` (both engines' helpers honour them). The provider advertises exactly that and refuses the rest with a 400 before loading anything.
-- **Tools for every model:** when `capabilities` lacks `tools` (Inkling-2 on xe-serve), the provider does tool calling itself through the prompt (`tool_mode` `prompt`, see `cli/README.md`). Set `tool_mode = "prompt"` to use that even on an engine with native tools, or `tool_mode = "off"` to refuse tools for a model.
+- **`hf` download:** files come from Hugging Face. Downloads resume, and a file gets its name once its size
+  and Hugging Face's LFS sha256 match (`<file>.<version>.part` until then). Verify checks them again.
+- **`helper` method:** for models that need post-processing (llama.cpp's engram table). List what they occupy
+  in `paths = [...]`.
+- **Names in the provider:** `family` is the base model in `/v1/models`. Without it, the part of `name` before ` · ` is
+  used. Ids are the preset title as a slug.
+- **Images:** `vision` lists the files that image input needs (a vision tower, an `mmproj`). The model is offered as
+  `text+image` only when all of them exist and the preset doesn't set `VISION=0`.
+- **What a model can do:** an engine runs several families, and not every family gets every feature.
+  - `capabilities`: what *this model on this engine* does natively.
+  - `features_off`: engine features it lacks.
+  - `thinking = "always"`: its reasoning can't be switched off. `"off-by-default"`: it reasons only when asked, which a
+    preset with `REASONING = "on"` makes the provider do.
+  - Presets turn images and reasoning off with `VISION = "0"` and `REASONING = "off"`.
+  - The provider advertises exactly this, and refuses the rest with a 400 before loading anything.
+- **Tools for every model:** when `capabilities` lacks `tools` (Inkling-2 on xe-serve), the provider calls tools
+  through the prompt (see [cli/README.md](../cli/README.md#how-requests-are-adapted)). `tool_mode = "prompt"` does that
+  even on an engine with native tools; `tool_mode = "off"` refuses tools.
 - **Model-specific engine settings** go in `[env]` too (e.g. Gemma-4's `MAX_ALLOC_MB`).
 - **Shared files:** manifests can share files. Deleting one keeps files that another downloaded manifest still uses.
+- **Models you add** with the guided setup are manifests in `~/.config/ik-local-ai/models/<engine>/<id>.toml`
+  (same format, `origin` user); an id that a curated manifest already uses is skipped with a warning.
 
-- **Models you add** with the guided setup are manifests in `~/.config/ik-local-ai/models/<engine>/<id>.toml` (same format, `origin` user); an id that a curated manifest already uses is skipped with a warning.
+### Safeguards in a model manifest
+
+A model that needs other limits than the rest can say so. Every key is optional. The user's own values for the model
+win over these, and these over the values for the engine and for all models (`cli/localai_cli/safeguards.py` has the table):
+
+```toml
+[safeguards]
+vram_free_gib = 2.0     # GiB, "auto" or 0 = off; ram_free_gib the same for host RAM
+enforce       = true    # refuse loads that leave less, unload when memory runs short; sustain_s = for how long
+stall_min     = 20      # longest pause inside a reply, 0 = off; first_min = longest wait for the first text
+selftest      = true    # test this model when it may be damaged (off by default); noise = unreadable or empty text
+```
 
 ## Guided model setup (`[setup]`)
 
@@ -329,9 +377,16 @@ affects = "context"       # context | slots | kv | offload: what the memory esti
 - **Engine `[fit] max_buffer_gib` / `max_buffer_note`:** the largest single GPU buffer the engine
   handles on this platform. The setup compares the model's embedding table (vocab × hidden × 2,
   from its metadata) and warns before the download, except for the architectures in `max_buffer_ok`.
-- **Engine `[fit] kv_bytes`:** bytes per KV element with the default KV type (q8_0 = 1.0625, bf16 = 2). The setup estimates `kv_kib_per_token` from the model's own metadata (GGUF header or `config.json`: full-attention layers, KV heads, head size; sliding-window, hybrid and shared-KV layers counted apart) [ref: gguf-spec].
-- **Engine `[fit] host_tensors` / `expert_host_env`:** for the memory map: a regular expression for the tensors the engine keeps in host RAM, and the env var that holds the GiB of experts moved there.
-- **Safe defaults:** the param defaults, the model's `[defaults]`, then the machine: the largest context that keeps the estimate within 88 % of VRAM (at most 128K), one request at a time, CPU offload only when the weights don't fit, features on when their files exist. The context is halved until the estimate fits.
+- **Engine `[fit] kv_bytes`:** bytes per KV element with the default KV type (q8_0 = 1.0625, bf16 = 2). The setup
+  estimates `kv_kib_per_token` from the model's own metadata (GGUF header or `config.json`) [ref: gguf-spec]. Sliding-window,
+  hybrid and shared-KV layers are counted apart.
+- **Engine `[fit] host_tensors` / `expert_host_env`:** for the memory map: a regular expression for the
+  tensors the engine keeps in host RAM, and the env var that holds the GiB of experts moved there.
+- **Safe defaults** come from the parameters, then the model's `[defaults]`, then the machine:
+  - the largest context that stays within 88 % of VRAM, at most 128K;
+  - one request at a time;
+  - CPU offload only when the weights don't fit;
+  - features on when their files exist.
 
 ### Model catalog
 
@@ -373,24 +428,3 @@ repository's name, so say what to do instead.
 
 An engine that makes a model from what was downloaded adds `convert = {"to": "<folder>", "note": "<what it takes>"}` to the
 entry and `"temporary": true` to the sources it doesn't need afterwards, and does the work in `engine.sh prepare`.
-
-## Adding an engine
-
-1. Copy an existing module and set `scaffold = true` until it runs.
-2. Fill in `engine.toml` (the support matrix is the important part) and `deps.toml`.
-3. Implement `helpers/engine.sh` per the contract above.
-4. Add a manifest under `models/` and a profile under `gpu-profiles/<card>/` (the card needs a header in `gpu-db/cards/`).
-5. Check it with `ik-local-ai-cli --list engines` and `--list presets`, then install it from the UI.
-
-## Safeguards in a model manifest
-
-A model that needs other limits than the rest can say so. Every key is optional. The user's own values for the model
-win over these, and these over the values for the engine and for all models (`cli/localai_cli/safeguards.py` has the table):
-
-```toml
-[safeguards]
-vram_free_gib = 2.0     # GiB, "auto" or 0 = off; ram_free_gib the same for host RAM
-enforce       = true    # refuse loads that leave less, unload when memory runs short; sustain_s = for how long
-stall_min     = 20      # longest pause inside a reply, 0 = off; first_min = longest wait for the first text
-selftest      = true    # test this model when it may be damaged (off by default); noise = unreadable or empty text
-```

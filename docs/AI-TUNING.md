@@ -6,6 +6,15 @@ an agent can do the whole loop without the terminal UI. Anything an agent tunes 
 preset marked **AI-tuned**, so people can always tell it apart from curated and hand-made
 presets.
 
+- [Rules for agents](#rules-for-agents)
+- [The whole loop at a glance](#the-whole-loop-at-a-glance)
+- [Step 1: engines](#step-1-engines)
+- [Step 2: models and presets](#step-2-models-and-presets)
+- [Step 3: tuning](#step-3-tuning)
+- [Step 4: saving the result](#step-4-saving-the-result-the-ai-tuned-identifier)
+- [Reporting to the user](#reporting-to-the-user)
+- [Exit codes](#exit-codes)
+
 Related guides: [MODEL-SETUP.md](MODEL-SETUP.md) (adding models in detail) and
 [ENGINE-LOGS.md](ENGINE-LOGS.md) (reading the logs when something fails).
 
@@ -40,7 +49,7 @@ ik-local-ai-cli engine install <engine> --json         # shows the plan + change
 ik-local-ai-cli engine install <engine> <tag> --yes --json
 
 # 2. A model and a preset
-ik-local-ai-cli model list <engine> --json             # or: model search / model files (GGUF engines)
+ik-local-ai-cli model list <engine> --json             # or: model search / model files (Hugging Face)
 ik-local-ai-cli model add <engine> <id> --download --json
 ik-local-ai-cli model preset <engine> <model-id> --json   # safe defaults for this card; prints the preset id
 
@@ -77,14 +86,14 @@ build stays, and the failure and its cause are in the engine log. Builds can tak
 See [MODEL-SETUP.md](MODEL-SETUP.md) for the details. In short:
 
 - `model list <engine>` shows what the engine can run, with the fit on this GPU
-  (`fits`, `partial`, `no`), memory and the largest context.
+  (`gpu`, `partial` or `none`), memory and the largest context.
 - `model add <engine> <id|REPO:QUANT> --download` adds it and downloads it. Downloads resume
   and are checked (size and sha256).
 - `model preset <engine> <model-id>` saves a preset with safe defaults for this card and prints
   its id. Start tuning from that preset.
 
-Presets that exist already are listed by `ik-local-ai-cli --list presets`. The origin column
-shows `default` (curated), `custom` (made by the user) or `ai-tuned`.
+Presets that exist already are listed by `ik-local-ai-cli --list presets`. The third column
+shows `curated`, `customized` (a curated one the user changed), `yours` (made by the user) or `ai-tuned`.
 
 ## Step 3: tuning
 
@@ -93,8 +102,8 @@ shows `default` (curated), `custom` (made by the user) or `ai-tuned`.
 `tune knobs <preset> --json` lists what can change for that preset: the setting id, its env
 var, current value, choices or range, and what it affects. `--set` takes either the id
 (`context=65536`) or the env var (`CTX=65536`). Env vars in CAPITALS that the list doesn't show
-(for example `EXTRA_ARGS`, `UBATCH`, `GGML_SYCL_*`) are passed to the engine unchecked: read
-the engine's README first.
+(for example `EXTRA_ARGS`, `UBATCH`, `GGML_SYCL_*`) are passed to the engine unchecked. They
+are explained in the settings at the top of `engines/<engine>/helpers/engine.sh`.
 
 Typical knobs and what they trade:
 
@@ -188,7 +197,7 @@ Each prompt starts with a random prefix, so the prompt cache never makes a run l
    clients). Don't tune a 128K preset if they never pass 16K.
 3. The KV cache type.
 4. Speculative decoding (MTP or a drafter) and its depth.
-5. Engine-specific env vars, one at a time, only after reading the engine's README.
+5. Engine-specific env vars, one at a time, only after reading what they do in the helper.
 6. Run the winner again with `--repeat 3` and, for long contexts, `--needle-tokens` near the
    context you set.
 

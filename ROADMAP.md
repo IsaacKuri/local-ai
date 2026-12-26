@@ -1,6 +1,13 @@
 # Roadmap
 
-Planned work that isn't started yet. When an item ships it moves to `CHANGELOG.md`.
+Planned work. When an item ships it moves to `CHANGELOG.md`.
+
+- [Engines to support next](#engines-to-support-next)
+- [Model database: candidates](#model-database-candidates)
+- [Hugging Face models: what is left](#hugging-face-models-what-is-left)
+- [Testing on other GPUs](#testing-on-other-gpus)
+- [Shared work (no GPU needed)](#shared-work-no-gpu-needed)
+
 Research as of 2026-12-16: versions and repos were checked then, and items marked
 *unverified* still need a check before work starts.
 
@@ -20,9 +27,10 @@ covers the use case).
 
 ## Model database: candidates
 
-To sort. GGUF unless noted; Q4 size from the quant repo; *tier* = smallest VRAM that fits at 32K.
-`xe` = a family xe-serve implements (Qwen3.8/3.5, Gemma-4, NemotronH 30B-A3B, Llama-3.x,
-DeepSeek-V4.1-Flash, Qwen4, Inkling-2), so an Intel-native preset is possible too.
+Not curated yet; any GGUF can already be added with [Model setup](docs/MODEL-SETUP.md). GGUF unless noted; Q4
+size from the quant repo; *tier* = smallest VRAM that fits at 32K. `xe` = a family xe-serve implements
+(Qwen3.8/3.5, Gemma-4, NemotronH 30B-A3B, Llama-3.x, DeepSeek-V4.1-Flash, Qwen4, Inkling-2), so an
+Intel-native preset is possible too.
 
 **Coding / agentic coding**
 - North-Mini-Code-1.0 (Cohere, 30.5B-A3B MoE, Apache-2.0) · `unsloth/North-Mini-Code-1.0-GGUF` · 17.9 GiB · 24 GB
@@ -34,7 +42,6 @@ DeepSeek-V4.1-Flash, Qwen4, Inkling-2), so an Intel-native preset is possible to
 - Qwen3.8-27B (dense, vision, reasoning effort) `xe` · `unsloth/Qwen3.8-27B-GGUF` · 15.4 GiB · 24 GB
 - gemma-4-31B-it (vision, MTP drafter) `xe` · `unsloth/gemma-4-31B-it-GGUF` · 17.1 GiB · 24 GB
 - Nemotron-3.5-Lightning-30B-A3B (hybrid Mamba MoE, 1M ctx) `xe?` · `ggml-org/…-GGUF` Q4_0 17.6 GiB · 24 GB
-- gpt-oss-20b (MXFP4, effort levels) · `ggml-org/gpt-oss-20b-GGUF` · 11.3 GiB · 16 GB
 - EXAONE-4.5-33B (non-commercial license) · 18.7 GiB · 24 GB
 - Nanbeige4.3-33B · 19.4 GiB · 24 GB *(capabilities unverified)*
 
@@ -71,7 +78,7 @@ DeepSeek-V4.1-Flash, Qwen4, Inkling-2), so an Intel-native preset is possible to
 - MiMo-V2.6-Distill-Qwen-9B (MIT) · 5.4 GiB · OpenReasoning-Nemotron-14B · 8.4 GiB
 - Goedel-Prover-V2-8B (Lean 4 proofs) · 4.7 GiB
 
-**Embeddings and rerankers** (needs engine item 4)
+**Embeddings and rerankers** (needs engine item 2)
 - embeddinggemma-2 (multimodal, 0.3 GiB) · Qwen3-Embedding-4B / 0.6B (official GGUF)
 - WeMM-Embedding-Omni-0.9B (official GGUF) · Qwen3-Reranker-4B · jina-reranker-v3 (CC-BY-NC)
 
@@ -87,55 +94,35 @@ DeepSeek-V4.1-Flash, Qwen4, Inkling-2), so an Intel-native preset is possible to
 - granite-guardian-4.1-8b (official GGUF; also checks tool-call risk) · Qwen3Guard-Gen-8B/4B
 - gpt-oss-safeguard-20b (bring your own policy) · Shieldstral-1.0-3B · Nemotron-3.5-Content-Safety
 
-## Any Hugging Face model
+## Hugging Face models: what is left
 
-Feasible for llama.cpp (any GGUF of an architecture the pinned build knows), possible
-for vLLM, and allow-list only for xe-serve and Strata (they implement specific families
-and formats).
+Adding GGUF models (llama.cpp) and custom versions for xe-serve works: `model search`, `files` and `add` read the
+license, sizes and headers before anything is downloaded, estimate the fit, and save a profile with safe
+settings ([docs/MODEL-SETUP.md](docs/MODEL-SETUP.md)). Still missing:
 
-**Read automatically from the HF API, before downloading:** gating and license
-(`expand[]=gated,cardData`), architecture (`config.architectures`, GGUF
-`general.architecture`), parameters, context length, chat template, file list with sizes
-and sha256 (`/tree/main`, LFS `oid`), the commit to pin, quant variants and `mmproj`
-(from file names), `base_model`, `trust_remote_code` (custom `.py` / `auto_map`).
-Capabilities are guessed: vision from `mmproj`/`vision_config`, tools and reasoning from
-the chat template.
+- [ ] Gated repositories: a Hugging Face token from `HF_TOKEN` (never in a manifest), and a clear message about
+      accepting the license on the website.
+- [ ] A check that the installed llama.cpp build knows a GGUF's architecture, before the download.
+- [ ] A tool-call test after the first load that sets `tool_mode = "prompt"` when native calls fail. `tune trial`
+      has the test, but doesn't change the model.
+- [ ] Safetensors models for vLLM, once that engine exists.
 
-**The user provides:** the repo id (and branch for EXL3), which quant (or a VRAM target
-and we pick), an HF token and license acceptance on the website for gated repos (kept in
-`HF_TOKEN`, never in a manifest), the engine when several fit, context and slots,
-and confirmations where detection is unsure (capabilities, a chat-template override,
-vLLM's tool parser, `trust_remote_code`).
+## Testing on other GPUs
 
-**Steps**
-- [ ] `models add <repo>`: inspect via the API, refuse pickles and unknown architectures, show the license, write `models/user/<id>.toml` with pinned `[[source]]` and sha256.
-- [ ] Per-engine architecture allow-list generated from the pinned engine version (llama.cpp `llama-arch.cpp`, vLLM registry, xe-serve families).
-- [ ] `[fit]` estimate from file size + `config.json`/GGUF header (KV = 2 × layers × kv_heads × head_dim × bytes), marked *estimated*; sliding-window, hybrid/Mamba and MLA models need their own formulas.
-- [ ] Generated default + long-context presets from the estimate, then a `measure` run replaces the estimate.
-- [ ] Tool-call smoke test after the first load; mark `tool_mode = "prompt"` if native calls fail.
+These need the hardware. The recipe is in [engines/TESTING-GPUS.md](engines/TESTING-GPUS.md).
 
-## Strata
-
-- [ ] *Needs GPU:* first real run and measurements on NVIDIA (WSL2 and Linux). AMD on WSL is blocked (Strata's HIP engines hang without `/dev/kfd`); Intel needs native Linux.
-
-## NVIDIA
-
-- [ ] *Needs GPU:* run the test recipe in `engines/TESTING-GPUS.md`, then replace the estimates with measured `vram_gib` / `decode_tps` and set `verified = true`.
-- [ ] Optional vLLM CUDA module.
-
-## AMD
-
-- [ ] *Needs GPU:* measurements and WSL validation by Radeon testers.
+- [ ] **NVIDIA:** replace the estimates with measured `vram_gib` and `decode_tps`, then set `verified = true`.
+- [ ] **AMD:** measurements, and validation under WSL.
+- [ ] **Strata:** a first real run on NVIDIA (WSL2 and Linux). AMD under WSL is blocked, because Strata's HIP engines
+      hang without `/dev/kfd`. Intel needs native Linux.
 
 ## Shared work (no GPU needed)
 
-- [ ] CI matrix: build every engine variant in containers (`nvidia/cuda` devel, `rocm/dev-ubuntu`) and run a CPU smoke test (llama.cpp CPU serving a tiny GGUF through `engine.sh`, then `/health` and `/v1/chat/completions`). The CPU smoke test works locally (`BACKEND=cpu`, prebuilt b13401).
+- [ ] CI matrix: build every engine variant in containers (`nvidia/cuda` devel, `rocm/dev-ubuntu`) and run a
+  CPU smoke test (llama.cpp CPU serving a tiny GGUF through `engine.sh`, then `/health` and
+  `/v1/chat/completions`). The CPU smoke test works locally (`BACKEND=cpu`, prebuilt b13401).
 - [ ] Detection and telemetry unit tests against recorded `nvidia-smi`, `rocminfo`, sysfs and Strata `/metrics` output.
-- [ ] Schema checks for `engine.toml`, manifests and profiles.
-- [ ] `measure` command: a standard prompt set, peak VRAM, KV per token (two context sizes), tok/s; writes a `[fit]` block and a report a tester can send as an issue or PR.
+- [ ] Schema checks for `engine.toml`, manifests and profiles. The tests only check that they load without warnings.
+- [ ] A report a tester can send as an issue or PR: `tune trial` measures speed and VRAM, but doesn't work out
+      `[fit]` (KV per token from two context sizes).
 - [ ] Support tiers in the UI: *measured*, *estimated*, *untested on this vendor*.
-
-**How far without the cards:** about 70–80 % of the work: modules, builds, detection,
-telemetry, manifests, estimates and CPU smoke tests. Measured `[fit]` data, tuned presets
-and the WSL paths need the hardware: NVIDIA is cheap to rent (native Linux only); AMD
-Radeon and both vendors' WSL paths need community testers.

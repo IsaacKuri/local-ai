@@ -1,8 +1,16 @@
-# Engine logs: reading and interpreting them (agents and humans)
+# Engine logs
 
 Every engine keeps a persistent debug log. When an engine fails to build, download, start or
 serve, look in this log first: it holds the history across restarts, while `server.log`,
 `install.log` and `models.log` only show the latest run of each.
+
+- [Quick start for an agent](#quick-start-for-an-agent)
+- [Where the logs are](#where-the-logs-are)
+- [Line format](#line-format)
+- [The `logs` command](#the-logs-command)
+- [Triage steps](#triage-steps)
+- [Reading exit codes](#reading-exit-codes)
+- [Common causes](#common-causes)
 
 ## Quick start for an agent
 
@@ -57,7 +65,8 @@ Regex: `^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}) ([IWE]) \[([^\]]*)\] ?(.*)$`
 | Source | Comes from |
 |---|---|
 | `server` | The engine server: output of every start, idle reload and exit (UI, `--headless`, provider, `engine.sh start`) |
-| `build` | An engine install, upgrade or rollback started from the CLI |
+| `build` | An engine install or upgrade started from the CLI |
+| `rollback` | A switch back to the kept build |
 | `download`, `verify` | Model downloads and checks started from the CLI |
 | `uninstall` | Engine uninstall |
 | `install` | `engine.sh install` run by hand (and `uninstall`, `download` by hand use their own names) |
@@ -171,12 +180,13 @@ Plain `grep` works too: `grep -h ' E \[server\]' engines/<id>/logs/engine.log*`.
 |---|---|---|
 | `out of memory`, `failed to allocate`, `cannot allocate` | Not enough VRAM (or host RAM) for the model + context | Smaller context or fewer slots, a smaller quant, a KV cache type like q8_0; close other GPU apps |
 | `exceeds device maxMemAllocSize` | One buffer is larger than the driver allows in one piece | The engine's allocation limit setting (xe-serve: `MAX_ALLOC_MB`), or a smaller context |
-| `device lost`, `Level Zero error 0x70000001`, `UR_RESULT_ERROR_DEVICE_LOST` | The GPU reset during work: a kernel bug, driver bug or hang | Retry once; then a smaller context, another build of the engine, or an updated GPU driver; report upstream with the start marker |
+| `device lost`, `Level Zero error 0x70000001`, `UR_RESULT_ERROR_DEVICE_LOST` | The GPU reset during work: a kernel bug, driver bug or hang | On WSL2 with EXL3 models, check that `WDDM_CHUNK_MB` isn't set to empty ([wsl-settings.MD](../wsl-settings.MD#xe-serve)). Otherwise retry once; then a smaller context, another build of the engine, or an updated GPU driver; report upstream with the start marker |
 | `invalid argument: --x` | A preset or `EXTRA_ARGS` passes a flag this engine build doesn't know | Remove the flag, or install an engine version that has it |
 | `error while loading shared libraries: X.so` | A runtime library is missing (e.g. oneAPI not loaded, a driver package missing) | Engine settings → Dependencies; for SYCL, that oneAPI is installed |
 | `Permission denied` on `engine.sh` | The helper lost its executable bit | `chmod 755 engines/<id>/helpers/engine.sh` (the CLI now runs it through bash with a warning) |
 | `No such file or directory` on a model path | The model isn't downloaded, or a preset points at a removed model | Models & storage, or `ik-local-ai-cli model check <engine> <model>` |
-| `sha256 mismatch` | A download is corrupt | Delete it in Models & storage and download again |
+| `the checksum doesn't match`, `SHA-MISMATCH` | A model file is damaged | Retry the download, or Models & storage → the model → download again |
+| `sha256 mismatch; run install again` | A downloaded llama.cpp release is damaged | Install it again |
 | `the SYCL build has no GPU kernels` | An Intel build compiled without usable kernels; the old build was kept | Rebuild; if it repeats, build with `SYCL_ARCH=""` (JIT) |
 | `port N is busy`, `address already in use` | Another process uses the port | Stop that process, or change the port in the config |
 | `fatal: …` from git, `curl 56`, `RPC failed` | Network error during a clone or download | Retry; downloads resume where they stopped |

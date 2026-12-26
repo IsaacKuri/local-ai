@@ -1,8 +1,17 @@
 # WSL settings for local-ai
 
-How to set up WSL2 (Windows Subsystem for Linux) to run local models with this
-repo. It applies to every engine module. Values marked *example* come from the
-maintainer's machine (Intel Arc Pro B60 24 GB, 64 GB RAM); adjust them to yours.
+How to set up WSL2 (Windows Subsystem for Linux) to run local models. Values marked *example* come from
+the maintainer's machine (Intel Arc Pro B60 24 GB, 64 GB RAM); adjust them to yours.
+
+In a hurry: set `memory=` in [section 1](#1-userprofilewslconfig-windows-side), keep the Windows GPU driver
+current, and keep models on the Linux disk.
+
+1. [`.wslconfig`: memory](#1-userprofilewslconfig-windows-side)
+2. [GPU access](#2-gpu-access-inside-wsl)
+3. [Filesystem](#3-filesystem) and [disk space](#disk-space-wsls-disk-doesnt-shrink-by-itself)
+4. [Intel runtime settings](#4-intel-runtime-settings)
+5. [Order of operations](#5-order-of-operations)
+6. [Storage and removal](#6-storage-and-removal)
 
 Paths below use these placeholders:
 
@@ -112,9 +121,20 @@ wsl --manage Ubuntu --compact
 - Linux reports up to 1 TB free, whatever the Windows drive has left. The CLI counts what can
   really be written: the unused space in the file plus what the Windows drive has left.
 
-## 4. Intel SYCL runtime environment (llama.cpp)
+## 4. Intel runtime settings
 
-Set by `engines/llama-cpp/helpers/engine.sh`; listed for reference.
+The engine helpers set these. They are listed so you can recognise them in logs and bug reports.
+
+### xe-serve
+
+| Setting | On WSL | Why |
+|---|---|---|
+| `ZE_ENABLE_ALT_DRIVERS` | `libze_intel_gpu.so.1` | Loads only the current driver, see below |
+| `MAX_ALLOC_MB` | `3584` | The driver reports 1 GiB as the largest single buffer; larger ones work and are needed for long contexts |
+| `WDDM_CHUNK_MB` | `4096` | Intel's workaround for refused address reservations, which made EXL3 models lose the GPU [ref: neo-1032]. Empty turns it off |
+| `wsl-large-memory` | patch, applied when building | Builds GPU memory blocks of 4 GiB or more from small ones. DeepSeek-V4.1-Flash and Mistral 5 Nano need it [ref: m-xe-b60-deepseek] |
+
+### llama.cpp (SYCL)
 
 | Variable | Value | Why |
 |---|---|---|
@@ -152,15 +172,11 @@ engines/xe-serve/helpers/engine.sh bench
 engines/llama-cpp/helpers/engine.sh start     # tmux "ik-llama-cpp", 127.0.0.1:8080
 ```
 
-## 6. Day-to-day, storage and removal
+## 6. Storage and removal
 
-- **Day to day:** `ik-local-ai-cli` (see `cli/README.md`) starts and stops servers
-  with GPU presets, and shows live graphs, storage and logs. A server started from
-  the UI stops when the UI exits. For services, use
-  `ik-local-ai-cli --headless --preset <id>`.
 - **Models:** download, verify and delete in Models & storage. After deleting large ones, see
   [Disk space](#disk-space-wsls-disk-doesnt-shrink-by-itself).
-- **Engines:** uninstall in Engine settings → <engine> → Uninstall (models are kept).
+- **Engines:** uninstall in Engine settings → the engine → *Uninstall* (models are kept).
 - **Dependencies:** remove in Engine settings → Dependencies → Remove.
 - **The CLI itself:** `./install.sh uninstall` (add `--purge` to also delete
   `~/.config/ik-local-ai`).

@@ -3,7 +3,7 @@
 The NVIDIA and AMD paths were built and checked without the cards: detection on recorded ids,
 presets and Recommended on simulated GPUs, llama.cpp's prebuilt CPU/Vulkan builds serving a tiny
 model, Strata through its mock engine. Everything below needs the real card. Each step says what
-a good result looks like; send the output of the failed step (or the `measure` numbers) as an issue.
+a good result looks like; send the output of the failed step, or the numbers of step 4, as an issue.
 
 Use test ports so nothing you already run is touched: `IK_PROVIDER_PORT=28741 PORT=28742`.
 
@@ -58,10 +58,15 @@ to GPU`. The dashboard (UI) shows VRAM and GPU % from `nvidia-smi`.
 
 ## 4. Measure the presets
 
-For each preset of the card's class (start it, send a long prompt, read the dashboard):
+For each preset of the card's class:
 
-- peak VRAM (dashboard or `nvidia-smi`), decode tok/s and prefill tok/s;
-- whether it fits: a preset that runs out of memory at load needs a smaller `CTX`.
+```bash
+ik-local-ai-cli tune trial <preset> --json     # loads it on test ports, measures, tests, stops
+```
+
+It reports peak VRAM, decode and prefill speed, and whether tools, JSON and long context work
+([AI-TUNING.md](../docs/AI-TUNING.md#a-trial)). A preset that runs out of memory at load needs a smaller
+`CTX`: try `--set CTX=32768`.
 
 Write the numbers into `engines/llama-cpp/gpu-profiles/<card>/_default.toml` as `vram_gib`,
 `decode_tps`, `prefill_tps`, and set `verified = true` in `gpu-db/cards/<card>.toml` once a

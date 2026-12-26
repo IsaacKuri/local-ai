@@ -113,7 +113,7 @@ def _run(a) -> int:
                 if f else None,
                 "measured": {"vram_gib": p.vram_gib, "decode_tps": p.decode_tps, "prefill_tps": p.prefill_tps},
                 "engine_env_note": "Engine env vars in CAPITALS not listed here can be set too (see "
-                                   f"engines/{eng.id}/README.md); they are passed through unchecked.",
+                                   f"engines/{eng.id}/helpers/engine.sh); they are passed through unchecked.",
                 "ai_tuned": p.tuning or None}
         return cliutil.out(a, data, f"{p.name}  ({eng.name} preset {p.id})\n" + "\n".join(
             f"  {x.id:<12} {x.env:<16} = {p.env.get(x.env, '') or '(default ' + (x.default or 'engine') + ')':<16} "

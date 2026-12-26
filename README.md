@@ -1,139 +1,180 @@
 # local-ai
 
-`ik-local-ai-cli` makes custom LLM inference engines easy to run on WSL2 and Linux, on
-any number of GPUs. It is a terminal UI first, with a headless mode for scripts.
-It detects your GPUs and builds each engine for the right architecture. It installs
-engines, their dependencies and models from one place, and keeps engines up to date
-(with changelogs and rollback).
+`ik-local-ai-cli` runs large language models on your own GPU, under WSL2 or Linux. It is a
+terminal UI, with a headless mode for scripts and services. It:
 
-Engines are **modules** in [`engines/`](engines/README.md), one folder each:
+- detects your GPUs and installs inference engines built for them, with updates and rollback;
+- downloads models, shows which ones fit your machine, and picks safe settings;
+- serves them to your apps through the OpenAI, Anthropic, Ollama and LM Studio APIs;
+- measures them: speed, memory use, and a benchmark with a leaderboard.
 
-| Engine | Status | Measured (Intel Arc Pro B60, WSL2) |
-|---|---|---|
-| [xe-serve](https://github.com/SergiioB/xe-serve) (native Level Zero) | supported, recommended | ~104 tok/s one stream, ~149 tok/s with 4 chats, ~4,800 tok/s prompt processing (Qwen4-35B-A3B) |
-| [llama.cpp](https://github.com/ggml-org/llama.cpp) (SYCL / CUDA / HIP / Vulkan) | supported on Battlemage; experimental on NVIDIA and AMD (prebuilt CUDA/ROCm releases) | ~44 tok/s decode, 1,000–1,750 tok/s prompt processing |
-| [Strata](https://github.com/Niko1221/Strata) (large MoE, experts in RAM) | experimental: NVIDIA (WSL2, Linux), AMD (native Linux), Intel Arc (native Linux) | — |
-
-NVIDIA (RTX 30/40/50, 12–32 GB) and AMD (RX 6800–9070, R9700) cards get presets per memory
-class, estimated from file sizes until someone measures them ([test recipe](engines/TESTING-GPUS.md)).
-
-Models with curated presets (Intel Arc Pro B60 so far): **Qwen4-35B-A3B** (xe-serve and llama.cpp; text + images),
-**Gemma-4-26B-A4B** (xe-serve; ~75 tok/s, 256K, tools) and **Inkling-2-Mini** (xe-serve;
-~53 tok/s, tools through the provider, slow prompt processing). Every model accepts tools:
-where the engine has no native tool calling, the provider does it through the prompt.
-
-> **Made with AI.** This repository (scripts, terminal UI, presets and documentation)
-> was created with the help of an AI coding assistant, working interactively with
-> the repository owner. The owner chose the direction and decisions; the AI did the
-> research, wrote the code and ran the tests on real hardware. Benchmark numbers
-> were measured on the owner's machine. Review the scripts before running them,
-> especially the ones that call `sudo` or delete files.
+> **Made with AI.** The code, presets and documentation were written with an AI coding assistant,
+> working with the repository owner, who made the decisions. Benchmark numbers were measured on the
+> owner's machine. Review the scripts before you run them, especially the ones that call `sudo` or
+> delete files.
 
 ## Quick start
 
+You need an apt-based distribution (Ubuntu or Debian). On WSL, read
+[`wsl-settings.MD`](wsl-settings.MD) first: it covers the memory setting and GPU access.
+
 ```bash
 git clone https://github.com/IsaacKuri/local-ai && cd local-ai
-./install.sh            # interactive: GPUs, models folder, packages, the ik-local-ai-cli command
-ik-local-ai-cli         # from any directory
+./install.sh            # asks about GPUs, the models folder and packages
+ik-local-ai-cli         # opens the UI, from any directory
 ```
 
-In the UI, go to **Engine settings** and, for the engine you want:
-1. **Dependencies:** installs the GPU runtime and compilers for *your* GPU. Steps that need sudo run in the terminal.
-2. **Install engine:** shows the release notes; you accept, and it builds for your GPU's architecture.
-3. **Models:** downloads a model; resumable, and checked by sha256.
+In the UI:
 
-Then go to **Model profiles**, pick one and Start.
+1. **Engine settings** → your engine → **Dependencies**, then **Install**.
+2. **Model setup** → *Set up a model*: pick one that fits, download it, save a profile.
+   For a curated profile, choose it in **Model profiles** and download its model there.
+3. **Model profiles** → the profile → **Start**.
 
-**Model provider:** while the UI or `--headless` runs, `127.0.0.1:18740` serves every ready
-preset as a model through the OpenAI (`/v1`), Ollama (`/api`) and LM Studio (`/api/v1`) APIs,
-with each model's capabilities (context, vision, tools, reasoning). A request naming a model
-loads it, swapping out the loaded one once its requests finish. Point agents such as Hermes at
-it, and see [`cli/README.md`](cli/README.md#model-provider).
-`./install.sh service install` keeps it running in the background without the UI.
+### Connect your apps
 
-Headless, for scripts and services:
+While the UI or `--headless` runs, every ready profile is a model at `http://127.0.0.1:18740`
+(OpenAI base URL: `http://127.0.0.1:18740/v1`). A request that names a model loads it. See
+[Model provider](cli/README.md#model-provider).
+
+### Without the UI
 
 ```bash
-ik-local-ai-cli --headless                  # provider only: models load on request
-ik-local-ai-cli --list provider             # what /v1/models offers
-ik-local-ai-cli --list presets
-ik-local-ai-cli --headless --preset xe-agents --idle 30m
-ik-local-ai-cli --headless --engine xe-serve --model qwen4-35b-a3b-xebit4.3
+ik-local-ai-cli --headless                       # serve models on request
+ik-local-ai-cli --headless --preset xe-agents    # serve one profile
+ik-local-ai-cli --list presets                   # profiles for your GPU
+./install.sh service install                     # run the provider in the background
 ```
 
-On WSL, read [`wsl-settings.MD`](wsl-settings.MD) first. It covers the `.wslconfig`
-memory setting, GPU access and the WSL-specific driver fixes.
+## Documentation
 
-## Layout
+| I want to… | Read |
+|---|---|
+| Use the UI, the command line or the APIs | [cli/README.md](cli/README.md) |
+| Set up WSL, or get disk space back | [wsl-settings.MD](wsl-settings.MD) |
+| Add a model from Hugging Face | [docs/MODEL-SETUP.md](docs/MODEL-SETUP.md) |
+| Let an AI agent tune a model | [docs/AI-TUNING.md](docs/AI-TUNING.md) |
+| Find out why an engine failed | [docs/ENGINE-LOGS.md](docs/ENGINE-LOGS.md) |
+| Understand the EXL3 conversion | [docs/EXL3-CONVERSION.md](docs/EXL3-CONVERSION.md) |
+| Add an engine, a GPU profile or a curated model | [engines/README.md](engines/README.md) |
+| Test an NVIDIA or AMD card | [engines/TESTING-GPUS.md](engines/TESTING-GPUS.md) |
+| Update the CLI's own dependencies | [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) |
+| See what changed, or what is planned | [CHANGELOG.md](CHANGELOG.md), [ROADMAP.md](ROADMAP.md) |
+| Check a source or a measurement | [REFERENCES.MD](REFERENCES.MD) |
+| Work on this repository with an AI agent | [AGENTS.md](AGENTS.md) |
 
-```
-install.sh                interactive installer for the core CLI (pure bash)
-lib/                      common.sh, tui.sh (arrow-key menus), gpu.sh (detection), deps.sh (shared deps)
-gpu-db/                   known GPUs (PCI id -> arch), PCI family rules, archs, cards/<card>.toml headers
-cli/                      ik-local-ai-cli: terminal UI + headless (Python, Textual)
-engines/<engine>/         engine.toml, deps.toml, helpers/, gpu-profiles/, models/
-wsl-settings.MD           WSL configuration and troubleshooting
-REFERENCES.MD             sources and our measurements, dated; cited as [ref: <id>]
-CITATION.cff              how to cite this project
-CHANGELOG.md              release notes per version (Unreleased = what's coming)
-tools/release.py          cut a release: version bump, dated changelog, tag
-```
+## Engines
 
-Your configuration lives outside the repo:
+| Engine | Intel Arc | NVIDIA | AMD |
+|---|---|---|---|
+| [xe-serve](https://github.com/SergiioB/xe-serve) | **supported** on Battlemage | – | – |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) | **supported** on Battlemage, experimental on Alchemist | experimental | experimental |
+| [Strata](https://github.com/Niko1221/Strata), for large MoE models | experimental, native Linux only | experimental | experimental, native Linux only |
+
+*Supported* means tested on an Arc Pro B60 under WSL2. *Experimental* means built, but not measured
+on such a card. NVIDIA (12–32 GB) and AMD (16–32 GB) cards have presets with estimated memory use;
+[help by testing yours](engines/TESTING-GPUS.md).
+
+## Curated models
+
+Measured on an Intel Arc Pro B60 (24 GB) under WSL2, one request at a time
+[ref: m-xe-b60-presets] [ref: m-xe-b60-nano] [ref: m-xe-b60-deepseek]:
+
+| Model | Engine | Longest context | Writing | Reading the prompt |
+|---|---|---|---|---|
+| Qwen4-35B-A3B | xe-serve | 640K | 105 tok/s | 5,940 tok/s |
+| Qwen4-35B-A3B | llama.cpp | 64K | 44 tok/s | 1,000 tok/s |
+| Gemma-4-26B-A4B | xe-serve | 256K | 75 tok/s | 960 tok/s |
+| Muse Glimmer 1.5 30B | xe-serve | 512K | 61 tok/s | 1,700 tok/s |
+| Inkling-2-Mini | xe-serve | 80K | 53 tok/s | 200 tok/s |
+| Mistral 5 Nano 95B-A7B | xe-serve | 256K | 43 tok/s | 1,790 tok/s |
+| DeepSeek-V4.1-Flash 763B | xe-serve | 64K | 6 tok/s, partly from the SSD | 730 tok/s |
+
+Speeds are those of each model's default profile; longer contexts are slower. With four chats at
+once, Qwen4 on xe-serve writes about 171 tok/s in total. Tools work with every model: where the
+engine can't call them itself, the provider does it through the prompt.
+
+llama.cpp also runs GGUF models from Hugging Face, and xe-serve runs some custom versions: see
+[docs/MODEL-SETUP.md](docs/MODEL-SETUP.md).
+
+## Your files
+
+These live outside the repository, and updates don't touch your settings, profiles or models:
 
 | Path | What |
 |---|---|
-| `~/.config/ik-local-ai/config.toml` | models folder; provider port; per-engine source folders |
-| `~/.config/ik-local-ai/gpus.toml` | which GPU is which (vendor, PCI id, architecture); the selected GPU |
-| `~/.config/ik-local-ai/settings.json` | UI settings (auto-unload, last preset) |
-| `~/.local/share/ik-local-ai/engines/<id>/state.json` | installed release, previous release, GPU it was built for |
+| `~/.config/ik-local-ai/config.toml` | models folder, provider port, engine source folders |
+| `~/.config/ik-local-ai/gpus.toml` | your GPUs, and which one is selected |
+| `~/.config/ik-local-ai/settings.json` | UI settings: idle unload, safeguards, LAN access |
+| `~/.config/ik-local-ai/{profiles,models,cards}/` | profiles and models you added, headers for unknown GPUs |
+| `~/.local/share/ik-local-ai/` | engine builds, benchmark results, tuning trials, activity log |
+| `~/models` (you choose) | model weights |
 
-**Versions:** the CLI is in **beta** (`0.1.0-beta.N`). Releases follow SemVer
-with beta → rc → stable channels; see [`CHANGELOG.md`](CHANGELOG.md) and
-[Versions of the CLI](cli/README.md#versions-of-the-cli). Update or roll back from
-Engine settings → *Version*, or with `ik-local-ai-cli --update` /
-`--rollback [version]`.
+## Maintenance
 
-`./install.sh gpus` detects GPUs again. `./install.sh status` shows everything,
-`./install.sh service install|remove` manages the background provider, and
-`./install.sh uninstall` removes the CLI.
+| Task | Command |
+|---|---|
+| Show what is installed | `./install.sh status` |
+| Detect GPUs again | `./install.sh gpus` |
+| Update, or go back | `ik-local-ai-cli --update`, `--rollback` (or Engine settings → *Version*) |
+| Remove the background service | `./install.sh service remove` |
+| Remove the CLI | `./install.sh uninstall` (`--purge` also deletes your settings) |
 
-## GPUs and engine support
+The CLI is in **beta** (`0.1.0-beta.N`). Channels and rollback:
+[Versions of the CLI](cli/README.md#versions-of-the-cli).
 
-- **GPU registry:** the installer detects GPUs (through Windows on WSL, `lspci` on Linux) and maps PCI ids to architectures using `gpu-db/`. When a card isn't in the database, it asks you to confirm the architecture. You choose which GPUs to use and which is the default.
-- **Engine support:** each engine declares a support matrix per vendor/architecture. The CLI warns before installing dependencies, building or starting an engine that isn't `supported` on the selected GPU.
-- **Dependencies:** they're tracked per vendor, architecture and platform. For example, llama.cpp needs oneAPI on Intel, only the driver on NVIDIA (its prebuilt release bundles CUDA), and ROCm on AMD under WSL.
-- **Cards:** each supported card has a header, `gpu-db/cards/<card>.toml` (name, PCI ids, archs, VRAM). Every engine's `gpu-profiles/<card>/` needs it; nothing else in the code knows about specific cards. Multi-GPU machines pick the selected card by PCI id.
-- **Memory classes:** a profile can serve several cards (`cards = [...]`, e.g. RTX 3090 uses the RTX 4090's presets). An unknown card gets the presets of its vendor + arch with the largest memory class that fits its VRAM.
-- **Presets:** each card has `_default.toml` presets (curated; these will move to their own repository) and your own or customized ones in `~/.config/ik-local-ai/profiles/`, which updates never touch (Model profiles → Customize).
+## How GPU support works
 
-## Contributing: secret scanning
+- **Detection:** the installer reads the PCI ids (through Windows on WSL, `lspci` on Linux) and looks
+  up the architecture in `gpu-db/`. It asks you when it doesn't know the card.
+- **Support:** each engine lists the architectures it supports. You are warned before you install or
+  start one that isn't *supported* on your card.
+- **Dependencies** depend on the card. llama.cpp needs oneAPI on Intel, only the driver on NVIDIA, and
+  ROCm on AMD under WSL.
+- **Profiles** belong to a card, or to a group of cards with the same memory. An unknown card gets
+  those of its architecture that fit its memory.
 
-Every commit is scanned for tokens, keys and credentials with
-[gitleaks](https://github.com/gitleaks/gitleaks), run through
-[pre-commit](https://pre-commit.com). `./install.sh` offers the hook; or:
+## Repository layout
 
-```bash
-./install.sh dev       # .venv-dev + pre-commit + gitleaks hook
-./install.sh status    # "Git hooks installed"
+```
+install.sh          installer of the CLI
+cli/                ik-local-ai-cli (Python, Textual)
+engines/<engine>/   everything about one engine: build, dependencies, models, profiles per card
+gpu-db/             known GPUs and architectures
+lib/                shell code shared by the installer and the engines
+docs/               guides
+tests/              tests without a GPU (tests/run.sh) and with one (tests/gpu/run.sh)
+tools/              releases, dependency updates, model catalogs
+scratch/            temporary work, ignored by git
 ```
 
-- **Configuration:**
-  - `.pre-commit-config.yaml`: the pinned gitleaks hook.
-  - `.gitleaks.toml`: the default rules plus rules for `*_TOKEN=`-style assignments and Bearer headers.
-- **Backstop:** a local hook can be skipped. `.github/workflows/gitleaks.yml` scans the full history on every push and pull request, and GitHub push protection is on.
-- **Rules for AI agents:** see [`AGENTS.md`](AGENTS.md). Never use `--no-verify`.
-- **Sources:** every outside source and our measurements, with dates, are in [`REFERENCES.MD`](REFERENCES.MD). To cite this project, see [`CITATION.cff`](CITATION.cff).
-- **False positives:** put a `# gitleaks:allow` comment on that line rather than weakening the config.
+## Contributing
+
+```bash
+./install.sh dev       # test packages, and a git hook that looks for secrets
+./tests/run.sh         # every check that needs no GPU; CI runs the same
+```
+
+- **Secrets:** [gitleaks](https://github.com/gitleaks/gitleaks) scans every commit through
+  [pre-commit](https://pre-commit.com), and CI scans the full history. Never skip the hook with
+  `--no-verify`. For a false positive, put `# gitleaks:allow` on that line.
+- **Sources:** claims about engines, models and drivers cite an entry in
+  [REFERENCES.MD](REFERENCES.MD) as `[ref: <id>]`.
+- **Rules** for code, releases and AI agents: [AGENTS.md](AGENTS.md).
+- **Citing this project:** [CITATION.cff](CITATION.cff).
 
 ## License
 
-[MIT](LICENSE). The engines and models the CLI downloads have their own licenses:
-- xe-serve: Apache-2.0
-- llama.cpp: MIT
-- Strata: MIT
-- Qwen4 weights: Apache-2.0
-- Gemma-4 weights: Apache-2.0 (Google); the INT4 conversion is published under the Gemma license
-- Inkling-2-Mini weights: Apache-2.0 (Thinking Machines)
-- gpt-oss-20b weights: Apache-2.0 (OpenAI)
-- Qwen3.6-35B-A3B and Qwen3.8-Flash-Next weights (Strata): Apache-2.0 (Qwen; GGUF packs by Unsloth and ISTA-DASLab)
+[MIT](LICENSE). Engines and models have their own licenses:
+
+| | License |
+|---|---|
+| xe-serve | Apache-2.0 |
+| llama.cpp, Strata | MIT |
+| Qwen4, Qwen3.6, Qwen3.8-Flash-Next | Apache-2.0 |
+| Muse Glimmer 1.5 (Meta) | Apache-2.0 |
+| Inkling-2-Mini (Thinking Machines) | Apache-2.0 |
+| gpt-oss-20b (OpenAI) | Apache-2.0 |
+| Gemma-4 (Google) | Apache-2.0; the INT4 version for xe-serve is under the Gemma license |
+| DeepSeek-V4.1-Flash | MIT |
+| Mistral 5 Nano | Mistral 5 Ecosystem Open-Weight License: restricted if you sell access to the model or your company makes over 1 billion USD a year [ref: mistral5-nano-exl3] |

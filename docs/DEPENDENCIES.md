@@ -6,10 +6,11 @@ For the agent or person who runs the update routine. Engines are separate: they 
 |---|---|
 | Python | `.python-version` (a series, such as `3.14`; read by CI, `install.sh`, pyenv and uv). The system's package manager installs its patches. |
 | Python packages | ranges in `cli/requirements.txt` and `tests/requirements.txt`; exact versions with sha256 in the `requirements.lock` next to each |
+| Tools of the EXL3 converter | `engines/xe-serve/helpers/exl3-requirements.txt`. Not part of this routine: change them only with a new test conversion. |
 | GitHub Actions | commit SHA with the version as a comment, in `.github/workflows/` |
 | gitleaks | `.pre-commit-config.yaml` and `.github/workflows/gitleaks.yml` |
 
-`tools/deps.py check` compares all of them with PyPI, GitHub, endoflife.date and the OSV vulnerability database.
+`tools/deps.py check` compares all of them except the converter's tools with PyPI, GitHub, endoflife.date and the OSV vulnerability database.
 
 ## The routine
 

@@ -126,7 +126,8 @@ that existed only for CUDA and ROCm.
 
 ## Converting one matrix
 
-This is `Maths.quantize`. A PyTorch layer stores outputs × inputs; the maths below uses the transpose, *W* = inputs × outputs.
+This is `Maths.quantize`. A PyTorch layer stores outputs × inputs; the maths below uses the transpose, *W* =
+inputs × outputs.
 
 ### 1. Measure the inputs
 
@@ -253,8 +254,9 @@ Three more things to know when changing this code:
 | `kl` | Distance between their predictions, 0 = the same | 0.015 |
 | `perplexity_original` → `perplexity_converted` | How well each predicts the text, lower is better | 5.60 → 5.64 |
 
-Measured on 20,470 tokens on 2026-12-23. This doesn't cover the image part. For that, pictures with known contents (two
-tables, a chart, shapes) were read with the image part at 16 bits and in the compact format, and both got the same answers right.
+Measured on 20,470 tokens on 2026-12-23. This doesn't cover the image part. For that, pictures with known
+contents (two tables, a chart, shapes) were read with the image part at 16 bits and in the compact format, and
+both got the same answers right.
 
 Before a release, or after changing `exl3.py`:
 

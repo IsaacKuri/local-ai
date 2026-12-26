@@ -1,9 +1,14 @@
 # Model setup
 
 Add a model to an engine, check that it fits your GPU, download it and make a preset for your
-card. The terminal UI (**✚ Model setup**) and the command line (`ik-local-ai-cli model …`) run the
-same steps with the same code (`cli/localai_cli/modelsetup.py`), so a person and an agent get the
-same result.
+card. In the UI, open **Model setup** → *Set up a model*. On the command line, use `ik-local-ai-cli model …`.
+Both run the same steps with the same code, so a person and an agent get the same result.
+
+- [For agents: the short version](#for-agents-the-short-version)
+- [The steps](#the-steps)
+- [Custom models on xe-serve](#custom-models-on-xe-serve) and [converting to EXL3](#converting-to-exl3-on-this-machine)
+- [Your files](#your-files)
+- [Export and import](#export-and-import)
 
 ## For agents: the short version
 
@@ -95,11 +100,14 @@ the same rule, and Models & storage shows such a model as *incomplete*, not down
 
 `model add` writes a manifest to `~/.config/ik-local-ai/models/<engine>/<id>.toml`, in the same
 format as the curated ones (`engines/README.md`), with the sources, the env the engine needs and
-the memory estimate. Downloads resume, and each file is checked (sha256)
-before it counts as downloaded; until then it is a `.part` file. Verify checks the files again, and *Download again /
-repair* replaces the damaged ones.
+the memory estimate.
+
+Downloads resume, and each file is checked (sha256) before it counts as downloaded; until then it is a
+`.part` file. *Verify* checks the files again, and *Download again / repair* replaces the damaged ones.
+
 Progress: the **Downloads** view (stop, retry/resume, a notification when it's done), Logs →
-*&lt;engine&gt; models*, or the CLI's progress lines. Deleting files is in Models & storage.
+*&lt;engine&gt; models*, or the CLI's progress lines. The model itself is in
+Models & storage: download, verify, make a profile, remove.
 
 ### 5. Settings
 
@@ -189,8 +197,8 @@ ik-local-ai-cli model originals xe-serve <model-id> --delete                    
 | `~/.local/share/ik-local-ai/engines/<id>/catalog.json` | the installed build's model list |
 | `~/.local/share/ik-local-ai/activity.log` | every add, preset, download, delete, export, import |
 
-Nothing here is touched by updates. Remove a model you added with `model remove` or Model setup →
-the model → Remove (its files stay until you delete them in Models & storage).
+Updates touch nothing here. To remove a model you added, use Models & storage → the model → *Remove…*, or
+`model remove` (`--files` deletes its files too).
 
 ## Export and import
 
@@ -210,5 +218,6 @@ manifests say exactly what you had).
 
 ## For maintainers
 
-Engines that run a fixed list of models, or models from Hugging Face repositories: `engines/README.md` → *Model catalog* and
-*Repositories*. Before a release, run `tools/update-catalogs.sh` with the new engine version installed.
+How an engine offers its models: [Model catalog](../engines/README.md#model-catalog) and
+[Repositories](../engines/README.md#repositories). Before a release, run `tools/update-catalogs.sh` with the
+new engine version installed.
