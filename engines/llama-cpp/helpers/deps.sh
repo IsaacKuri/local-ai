@@ -85,7 +85,7 @@ dep_rocm_install() {
   warn "ROCm needs AMD's own installer (amdgpu-install); it is not automated yet."
   if is_wsl; then
     echo "WSL: install AMD Adrenalin for WSL on Windows, then AMD's ROCm-for-WSL packages in Ubuntu"
-    echo "(RDNA3/RDNA4 only): https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/install/installrad/wsl/install-radeon.html"
+    echo "AMD's WSL installation guide: https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/install/installrad/wsl/howto_wsl.html" # [ref: rocm-wsl-install]
   else
     echo "Linux: https://rocm.docs.amd.com/projects/install-on-linux/en/latest/ (amdgpu-install --usecase=rocm)."
     echo "Engines that ship a prebuilt ROCm build bundle its runtime; only source builds need this."
