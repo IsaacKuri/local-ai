@@ -32,6 +32,7 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 - `model originals ENGINE MODEL [--delete]` and a question after the conversion: delete the files a model was made from.
 
 ### Fixed
+- **AMD ROCm on WSL:** point the dependency instructions to AMD's current installation guide. [ref: rocm-wsl-install]
 - **EXL3 models on xe-serve under WSL2** lost the GPU after a few words or on the second prompt (Muse Glimmer, Gemma-4
   12B). The engine now starts with Intel's workaround for a driver fault. `WDDM_CHUNK_MB=` (empty) turns it off.
 - `tests/run.sh` stops when pyflakes finds something; it went on before.

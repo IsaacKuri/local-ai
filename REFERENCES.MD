@@ -209,6 +209,12 @@ ROCm installation on Linux — https://rocm.docs.amd.com/projects/install-on-lin
 - Used for: the AMD dependency instructions.
 - Cited in: `lib/deps.sh`.
 
+### rocm-wsl-install
+ROCm on WSL installation guide — https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/install/installrad/wsl/howto_wsl.html
+- Referenced: 2026-12-26 · Checked: 2026-12-26
+- Used for: the current AMD WSL installation instructions.
+- Cited in: `engines/llama-cpp/helpers/deps.sh`.
+
 ### rocm-wsl
 ROCm on WSL (Radeon) — https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/compatibility/compatibilityrad/wsl/wsl_compatibility.html
 - Referenced: 2026-12-16 · Checked: 2026-12-16
