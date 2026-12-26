@@ -208,20 +208,7 @@ engine source folders) and `gpus.toml` are machine-specific: they are restored o
 `profiles/`. Model weights aren't in the zip: download them again (the activity log and the
 manifests say exactly what you had).
 
-## For maintainers: engines that take repositories
+## For maintainers
 
-An engine that makes a model from what was downloaded adds `convert = {"to": "<folder>", "note": "<what it takes>"}` to the
-entry and `"temporary": true` to the sources it doesn't need afterwards, and does the work in `engine.sh prepare`.
-
-Set `[setup] repos = true` and implement `helpers/engine.sh repo <owner/name> <revision>`; the setup, the UI and the
-command line need nothing else. Format: `engines/README.md` → *Repositories*.
-
-## For maintainers: catalogs ship with the builds
-
-- An engine that runs listed models only sets `[setup] models = "catalog"` and implements
-  `helpers/engine.sh catalog` (print the build's model list as JSON, format in
-  `engines/README.md` → *Model catalog*).
-- Before a release, with the engine version you release against installed, run
-  `tools/update-catalogs.sh` and commit the changed `engines/<id>/catalog.json`.
-- The CLI refreshes its private copy after every engine install or update, so users of a newer
-  or older build get that build's list.
+Engines that run a fixed list of models, or models from Hugging Face repositories: `engines/README.md` → *Model catalog* and
+*Repositories*. Before a release, run `tools/update-catalogs.sh` with the new engine version installed.

@@ -6,18 +6,9 @@ Every preset of an installed engine whose model is downloaded is one model;
 a request naming a model loads it on demand (one GPU, one model: the loaded
 one is swapped out once its running requests finish; others wait in line).
 
-Three API dialects are served, so agents and tools written for OpenAI,
-Ollama or LM Studio work unchanged:
-
-  OpenAI    GET  /v1/models, /v1/models/{id}     catalog with capabilities
-            POST /v1/chat/completions, /v1/completions, /v1/responses,
-                 /v1/messages (Anthropic), /v1/messages/count_tokens,
-                 /tokenize, /detokenize          forwarded to the engine
-  Ollama    /api/tags, /api/show, /api/ps, /api/version, /api/chat,
-            /api/generate, /api/pull, ...        (api_ollama.py)
-  LM Studio /api/v1/models, /api/v1/models/load|unload, /api/v1/chat,
-            /api/v0/models, /api/v0/chat/completions, ...  (api_lmstudio.py)
-  Own       GET /health, /status                 provider state; never loads
+Three API dialects are served, so agents and tools written for OpenAI (and Anthropic's Messages),
+Ollama or LM Studio work unchanged: api_openai.py, api_ollama.py and api_lmstudio.py. The endpoints are
+listed in cli/README.md (Model provider). `/health` and `/status` tell the provider's state and never load.
 
 Responses report the model id the client asked for, not the engine's name.
 """

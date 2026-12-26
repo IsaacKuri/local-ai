@@ -19,11 +19,6 @@ from .server import _bind_to_parent
 
 HISTORY = 180  # samples kept per series (1 per second -> 3 minutes)
 
-# Logical metric keys an engine can map to its Prometheus names in engine.toml [metrics].
-METRIC_KEYS = ("live_tokens", "gen_tokens", "decode_tokens", "decode_seconds", "prefill_tokens",
-               "prefill_seconds", "prompt_tokens", "cached_tokens", "running", "waiting",
-               "drafted", "accepted", "failed")
-
 
 def parse_prometheus(text: str) -> dict[str, float]:
     """name -> value (labelled series of the same name are summed)."""
@@ -107,7 +102,42 @@ class Series:
     events: deque = field(default_factory=lambda: deque(maxlen=2000))   # RequestEvent
 
 
-class WindowsGpuSampler:
+class _Sampler:
+    """A long-lived program that prints one reading per line; it is started again when it ends."""
+    label = ""
+    argv: list[str] = []
+
+    def __init__(self) -> None:
+        self.vram_bytes: float | None = None
+        self.util: float | None = None
+        self.updated = 0.0
+        self.available = False
+        self._proc: subprocess.Popen | None = None
+        self._stopped = False
+
+    def start(self) -> None:
+        if self.available:
+            threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self) -> None:
+        while not self._stopped:
+            self._proc = subprocess.Popen(self.argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                          text=True, bufsize=1, preexec_fn=_bind_to_parent)
+            for line in self._proc.stdout:
+                self.parse(line)
+            if not self._stopped:
+                time.sleep(2)
+
+    def parse(self, line: str) -> None:
+        raise NotImplementedError
+
+    def stop(self) -> None:
+        self._stopped = True
+        if self._proc and self._proc.poll() is None:
+            self._proc.terminate()
+
+
+class WindowsGpuSampler(_Sampler):
     """Streams GPU counters from Windows (WSL only) via one long-lived
     powershell.exe running Get-Counter -Continuous; no per-sample spawn."""
     label = "Windows GPU counters"
@@ -142,40 +172,12 @@ while ($true) {
 }'''
 
     def __init__(self, pci: str = "") -> None:
+        super().__init__()
         self._want = pci.lower()
-        self.vram_bytes: float | None = None
         self.shared_bytes: float | None = None    # RAM the GPU uses; grows when Windows moves data out of VRAM
-        self.util: float | None = None
-        self.updated = 0.0
         self._luid: str | None = None
-        self._proc: subprocess.Popen | None = None
         self.available = is_wsl() and shutil.which("powershell.exe") is not None
-        self._stopped = False
-
-    def start(self) -> None:
-        if not self.available:
-            return
-        threading.Thread(target=self._supervise, daemon=True).start()
-
-    def _supervise(self) -> None:
-        """Keep one sampler process alive; restart it if powershell exits."""
-        self._stopped = False
-        while not self._stopped:
-            self._spawn()
-            self._read()
-            if not self._stopped:
-                time.sleep(2)
-
-    def _spawn(self) -> None:
-        self._proc = subprocess.Popen(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", self.SCRIPT],
-                                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                      stderr=subprocess.DEVNULL, text=True, bufsize=1,
-                                      preexec_fn=_bind_to_parent)
-
-    def _read(self) -> None:
-        assert self._proc and self._proc.stdout
-        for line in self._proc.stdout:
-            self.parse(line)
+        self.argv = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", self.SCRIPT]
 
     def parse(self, line: str) -> None:
         try:
@@ -202,43 +204,20 @@ while ($true) {
         self.util = min(100.0, max(per_type.values())) if per_type else 0.0
         self.updated = time.time()
 
-    def stop(self) -> None:
-        self._stopped = True
-        if self._proc and self._proc.poll() is None:
-            self._proc.terminate()
 
-
-class NvidiaSmiSampler:
+class NvidiaSmiSampler(_Sampler):
     """VRAM in use and GPU % of the selected NVIDIA card from one long-lived `nvidia-smi -lms`
     (works on native Linux and under WSL, where nvidia-smi is in /usr/lib/wsl/lib)."""
     label = "nvidia-smi"
 
     def __init__(self, pci: str = "") -> None:
-        self.vram_bytes: float | None = None
-        self.util: float | None = None
-        self.updated = 0.0
+        super().__init__()
         self._want = f"0x{pci.split(':')[-1].lower()}10de" if ":" in pci else ""
         self._smi = shutil.which("nvidia-smi") or ("/usr/lib/wsl/lib/nvidia-smi"
                                                      if Path("/usr/lib/wsl/lib/nvidia-smi").exists() else "")
         self.available = bool(self._smi)
-        self._proc: subprocess.Popen | None = None
-        self._stopped = False
-
-    def start(self) -> None:
-        if self.available:
-            threading.Thread(target=self._supervise, daemon=True).start()
-
-    def _supervise(self) -> None:
-        while not self._stopped:
-            self._proc = subprocess.Popen(
-                [self._smi, "--query-gpu=pci.device_id,memory.used,utilization.gpu", "--format=csv,noheader,nounits",
-                 "-lms", "1000"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                text=True, bufsize=1, preexec_fn=_bind_to_parent)
-            assert self._proc.stdout
-            for line in self._proc.stdout:
-                self.parse(line)
-            if not self._stopped:
-                time.sleep(2)
+        self.argv = [self._smi, "--query-gpu=pci.device_id,memory.used,utilization.gpu", "--format=csv,noheader,nounits",
+                     "-lms", "1000"]
 
     def parse(self, line: str) -> None:
         parts = [p.strip() for p in line.split(",")]
@@ -254,20 +233,13 @@ class NvidiaSmiSampler:
             self.util = None
         self.updated = time.time()
 
-    def stop(self) -> None:
-        self._stopped = True
-        if self._proc and self._proc.poll() is None:
-            self._proc.terminate()
 
-
-class AmdSysfsSampler:
+class AmdSysfsSampler(_Sampler):
     """VRAM in use and GPU % of the selected AMD card from amdgpu's sysfs files (native Linux)."""
     label = "amdgpu sysfs"
 
     def __init__(self, pci: str = "", root: str = "/sys/bus/pci/devices") -> None:
-        self.vram_bytes: float | None = None
-        self.util: float | None = None
-        self.updated = 0.0
+        super().__init__()
         self._dev: Path | None = None
         want = pci.split(":")[-1].lower() if ":" in pci else ""
         for d in sorted(Path(root).glob("*")) if Path(root).is_dir() else []:
@@ -279,11 +251,6 @@ class AmdSysfsSampler:
             except OSError:
                 continue
         self.available = self._dev is not None
-        self._stopped = False
-
-    def start(self) -> None:
-        if self.available:
-            threading.Thread(target=self._loop, daemon=True).start()
 
     def sample(self) -> None:
         assert self._dev
@@ -295,13 +262,10 @@ class AmdSysfsSampler:
         except (OSError, ValueError):
             pass
 
-    def _loop(self) -> None:
+    def _run(self) -> None:
         while not self._stopped:
             self.sample()
             time.sleep(1)
-
-    def stop(self) -> None:
-        self._stopped = True
 
 
 def gpu_sampler(gpu=None):
@@ -446,11 +410,8 @@ class StatsCollector:
             self._prev_cpu = None
         # ---- engine metrics
         names = st.engine.metric_names if st.engine else {}
-        if names and st.port and st.phase in ("ready", "external", "starting"):
+        if cur := scrape(st) if st.phase in ("ready", "external", "starting") else None:
             try:
-                with urllib.request.urlopen(f"http://{st.host}:{st.port}{st.engine.metrics_path}", timeout=1.5) as r:
-                    raw = parse_prometheus(r.read().decode())
-                cur = {k: raw.get(v, 0.0) for k, v in names.items()}
                 s.metrics_ok = True
                 s.running, s.waiting = int(cur.get("running", 0)), int(cur.get("waiting", 0))
                 s.total_generated = int(cur.get("gen_tokens", 0))

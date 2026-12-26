@@ -15,11 +15,10 @@ from __future__ import annotations
 
 import secrets
 import time
-from collections import OrderedDict
 from urllib.parse import unquote
 
 from . import api_openai
-from .api_common import Generation, run
+from .api_common import Generation, run, sampling
 from .httpio import EngineError, Request, sse
 from .entries import ModelEntry
 
@@ -227,15 +226,7 @@ async def _chat(router, req: Request, writer) -> None:
                 if data.get("system_prompt") and not history else []) + history + \
                [{"role": "user", "content": content}]
     body: dict = {"model": e.id, "messages": messages}
-    for k in ("temperature", "top_p", "top_k"):
-        if data.get(k) is not None:
-            body[k] = data[k]
-    if data.get("min_p") is not None and e.has("min_p"):
-        body["min_p"] = data["min_p"]
-    if data.get("repeat_penalty") is not None and e.has("repeat_penalty"):
-        body["repeat_penalty"] = data["repeat_penalty"]
-    if isinstance(data.get("max_output_tokens"), int) and data["max_output_tokens"] > 0:
-        body["max_tokens"] = data["max_output_tokens"]
+    sampling(body, data, e, ("temperature", "top_p", "top_k"), "max_output_tokens")
     if reasoning:
         body["reasoning_effort"] = reasoning          # off/on/low/... -> engine levels in prepare_openai
 
@@ -297,10 +288,8 @@ async def _chat(router, req: Request, writer) -> None:
         if data.get("store", True):
             rid = "resp_" + secrets.token_hex(24)
             router.responses[rid] = messages + [{"role": "assistant", "content": g.content}]
-            if not isinstance(router.responses, OrderedDict):
-                router.responses = OrderedDict(router.responses)
             while len(router.responses) > MAX_STORED_CHATS:
-                router.responses.popitem(last=False)
+                del router.responses[next(iter(router.responses))]      # the oldest
             result["response_id"] = rid
         if stream:
             await emit("chat.end", {"result": result})

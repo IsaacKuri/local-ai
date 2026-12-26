@@ -27,6 +27,21 @@ second. Everything below serves that.
   why the code is the way it is. It is not a note to yourself, a changelog
   ("now fixed", "new"), or a summary of the conversation. Write full,
   plain sentences, and keep them short.
+- **Less is more.** Every feature should leave the code easier to read, and
+  smaller where that is possible.
+  - Before you write something, look for code that already does it, and extend
+    that. When the same logic exists twice, merge it in the same change.
+  - Keep every feature when you consolidate. Removing one, or changing what the
+    user sees, is the owner's decision: ask first.
+  - Delete what nothing uses: functions, parameters, settings, old text. Search
+    the whole repository first, including tests, helpers and names in strings.
+    Code that reads files of a released version is in use.
+  - Prefer a table or a data field to a chain of special cases, and one shared
+    function to three similar ones. Don't add a layer that only passes calls on.
+  - Fewer lines are not the goal by themselves: don't make code denser or harder
+    to follow to save some. Error handling and security checks stay.
+  - Prove that nothing changed: run the tests, and compare the output before and
+    after when you rewrite something that loads or saves data.
 
 ## Repository rules
 

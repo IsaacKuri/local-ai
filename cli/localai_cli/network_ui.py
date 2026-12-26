@@ -63,12 +63,6 @@ class NetworkMixin:
         self.rebuild_menus()
         self.tick()
 
-    def _net_save(self) -> None:
-        try:
-            self.settings.save()
-        except OSError as exc:
-            self.notify(f"Could not save the settings: {exc}", severity="error")
-
     # ------------------------------------------------------------- menu --
     def network_view(self) -> MenuPane:
         return MenuPane("network", "net", 46, key=self.net_menu_key, build=self.build_network_menu, detail=self.network_detail,
@@ -225,23 +219,16 @@ class NetworkMixin:
             self._provider_scan_at = 0.0
             self.notify("Rescanning the models the provider offers…")
             self.tick()
-        elif oid == "net:lan":
-            self._net_toggle_lan()
-        elif oid == "net:win":
-            self._net_windows_menu()
-        elif oid == "net:allow":
-            self._net_allow()
-        elif oid == "net:new":
-            self._net_new_key()
         elif oid.startswith("net:key:"):
             self._net_revoke(oid.split(":")[2])
-        elif oid == "net:local":
-            self._net_toggle_local()
+        else:
+            {"net:lan": self._net_toggle_lan, "net:win": self._net_windows_menu, "net:allow": self._net_allow,
+             "net:new": self._net_new_key, "net:local": self._net_toggle_local}[oid]()
 
     def _net_toggle_lan(self) -> None:
         if self.settings.lan_enabled:
             self.settings.lan_enabled = False
-            self._net_save()
+            self._save_setting()
             self.net_apply()
             self.notify("LAN access is off: the provider is reachable from this computer only.")
             return
@@ -255,7 +242,7 @@ class NetworkMixin:
 
         def turn_on() -> None:
             self.settings.lan_enabled = True
-            self._net_save()
+            self._save_setting()
             self.net_apply()
             if self.router and self.router.lan_port:
                 urls = ", ".join(self._lan_urls()) or f"port {self.settings.lan_port}"
@@ -318,7 +305,7 @@ class NetworkMixin:
                 self._net_setup()
             elif r == "remove":
                 self.settings.lan_enabled = False
-                self._net_save()
+                self._save_setting()
                 self.net_apply()
 
                 def run() -> None:
@@ -346,13 +333,10 @@ class NetworkMixin:
 
     def _net_set_allow(self, value: str) -> None:
         self.settings.lan_allow = value
-        self._net_save()
+        self._save_setting()
         w = self.net_win
         if w and w.firewall:
             self._net_setup()            # rewrite the firewall rule with the new list
-        else:
-            self.rebuild_menus()
-            self.tick()
 
     def _net_new_key(self) -> None:
         def named(name) -> None:
@@ -390,7 +374,7 @@ class NetworkMixin:
             if last:
                 self.settings.lan_enabled = False
                 self.settings.require_key_local = False
-                self._net_save()
+                self._save_setting()
                 self.net_apply()
                 self.notify("Last key revoked: LAN access and the local key requirement are off.", severity="warning")
             else:
@@ -407,7 +391,7 @@ class NetworkMixin:
             self.notify("Create an API key first (New API key…).", severity="warning")
             return
         self.settings.require_key_local = not self.settings.require_key_local
-        self._net_save()
+        self._save_setting()
         self.net_apply()
         self.notify("Apps on this computer now need an API key too." if self.settings.require_key_local
                     else "Apps on this computer no longer need a key.")

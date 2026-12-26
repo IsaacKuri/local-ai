@@ -107,9 +107,19 @@ async def main():
         check("preset selected + titled", sel and sel.model == "gemma-4-e4b-it-q4_k_m", sel.name if sel else "")
         check("back on main", isinstance(app.screen, MainScreen))
         # catalog engine path
-        app.rebuild_menus(); app.tick(); await pilot.pause(0.5)
+        async def storage_row(key):
+            scr.show_view("storage")
+            for _ in range(80):
+                await pilot.pause(0.25)
+                keys = [i.key for i in app.storage_rows]
+                if app.storage and key in keys:
+                    t = scr.query_one("#storage-table"); t.focus(); t.move_cursor(row=keys.index(key))
+                    await pilot.pause(0.3)
+                    return True
+            return False
+        check("added model listed in Models & storage", await storage_row("model:llama-cpp:gemma-4-e4b-it-q4_k_m"))
+        scr.show_view("setup"); await pilot.pause(0.6)
         ids = [menu.get_option_at_index(i).id for i in range(menu.option_count)]
-        check("added model listed", "setup:m:llama-cpp:gemma-4-e4b-it-q4_k_m" in ids)
         menu.focus(); menu.highlighted = ids.index("setup:wizard"); await pilot.press("enter")
         await wait_for(PickScreen, 5, "1. Engine"); await pick("xe-serve")
         check("xe-serve catalog list", await wait_for(PickScreen, 90, "2. Model (xe-serve)"))
@@ -139,9 +149,7 @@ async def main():
         check("export zip", "config/models/llama-cpp/gemma-4-e4b-it-q4_k_m.toml" in names
               and f"config/profiles/llama-cpp/{app.ctx.gpu.profile}.toml" in names, f"{len(names)} files")
         # remove the xe model through the menu
-        scr.show_view("setup"); await pilot.pause(0.6)
-        ids = [menu.get_option_at_index(i).id for i in range(menu.option_count)]
-        menu.focus(); menu.highlighted = ids.index("setup:m:xe-serve:qwen4-35b-a3b-exl3-365"); await pilot.press("enter")
+        await storage_row("model:xe-serve:qwen4-35b-a3b-exl3-365"); await pilot.press("enter")
         await wait_for(ConfirmScreen, 5); await pick("remove")
         await wait_for(ConfirmScreen, 5); await pick("go"); await pilot.pause(1)
         check("removed from the list", not mf.exists())

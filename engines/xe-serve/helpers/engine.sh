@@ -21,13 +21,11 @@
 #   restart          stop + start
 #   status           is it running, pid, health
 #   bench            quick end-to-end speed test through the running server
-#   download         download the XeBit4.3 checkpoint + PLE table (resumable)
 #   catalog          the models this build lists for the selected card, as JSON (guided model setup)
 #   repo <id> [rev]  what it can run from a Hugging Face repository, as JSON (guided model setup)
 #   prepare          convert what needs converting after a download (a LoRA, DeepSeek's Engram hash data,
 #                    16-bit weights to EXL3)
 #   models [list]    model files, sizes, free disk space
-#   models verify    check every file against Hugging Face (size + sha256)
 #   uninstall        stop the server and delete the xe-serve checkout/build,
 #                    ~/.local/bin link, cache and logs (models are kept)  (asks; -y skips)
 #
@@ -61,10 +59,8 @@ GPU_PCI="${GPU_PCI:-$(ik_gpu pci)}"     # vendor:device of the selected card
 # Device index; empty = the one whose PCI id matches GPU_PCI (multi-GPU / iGPU safe)
 DEVICE="${DEVICE:-}"
 
-# Default Qwen4 checkpoint; manifests set TIER per model.
-TIER="${TIER:-XeBit4.3}"
 MODELS_ROOT="$(ik_models_dir)"
-MODEL_DIR="${MODEL_DIR:-$MODELS_ROOT/Qwen4-35B-A3B-$TIER}"   # keep on ext4, NOT /mnt/c
+MODEL_DIR="${MODEL_DIR:-$MODELS_ROOT/Qwen4-35B-A3B-XeBit4.3}"   # keep on ext4, NOT /mnt/c
 PLE_DIR="${PLE_DIR:-$MODELS_ROOT/Qwen4-35B-A3B-PLE}"
 # INT8 table (19.4 GiB, full precision) needs >= 32 GiB host RAM.
 # ngram_lm4_row128.bin (9.5 GiB) is the half-RAM option.
@@ -181,24 +177,6 @@ cmd_version() {
   commit="$("$XS_BIN" --version 2>/dev/null | sed -n 's/.*(commit \([0-9a-f]\{7,\}\).*/\1/p' || true)"
   git -C "$XS_DIR" describe --tags --always "${commit:-HEAD}" 2>/dev/null \
     || git -C "$XS_DIR" describe --tags --always
-}
-
-fetch() {  # fetch <hf-repo> <file> <dest-dir>   (resumable)
-  local url="https://huggingface.co/$1/resolve/main/$2" dest="$3/$2"
-  mkdir -p "$(dirname "$dest")"
-  log "Downloading $1/$2"
-  curl -L --fail --retry 5 --retry-delay 5 -C - -o "$dest" "$url"
-}
-
-cmd_download() {
-  local repo="SergiioB/Qwen4-35B-A3B-$TIER" f
-  # Every file in the checkpoint repo (weights, tokenizer, config, vision tower)
-  for f in $(curl -fsSL "https://huggingface.co/api/models/$repo/tree/main?recursive=1" \
-             | python3 -c 'import sys,json; [print(x["path"]) for x in json.load(sys.stdin) if x["type"]=="file" and not x["path"].startswith(".")]'); do
-    fetch "$repo" "$f" "$MODEL_DIR"
-  done
-  fetch "SergiioB/Qwen4-35B-A3B-PLE" "$PLE_FILE" "$PLE_DIR"
-  du -sh "$MODEL_DIR" "$PLE_DIR"
 }
 
 cmd_check() { "$(find_bin)" --list-devices; free -g; }
@@ -350,7 +328,7 @@ cmd_serve() {
 
 cmd_args() { echo "$(find_bin) $(server_args | tr '\n' ' ')"; }
 
-cmd_start() { ik_start 'TIER|MODEL_DIR|PLE_DIR|PLE_FILE|MAX_SEQ|MAX_CONCURRENT|MTP_K|PREFILL_SLICE|KV_QUANT|KV_DTYPE|SUFFIX_DRAFT|DSPARK|DFLASH|DFLASH_K|MOE_HOST_GB|VRAM_RESERVE_MB|ENGRAM_DIR|HOT_PROFILE|LORA|LORA_DIR|LORA_SCALE|VISION|REASONING|MAX_ALLOC_MB|EXTRA_ARGS|XS_DIR|XS_BIN|DEVICE'; }
+cmd_start() { ik_start 'MODEL_DIR|PLE_DIR|PLE_FILE|MAX_SEQ|MAX_CONCURRENT|MTP_K|PREFILL_SLICE|KV_QUANT|KV_DTYPE|SUFFIX_DRAFT|DSPARK|DFLASH|DFLASH_K|MOE_HOST_GB|VRAM_RESERVE_MB|ENGRAM_DIR|HOT_PROFILE|LORA|LORA_DIR|LORA_SCALE|VISION|REASONING|MAX_ALLOC_MB|EXTRA_ARGS|WDDM_CHUNK_MB|XS_DIR|XS_BIN|DEVICE'; }
 cmd_stop()    { stop_server; }
 cmd_status()  { status_server; }
 cmd_restart() { stop_server; sleep 1; cmd_start; }
@@ -402,7 +380,7 @@ cmd_models() {
   local sub="${1:-list}"; shift || true
   case "$sub" in
     list)
-      log "Models for xe-serve (tier: $TIER, PLE table: $PLE_FILE)"
+      log "Models for xe-serve (PLE table: $PLE_FILE)"
       storage_report "$MODEL_DIR" "$PLE_DIR"
       local d
       for d in "$MODEL_DIR" "$PLE_DIR"; do
@@ -410,10 +388,7 @@ cmd_models() {
         find -L "$d" -maxdepth 1 -type f -size +1M -printf "%s $(basename "$d")/%P\n" \
           | sort -k2 | numfmt --field=1 --to=iec --padding=10 | sed 's/^/  /'
       done ;;
-    verify)
-      TIER="$TIER" MODEL_DIR="$MODEL_DIR" PLE_DIR="$PLE_DIR" PLE_FILE="$PLE_FILE" \
-        python3 "$SCRIPT_DIR/verify-download.py" --sha ;;
-    *) die "usage: $0 models [list|verify]  (download/delete: ik-local-ai-cli -> Models & storage)" ;;
+    *) die "usage: $0 models [list]  (download/verify/delete: ik-local-ai-cli -> Models & storage)" ;;
   esac
 }
 
@@ -434,5 +409,5 @@ cmd_uninstall() {
   log "xe-serve uninstalled."
 }
 
-ik_main xe-serve "install activate version info download check serve args start stop restart status bench models uninstall catalog repo prepare" \
-  "$XS_DIR" "${MODEL_DIR:-$TIER}" "$@"
+ik_main xe-serve "install activate version info check serve args start stop restart status bench models uninstall catalog repo prepare" \
+  "$XS_DIR" "$MODEL_DIR" "$@"

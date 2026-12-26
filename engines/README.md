@@ -30,7 +30,6 @@ engines/<id>/
 | `health` | Path polled until the server is ready. |
 | `default_port` | The engine's public port. With the CLI, the wake proxy listens here and the engine on port + 1. |
 | `default_src` | Where `install` clones and builds. `{data}` is `~/.local/share/ik-local-ai`. Users can override it per engine in `config.toml`. |
-| `[source] legacy_src` | Optional: where an older layout put this engine's checkout; `install.sh` offers to reuse it instead of rebuilding. |
 | `priority` | Preferred engine when several fit the GPU (higher wins). |
 | `scaffold` | `true` means listed but not installable or runnable. |
 | `[provider] context_env`, `context_default`, `slots_env` | How presets show up in the model provider's `/v1/models`: the env var holding the per-request context length (fallback `context_default`) and the parallel slot count. |
@@ -208,7 +207,7 @@ uses        = ["agents", "coding", "parallel"]   # agents coding chat reasoning 
 [model]
 id = "qwen4-35b-a3b-xebit4.3"
 name = "…"
-family = "Qwen4-35B-A3B"       # base model: model provider ids are <family>-<preset id>
+family = "Qwen4-35B-A3B"       # base model: the provider groups profiles by it
 arch = "qwen4moe"              # model card for the Ollama / LM Studio listings:
 params = "35B-A3B"             #   architecture, parameter label, quantization,
 quant = "XeBit4.3"             #   bits per weight, file format, publisher
@@ -293,7 +292,7 @@ repo     = "SergiioB/Qwen4-35B-A3B-XeBit4.9"
 - **Model provider:** `family` names the base model in `/v1/models` (ids like `qwen4-35b-a3b-128k-xebit4.3-int8-4slots`, the title as a slug; names are the preset titles, e.g. `Qwen4-35B-A3B · 128K · XeBit4.3+INT8 · 4 slots`); without it, the part of `name` before ` · ` is used. `vision` lists the files that make image input work (a vision tower, an `mmproj`); the model is advertised as `text+image` only when all of them exist and the preset doesn't set `VISION=0`.
 - **Per-model limits:** an engine runs several model families, and not every family gets every feature. `capabilities` says what *this model on this engine* does natively, `features_off` removes engine features, `thinking = "always"` marks a model whose reasoning can't be switched off, and `thinking = "off-by-default"` one that reasons only when asked (a preset with `REASONING = "on"` makes the provider ask). Presets turn vision and reasoning off with `VISION = "0"` / `REASONING = "off"` (both engines' helpers honour them). The provider advertises exactly that and refuses the rest with a 400 before loading anything.
 - **Tools for every model:** when `capabilities` lacks `tools` (Inkling-2 on xe-serve), the provider does tool calling itself through the prompt (`tool_mode` `prompt`, see `cli/README.md`). Set `tool_mode = "prompt"` to use that even on an engine with native tools, or `tool_mode = "off"` to refuse tools for a model.
-- **Model-specific engine settings** go in `[env]` too (e.g. Gemma-4's `MAX_ALLOC_MB`, see below).
+- **Model-specific engine settings** go in `[env]` too (e.g. Gemma-4's `MAX_ALLOC_MB`).
 - **Shared files:** manifests can share files. Deleting one keeps files that another downloaded manifest still uses.
 
 - **Models you add** with the guided setup are manifests in `~/.config/ik-local-ai/models/<engine>/<id>.toml` (same format, `origin` user); an id that a curated manifest already uses is skipped with a warning.
@@ -331,6 +330,7 @@ affects = "context"       # context | slots | kv | offload: what the memory esti
   handles on this platform. The setup compares the model's embedding table (vocab × hidden × 2,
   from its metadata) and warns before the download, except for the architectures in `max_buffer_ok`.
 - **Engine `[fit] kv_bytes`:** bytes per KV element with the default KV type (q8_0 = 1.0625, bf16 = 2). The setup estimates `kv_kib_per_token` from the model's own metadata (GGUF header or `config.json`: full-attention layers, KV heads, head size; sliding-window, hybrid and shared-KV layers counted apart) [ref: gguf-spec].
+- **Engine `[fit] host_tensors` / `expert_host_env`:** for the memory map: a regular expression for the tensors the engine keeps in host RAM, and the env var that holds the GiB of experts moved there.
 - **Safe defaults:** the param defaults, the model's `[defaults]`, then the machine: the largest context that keeps the estimate within 88 % of VRAM (at most 128K), one request at a time, CPU offload only when the weights don't fit, features on when their files exist. The context is halved until the estimate fits.
 
 ### Model catalog
@@ -371,19 +371,8 @@ n-gram/engram table size); each choice adds its sources, env and memory. Paths u
 repository keeps each size on its own branch, and the user picks one. `error` is shown to the user after the
 repository's name, so say what to do instead.
 
-## xe-serve: models other than Qwen4
-
-`helpers/engine.sh` reads `model_type` from `MODEL_DIR/config.json`:
-
-| Family | Manifest | Engine settings |
-|---|---|---|
-| Qwen4 (`qwen4_moe`) | `qwen4-35b-a3b-xebit4.3*` | n-gram table (`PLE_*`), `MTP_K`, `PREFILL_SLICE`, `MAX_CONCURRENT` up to the KV pool, `KV_QUANT` |
-| Gemma-4 (`gemma4`) | `gemma-4-26b-a4b-int4` | `SUFFIX_DRAFT` (exact n-gram drafting), `KV_DTYPE`, `MAX_ALLOC_MB = 2048` |
-| Inkling-2 (`inkling2_loop`) | `inkling-2-mini-nvfp4` | `DSPARK` (built-in drafter depth) |
-
-- **Concurrency:** xe-serve batches slots on Qwen4 only, so Gemma-4 and Inkling-2 presets set `MAX_CONCURRENT = 1`.
-- **`MAX_ALLOC_MB`:** under WSL the driver caps one GPU buffer at 1 GiB, and Gemma-4 26B's embedding table is 1.38 GiB. The setting exports the compute runtime's `OverrideMaxMemAllocSizeMb` debug key (with `NEOReadDebugKeys=1`); keep it below 4096.
-- **`./engine.sh args`** prints the xe-serve command line a preset would run, without starting anything.
+An engine that makes a model from what was downloaded adds `convert = {"to": "<folder>", "note": "<what it takes>"}` to the
+entry and `"temporary": true` to the sources it doesn't need afterwards, and does the work in `engine.sh prepare`.
 
 ## Adding an engine
 

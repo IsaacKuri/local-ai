@@ -74,8 +74,8 @@ class DashboardView(View, Vertical):
         dec = [(x, e.decode_tps) for x, e in zip(ev_x, events) if e.decode_tps]
         self._plot("plot-gen",
                    lines=[(list(se.gen_tps), "live, all requests", "green")],
-                   points=[([x for x, _ in dec], [y for _, y in dec], "decode per request", "yellow", "left")])
-        # 2) prompt processing per request (left axis) + TTFT (right axis)
+                   points=[([x for x, _ in dec], [y for _, y in dec], "decode per request", "yellow")])
+        # 2) prompt processing per request
         # TTFT is shown in the text area only
         self._plot("plot-prefill", lines=[(list(se.prefill_tps), "prefill tok/s", "cyan")])
         # 3) memory, 4) GPU
@@ -135,7 +135,7 @@ class DashboardView(View, Vertical):
 
     def _plot(self, pid, lines=(), points=(), ymax=None) -> None:
         """lines: [(ys, label, colour)] one value per second, newest last.
-        points: [(xs, ys, label, colour, yside)] events at x = seconds ago."""
+        points: [(xs, ys, label, colour)] events at x = seconds ago."""
         w = self.query_one(f"#{pid}", PlotextPlot)
         plt = w.plt
         plt.clear_data()
@@ -144,22 +144,15 @@ class DashboardView(View, Vertical):
             if ys:
                 plt.plot(list(range(-len(ys) + 1, 1)), list(ys), label=lab, color=col, marker="braille")
                 has_data = True
-        right_top = 0.0
-        for xs, ys, lab, col, side in points:
+        for xs, ys, lab, col in points:
             if xs:
-                plt.scatter(xs, ys, label=lab, color=col, marker="●", yside=side)
+                plt.scatter(xs, ys, label=lab, color=col, marker="●")
                 has_data = True
-                if side == "right":
-                    right_top = max(right_top, max(ys))
         if not has_data:
             plt.plot([0], [0], color="gray")
         if ymax is None:
-            left = [v for ys, _, _ in lines for v in ys] + \
-                   [v for xs, ys, _, _, side in points if side == "left" for v in ys]
-            ymax = max(10.0, max(left, default=0) * 1.15)
+            ymax = max(10.0, max((v for _, ys, *_ in [(0, *x) for x in lines] + list(points) for v in ys), default=0) * 1.15)
         plt.ylim(0, ymax)
-        if any(side == "right" for *_, side in points):
-            plt.ylim(0, max(1.0, right_top * 1.25), yside="right")
         plt.xlim(-HISTORY + 1, 0)
         plt.xlabel("seconds ago")
         w.refresh()

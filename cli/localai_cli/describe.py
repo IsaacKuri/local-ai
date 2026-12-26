@@ -45,6 +45,14 @@ class Facts:
         return self.vram_gib <= self.plan_gib
 
 
+def kv_gib(eng: Engine, m: ModelManifest | None, env: dict[str, str], tokens: int, slots: int = 1) -> float:
+    """KV cache of a context of `tokens`, with the KV type `env` picks (0 = no data)."""
+    if not (m and m.fit):
+        return 0.0
+    scale = eng.kv_scale.get(env.get(eng.kv_env, ""), 1.0) if eng.kv_env else 1.0
+    return m.fit.kv_kib_per_token * scale * tokens * (slots if eng.context_per_slot else 1) / 2**20
+
+
 def facts(eng: Engine, p: Preset, gpu: Gpu | None, models_dir: Path) -> Facts:
     m = eng.models.get(p.model)
     env = {**(m.env(models_dir) if m else {}), **p.env}
@@ -73,9 +81,7 @@ def facts(eng: Engine, p: Preset, gpu: Gpu | None, models_dir: Path) -> Facts:
     # memory: measured for this preset, else the manifest's line (KV x context, scaled by the KV type)
     vram, measured = p.vram_gib, bool(p.vram_gib)
     if not vram and m and m.fit and m.fit.base_gib:
-        tokens = p.context * (p.slots if eng.context_per_slot else 1)
-        scale = eng.kv_scale.get(env.get(eng.kv_env, ""), 1.0) if eng.kv_env else 1.0
-        vram = m.fit.base_gib + m.fit.kv_kib_per_token * scale * tokens / 2**20
+        vram = m.fit.base_gib + kv_gib(eng, m, env, p.context, p.slots)
     host = m.fit.host_gib if m and m.fit else (m.min_ram_gib if m else 0)
     offload_note = ""
     try:

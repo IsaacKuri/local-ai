@@ -13,7 +13,6 @@ import time
 from dataclasses import dataclass, field
 
 from rich.text import Text
-from textual import work
 
 from . import models as mdl
 from . import selfupdate as su
@@ -594,15 +593,21 @@ class EnginesMixin:
                          lambda tag: tag and (self._switch_back(eng) if tag == "kept:" else self.confirm_install(
                              eng, next(x for x in info.releases if x.tag == tag))))
 
+    def _serving(self, eng: Engine) -> bool:
+        return self.manager.serves(eng) and self.manager.state.phase in ("starting", "ready", "unloaded", "external")
+
+    def _started(self, job, said: str) -> None:
+        """Say that a job started, or why it didn't (jobs.start returns a text then)."""
+        failed = isinstance(job, str)
+        self.notify(job if failed else said, severity="error" if failed else "information", timeout=10)
+
     def _switch_back(self, eng: Engine) -> None:
-        st = self.manager.state
-        if self.manager.serves(eng) and st.phase in ("starting", "ready", "unloaded", "external"):
+        if self._serving(eng):
             self._stop_then(lambda: self._switch_back(eng))
             return
         res = self.jobs.start(eng.id, "rollback to the kept build", eng.log_dir / "rollback.log",
                               lambda job: builds.rollback(self.ctx, eng, job.log))
-        self.notify(res if isinstance(res, str) else f"Switching {eng.name} to the kept build",
-                    severity="error" if isinstance(res, str) else "information")
+        self._started(res, f"Switching {eng.name} to the kept build")
 
     def confirm_install(self, eng: Engine, rel: updates.Release) -> None:
         info = self.engine_info.get(eng.id, EngineInfo())
@@ -636,8 +641,7 @@ class EnginesMixin:
         body.append("It is built apart and has to load a model before it replaces the installed version, which is kept "
                     "for an instant rollback.\n" if eng.isolated else
                     "Installed in place: going back later means installing the older version again.\n", style="dim")
-        st = self.manager.state
-        if self.manager.serves(eng) and st.phase in ("starting", "ready", "unloaded", "external"):
+        if self._serving(eng):
             body.append("The running server of this engine will be stopped first.\n", style="yellow")
 
         def go(at: int = 0) -> None:
@@ -655,18 +659,14 @@ class EnginesMixin:
         self.with_support_check(eng, "install", go)
 
     def _start_install(self, eng: Engine, ref: str) -> None:
-        st = self.manager.state
-        if self.manager.serves(eng) and st.phase in ("starting", "ready", "unloaded", "external"):
+        if self._serving(eng):
             self._stop_then(lambda: self._start_install(eng, ref))
             return
         log = eng.log_dir / "install.log"
         if log.exists():
             log.rename(log.with_suffix(".log.1"))
         res = self.jobs.start(eng.id, f"build {ref}", log, lambda job: builds.install(self.ctx, eng, ref, job))
-        if isinstance(res, str):
-            self.notify(res, severity="error")
-        else:
-            self.notify(f"Building {eng.name} {ref} — follow it in Logs (l) → {eng.name} install", timeout=10)
+        self._started(res, f"Building {eng.name} {ref} — follow it in Logs (l) → {eng.name} install")
 
     # ------------------------------------------------------------ models --
     def _model_action(self, eng: Engine, m, action: str | None) -> None:
@@ -674,18 +674,7 @@ class EnginesMixin:
             fn = mdl.download if action == "download" else mdl.verify
             res = self.jobs.start(eng.id, f"{action} {m.id}", eng.log_dir / "models.log",
                                   lambda job: fn(self.ctx, eng, m, job))
-            if isinstance(res, str):
-                self.notify(res, severity="error")
-            else:
-                self.notify(f"{action.title()} started: {m.name} — follow it in Downloads (stop / retry there)")
-        elif action == "delete":
-            if self.in_use(eng, m):
-                return
-            self.push_screen(ConfirmScreen(f"Delete {m.name}?",
-                                           f"Deletes its files from {self.ctx.cfg.models_dir}. Files shared with "
-                                           "another downloaded model are kept.",
-                                           [("cancel", "Cancel", "bold"), ("delete", "Delete", "red")]),
-                             lambda r: r == "delete" and not self.in_use(eng, m) and self._delete_model(eng, m))
+            self._started(res, f"{action.title()} started: {m.name} — follow it in Downloads (stop / retry there)")
 
     def in_use(self, eng: Engine, m) -> bool:
         """Tell the user when the model's files can't go now. Asked again after the dialog: a request may have
@@ -700,21 +689,6 @@ class EnginesMixin:
         self.notify(f"{m.name} {why}", severity="error")
         return True
 
-    @work(thread=True, group="models")
-    def _delete_model(self, eng: Engine, m) -> None:
-        try:
-            if m.origin == "user":            # added with Model setup: it leaves the lists too
-                from . import modelsetup as ms
-                gone = ms.remove(self.ctx, eng, m, files=True)
-                self._on_ui(self.notify, f"Deleted {m.name}" + (f" and its presets: {', '.join(gone)}" if gone else ""))
-                self._on_ui(self.reload_context)
-            else:
-                removed = mdl.delete(self.ctx, eng, m)
-                self._on_ui(self.notify, f"Deleted {len(removed)} files of {m.name}")
-        except Exception as exc:
-            self._on_ui(self.notify, f"Delete failed: {exc}", severity="error")
-        self._on_ui(self.disk_changed)
-
     # --------------------------------------------------------- uninstall --
     def act_uninstall(self, eng: Engine) -> None:
         info = self.engine_info.get(eng.id, EngineInfo())
@@ -726,8 +700,7 @@ class EnginesMixin:
                          lambda r: r == "go" and self._uninstall(eng))
 
     def _uninstall(self, eng: Engine) -> None:
-        st = self.manager.state
-        if self.manager.serves(eng) and st.phase in ("starting", "ready", "unloaded", "external"):
+        if self._serving(eng):
             self._stop_then(lambda: self._uninstall(eng))
             return
 

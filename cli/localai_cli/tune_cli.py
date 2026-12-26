@@ -14,7 +14,6 @@ Trials never change the user's settings; only `save` writes a preset, marked AI-
 """
 from __future__ import annotations
 
-import argparse
 import json
 import sys
 from dataclasses import asdict
@@ -53,19 +52,12 @@ def _row(r: dict) -> str:
 
 
 def run(argv: list[str]) -> int:
-    ap = argparse.ArgumentParser(prog="ik-local-ai-cli tune", description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = cliutil.parser("tune", __doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    def cmd(name, help_):
-        p = sub.add_parser(name, help=help_)
-        p.add_argument("--json", action="store_true")
-        return p
-    cmd("guide", "the tuning loop")
-    p = cmd("knobs", "settings a preset can change")
-    p.add_argument("preset")
-    p = cmd("trial", "measure a preset (with changes) on test ports")
-    p.add_argument("preset")
+    cliutil.cmd(sub, "guide", "the tuning loop")
+    cliutil.cmd(sub, "knobs", "settings a preset can change", "preset")
+    p = cliutil.cmd(sub, "trial", "measure a preset (with changes) on test ports", "preset")
     p.add_argument("--set", action="append", metavar="KEY=VALUE", help="setting id or engine env var; repeat")
     p.add_argument("--tests", default=",".join(DEFAULT_TESTS), help=f"comma list of {', '.join(TESTS)}")
     p.add_argument("--prompt-tokens", type=int, default=4096, help="prompt length for the speed test (default 4096)")
@@ -79,35 +71,30 @@ def run(argv: list[str]) -> int:
     p.add_argument("--request-timeout", type=float, default=900,
                    help="seconds per test request (raise it for deep needles: a 1M-token prefill takes many minutes)")
     p.add_argument("--allow-busy-gpu", action="store_true", help="run although another engine holds the GPU")
-    p = cmd("trials", "past trials")
+    p = cliutil.cmd(sub, "trials", "past trials")
     p.add_argument("--engine", default="")
     p.add_argument("--preset", default="")
     p.add_argument("--model", default="")
-    p = cmd("show", "one trial in full")
-    p.add_argument("trial")
-    p = cmd("save", "save a trial as an AI-tuned preset")
-    p.add_argument("trial")
+    cliutil.cmd(sub, "show", "one trial in full", "trial")
+    p = cliutil.cmd(sub, "save", "save a trial as an AI-tuned preset", "trial")
     p.add_argument("--agent", required=True, help="who tuned it, e.g. \"Claude Opus 5 via Hermes\"")
     p.add_argument("--name", default="", help="what it is for (Agents, Long context); default: the base preset's")
     p.add_argument("--id", default="", help="preset id (default: derived, ends in -ai; the same id replaces it)")
     p.add_argument("--notes", default="", help="why these settings (shown in the preset)")
     p.add_argument("--baseline", default="", help="trial id of the untuned baseline (recorded for comparison)")
     p.add_argument("--force", action="store_true", help="save although some tests failed (noted in the preset)")
-    cmd("list", "AI-tuned presets")
-    p = cmd("remove", "delete an AI-tuned preset")
-    p.add_argument("preset")
+    cliutil.cmd(sub, "list", "AI-tuned presets")
+    cliutil.cmd(sub, "remove", "delete an AI-tuned preset", "preset")
     a = ap.parse_args(argv[1:] if argv[:1] == ["tune"] else argv)
     return cliutil.guarded(_run, a)
 
 
 def _run(a) -> int:
     if a.cmd == "guide":
-        cliutil.out(a, {"guide": GUIDE}, GUIDE)
-        return 0
+        return cliutil.out(a, {"guide": GUIDE}, GUIDE)
     if a.cmd == "trials":
         rs = trials(a.engine, a.preset, a.model)
-        cliutil.out(a, rs, "\n".join(_row(r) for r in rs) or "no trials yet")
-        return 0
+        return cliutil.out(a, rs, "\n".join(_row(r) for r in rs) or "no trials yet")
     if a.cmd == "show":
         print(json.dumps(get_trial(a.trial), indent=1))
         return 0
@@ -128,14 +115,13 @@ def _run(a) -> int:
                 "engine_env_note": "Engine env vars in CAPITALS not listed here can be set too (see "
                                    f"engines/{eng.id}/README.md); they are passed through unchecked.",
                 "ai_tuned": p.tuning or None}
-        cliutil.out(a, data, f"{p.name}  ({eng.name} preset {p.id})\n" + "\n".join(
+        return cliutil.out(a, data, f"{p.name}  ({eng.name} preset {p.id})\n" + "\n".join(
             f"  {x.id:<12} {x.env:<16} = {p.env.get(x.env, '') or '(default ' + (x.default or 'engine') + ')':<16} "
             f"{x.label}" + (f"  [{'|'.join(c or 'default' for c in x.choices)}]" if x.choices else "")
             + (f"  [{x.min}..{x.max}]" if x.max else "") + (f"\n{'':16}affects: {x.affects}" if x.affects else "")
             for x in ps)
             + (f"\n  estimate: ~{f.vram_gib:.1f} GiB of {f.plan_gib:.1f} planned" if f else "")
             + f"\n  {data['engine_env_note']}")
-        return 0
     if a.cmd == "trial":
         try:
             pp, ep = (int(x) for x in a.ports.split(","))
@@ -158,22 +144,19 @@ def _run(a) -> int:
         pid, path, r = save(ctx, a.trial, a.agent, a.name, a.id, a.notes, a.baseline, a.force)
         found = ctx.find_preset(pid)
         p = found[2] if found else None
-        cliutil.out(a, {"preset": pid, "title": p.name if p else pid, "provider_model": p.model_key if p else "",
+        return cliutil.out(a, {"preset": pid, "title": p.name if p else pid, "provider_model": p.model_key if p else "",
                  "file": str(path), "tuning": p.tuning if p else {}, "env": r["env"]},
              f"Saved AI-tuned preset {pid}: {p.name if p else ''}\n  file: {path}\n"
              f"  provider model id: {p.model_key if p else ''}\n  check it: ik-local-ai-cli tune trial {pid}")
-        return 0
     if a.cmd == "list":
         rows = [{"id": p.id, "engine": e.id, "title": p.name, "model_key": p.model_key, "tuning": p.tuning,
                  "decode_tps": p.decode_tps, "prefill_tps": p.prefill_tps, "vram_gib": p.vram_gib}
                 for e, _, p in ctx.presets() if p.ai_tuned]
-        cliutil.out(a, rows, "\n".join(f"{r['id']:<40} {r['title']}\n    by {r['tuning'].get('agent')} on {r['tuning'].get('at')}"
+        return cliutil.out(a, rows, "\n".join(f"{r['id']:<40} {r['title']}\n    by {r['tuning'].get('agent')} on {r['tuning'].get('at')}"
                                 f" from {r['tuning'].get('base_preset')} ({r['tuning'].get('changes')}); decode "
                                 f"{r['decode_tps']} tok/s, prefill {r['prefill_tps']} tok/s, VRAM {r['vram_gib']} GiB"
                                 for r in rows) or "no AI-tuned presets")
-        return 0
     if a.cmd == "remove":
         path = remove(ctx, a.preset)
-        cliutil.out(a, {"removed": a.preset, "file": str(path)}, f"Removed AI-tuned preset {a.preset} from {path}")
-        return 0
+        return cliutil.out(a, {"removed": a.preset, "file": str(path)}, f"Removed AI-tuned preset {a.preset} from {path}")
     return 2

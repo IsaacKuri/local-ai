@@ -1,5 +1,5 @@
 """Model setup view: the guided setup (engine → model → quantization and options → download →
-settings → preset for this card), the models you added, and settings export/import.
+settings → preset for this card), and settings export/import.
 
 All the logic is in modelsetup.py / backup.py (shared with `ik-local-ai-cli model ...`); this file
 only drives the screens. Every action is a menu entry; network work runs in worker threads and
@@ -67,25 +67,14 @@ class SetupMixin:
 
     # ------------------------------------------------------------- menu --
     def setup_view(self) -> MenuPane:
-        return MenuPane("setup", "setup", 46, key=self.setup_key, build=self.build_setup_menu, detail=self.setup_detail,
+        return MenuPane("setup", "setup", 46, key=tuple, build=self.build_setup_menu, detail=self.setup_detail,
                         act=self.setup_action)
-
-    def setup_key(self) -> tuple:
-        return (tuple(sorted(f"{e.id}/{m.id}" for e in self.ctx.engines.values() for m in e.models.values() if m.origin == "user")),
-                tuple((j.id, j.status) for j in self.jobs.jobs[-5:]))
 
     def build_setup_menu(self) -> list:
         from textual.widgets.option_list import Option
-        added = [(e, m) for e in self.ctx.engines.values() for m in e.models.values() if m.origin == "user"]
         opts = [Option(Text("✚ Set up a model (guided)…", style="bold green"), id="setup:wizard")]
         for e in [e for e in self.ctx.engines.values() if e.takes_repos and not e.scaffold]:
             opts.append(Option(f"⌕ Search Hugging Face ({e.name})…", id=f"setup:search:{e.id}"))
-        opts.append(None)
-        opts.append(Option(Text(f"Models you added ({len(added)})", style="bold"), id="setup:hdr", disabled=True))
-        for e, m in added:
-            s = mdl.status(m, self.ctx.cfg.models_dir)
-            opts.append(Option(Text.assemble(("  ✓ " if s.present else "  ○ ", "green" if s.present else ""),
-                                             m.name[:40], (f"  {e.name}", "dim")), id=f"setup:m:{e.id}:{m.id}"))
         opts += [None, Option("↻ Refresh engine model lists", id="setup:catalogs")]
         return opts
 
@@ -102,7 +91,7 @@ class SetupMixin:
                      "6. Settings — context, parallel requests, KV cache, MTP, vision… with safe defaults for\n"
                      "   this machine and a live memory estimate.\n"
                      "7. Profile — saved for this card; it shows up in Model profiles and the provider.\n\n")
-            t.append("Everything you add lives in ~/.config/ik-local-ai (kept by updates; Export saves it).\n"
+            t.append("The models you added are in Models & storage. Everything you add lives in ~/.config/ik-local-ai (kept by updates; Export saves it).\n"
                      "Agents: `ik-local-ai-cli model guide` runs the same steps from the command line.", style="dim")
             for e in self.ctx.engines.values():
                 if not e.scaffold:
@@ -116,21 +105,6 @@ class SetupMixin:
             e = self.ctx.engines[oid.split(":", 2)[2]]
             t.append(f"Search Hugging Face for {e.name}\n\n", style="bold")
             t.append(_search_help(e))
-        elif oid.startswith("setup:m:"):
-            _, _, eid, mid = oid.split(":", 3)
-            e = self.ctx.engines.get(eid)
-            m = e.models.get(mid) if e else None
-            if m:
-                s = mdl.status(m, self.ctx.cfg.models_dir)
-                t.append(f"{m.name}\n", style="bold")
-                t.append(f"{e.name} · {m.description}\n\n", style="dim")
-                t.append(f"On disk: {mdl.fmt_size(s.size)} · {s.note}\n")
-                t.append(f"Manifest: {m.file}\n", style="dim")
-                for src in m.sources:
-                    t.append(f"  hf.co/{src.repo}{'@' + src.revision if src.revision else ''} → {src.dest}\n", style="dim")
-                users = [p for prof in e.profiles for p in prof.presets if p.model == m.id]
-                t.append("\nPresets: " + (", ".join(f"{p.id} ({p.name})" for p in users) if users else "none yet") + "\n")
-                t.append("\nEnter: download, make a profile, or remove it from the list.", style="dim")
         elif oid == "setup:export":
             t.append("Export settings\n\n", style="bold")
             t.append("One zip with config.toml, gpus.toml, the UI settings, your presets, the models you\n"
@@ -159,11 +133,6 @@ class SetupMixin:
             e = self.ctx.engines.get(oid.split(":", 2)[2])
             if e:
                 self.setup_search(e)
-        elif oid.startswith("setup:m:"):
-            _, _, eid, mid = oid.split(":", 3)
-            e = self.ctx.engines.get(eid)
-            if e and mid in e.models:
-                self.setup_model_menu(e, e.models[mid])
         elif oid == "setup:export":
             self.setup_export()
         elif oid == "setup:import":
@@ -419,7 +388,7 @@ class SetupMixin:
         if res == "download":
             self._model_action(e, m, "download")
         if res == "add":
-            self.notify(f"Added {m.name}: Model setup → Models you added", timeout=8)
+            self.notify(f"Added {m.name}: it is in Models & storage", timeout=8)
             return
         self.setup_params(e, m)
 
@@ -456,20 +425,7 @@ class SetupMixin:
         self.notify(f"Profile saved: {found[2].name if found else pid} — Model profiles"
                     + ("" if present else " (start it once the download finishes)"), timeout=12)
 
-    # ------------------------------------------------------ models you added --
-    def setup_model_menu(self, e: Engine, m) -> None:
-        s = mdl.status(m, self.ctx.cfg.models_dir)
-        choices = [("params", "Make a profile (settings)…", "bold green"),
-                   ("download", "Resume download" if s.size and not s.present else
-                    ("Download again / repair" if s.present else "Download"), ""),
-                   ("verify", "Verify (size + sha256)", "")]
-        if left := sum(p.stat().st_size for p in mdl.source_files(self.ctx, m)):
-            choices.append(("originals", f"Delete the originals it was converted from ({mdl.fmt_size(left)})…", ""))
-        choices += [
-                   ("remove", "Remove…", "red"), ("cancel", "Cancel", "")]
-        self.push_screen(ConfirmScreen(m.name, self.setup_detail(f"setup:m:{e.id}:{m.id}"), choices, wide=True),
-                         lambda r: self._setup_model_do(e, m, r))
-
+    # ----------------------- models you added (the menu is in storage_ui.py) --
     def _setup_model_do(self, e: Engine, m, r: str | None) -> None:
         if r == "params":
             self.setup_params(e, m)

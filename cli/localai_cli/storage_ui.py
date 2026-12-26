@@ -1,7 +1,7 @@
 """Models & storage view: sizes, what is downloaded, and delete / verify from the table.
 
 Enter on a row opens its actions (download, verify, delete, mark for a batch delete, show or hide
-models that aren't downloaded). The keys d / Delete, Space and a are shortcuts for the same actions.
+models that aren't downloaded; for a model you added also make a profile and remove). The keys d / Delete, Space and a are shortcuts for the same actions.
 """
 from __future__ import annotations
 
@@ -25,6 +25,11 @@ from .storage import StorageItem, collect, delete_other, human
 
 RESCAN_S = 30
 KIND_ORDER = {"model": 0, "other": 1, "engine": 2}
+
+
+def _added(it: StorageItem) -> bool:
+    """A model the user added with Model setup."""
+    return bool(it.model and it.model.origin == "user")
 
 
 class StorageTable(DataTable):
@@ -113,7 +118,7 @@ class StorageMixin:
         self._on_ui(self._show_storage, rep)
 
     def _visible(self, rep) -> list[StorageItem]:
-        rows = [i for i in rep.items if self.storage_show_all or i.kind != "model" or i.size]
+        rows = [i for i in rep.items if self.storage_show_all or i.kind != "model" or i.size or _added(i)]
         rows = [i for i in rows if i.kind != "engine" or i.present or self.storage_show_all]
         return sorted(rows, key=lambda i: (KIND_ORDER[i.kind], -(i.size or 0), i.label))
 
@@ -131,7 +136,7 @@ class StorageMixin:
         self.storage_marked &= keys
         engines = sum(i.size or 0 for i in rep.items if i.kind == "engine")
         n_models = sum(1 for i in rep.items if i.kind == "model" and i.size)
-        hidden = sum(1 for i in rep.items if i.kind == "model" and not i.size)
+        hidden = sum(1 for i in rep.items if i.kind == "model" and not i.size and not _added(i))
         s = Text()
         s.append("Models folder: ", style="bold")
         s.append(f"{rep.root}")
@@ -225,9 +230,7 @@ class StorageMixin:
             t.append("\nNot used by any model manifest: a leftover, a partial download or another tool's files.\n"
                      "d deletes it.\n\n", style="yellow")
         else:
-            t.append(f"{it.note}\n", style="dim")
-            if it.presets:
-                t.append(f"Used by presets: {', '.join(it.presets)}\n", style="dim")
+            t.append_text(self._about(it))
             if not it.files:
                 t.append("\n(no files)  Enter → Download",
                          style="dim")
@@ -236,6 +239,17 @@ class StorageMixin:
         for name, size in it.files:
             t.append(f"  {human(size):>10}  {name}\n")
         scr.query_one("#storage-files", Static).update(t)
+
+    @staticmethod
+    def _about(it: StorageItem) -> Text:
+        t = Text(f"{it.note}\n", style="dim")
+        if it.presets:
+            t.append(f"Used by presets: {', '.join(it.presets)}\n")
+        if _added(it):
+            t.append(f"Added with Model setup: {it.model.file}\n")
+            for src in it.model.sources:
+                t.append(f"  hf.co/{src.repo}{'@' + src.revision if src.revision else ''} → {src.dest}\n")
+        return t
 
     # ---------------------------------------------------------- actions --
     def _cursor_item(self) -> StorageItem | None:
@@ -283,16 +297,24 @@ class StorageMixin:
                              lambda r: self._storage_action(it, r))
             return
         choices = []
+        if _added(it):
+            choices.append(("params", "Make a profile (settings)…", "bold green"))
         if not it.present:
             choices.append(("download", "Resume download" if it.size else "Download", "bold green"))
+        elif _added(it):
+            choices.append(("download", "Download again / repair", ""))
         if it.size:
-            choices += [("verify", "Verify (size + sha256)", ""), ("delete", f"Delete ({human(it.size)})", "red")]
+            choices.append(("verify", "Verify (size + sha256)", ""))
+        if left := sum(p.stat().st_size for p in mdl.source_files(self.ctx, it.model)):
+            choices.append(("originals", f"Delete the originals it was converted from ({human(left)})…", ""))
+        if _added(it):
+            choices.append(("remove", "Remove…", "red"))
+        elif it.size:
+            choices.append(("delete", f"Delete ({human(it.size)})", "red"))
         choices += self._batch_choices(it)
         choices.append(("cancel", "Cancel", ""))
-        body = Text(f"{it.path}\n{it.note}\n")
-        if it.presets:
-            body.append(f"Used by presets: {', '.join(it.presets)}\n", style="dim")
-        self.push_screen(ConfirmScreen(it.label, body, choices),
+        body = Text(f"{it.path}\n").append_text(self._about(it))
+        self.push_screen(ConfirmScreen(it.label, body, choices, wide=_added(it)),
                          lambda r: self._storage_action(it, r))
 
     def _batch_choices(self, it: StorageItem) -> list[tuple[str, str, str]]:
@@ -345,8 +367,8 @@ class StorageMixin:
             self.show_wsl_disk()
         elif action == "delete":
             self._confirm_delete([it])
-        elif action in ("download", "verify") and it.eng and it.model:
-            self._model_action(it.eng, it.model, action)     # EnginesMixin: job + progress in Engines
+        elif it.eng and it.model:
+            self._setup_model_do(it.eng, it.model, action)
 
     def storage_verify(self) -> None:
         it = self._cursor_item()
@@ -379,7 +401,7 @@ class StorageMixin:
             body.append(f"  {human(i.size):>10}  ", style="bold")
             body.append(f"{i.label}\n")
             body.append(f"              {str(i.path).replace(str(Path.home()), '~')}\n", style="dim")
-        added = [i for i in sel if i.model and i.model.origin == "user"]
+        added = [i for i in sel if _added(i)]
         if added:
             body.append(f"\n{', '.join(i.model.name for i in added)}: added with Model setup, so "
                         f"{'it leaves' if len(added) == 1 else 'they leave'} the model lists too, with your presets "
@@ -396,7 +418,7 @@ class StorageMixin:
         done, errors = 0, []
         for it in sel:
             try:
-                if it.kind == "model" and it.eng and it.model and it.model.origin == "user":
+                if it.eng and _added(it):
                     ms.remove(self.ctx, it.eng, it.model, files=True)   # added by you: gone from every list too
                 elif it.kind == "model" and it.eng and it.model:
                     mdl.delete(self.ctx, it.eng, it.model)
@@ -408,6 +430,6 @@ class StorageMixin:
         self.storage_marked -= {i.key for i in sel}
         msg = f"Deleted {done} of {len(sel)}" + (f" · {errors[0]}" if errors else "")
         self._on_ui(self.notify, msg, severity="error" if errors else "information")
-        if any(i.model and i.model.origin == "user" for i in sel):
+        if any(_added(i) for i in sel):
             self._on_ui(self.reload_context)
         self._on_ui(self.disk_changed)

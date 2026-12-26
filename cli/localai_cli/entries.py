@@ -3,6 +3,7 @@ has to look for the engine behind them."""
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import time
 from dataclasses import dataclass, field
@@ -175,6 +176,7 @@ class ModelEntry:
                                "origin": self.preset.origin, "gpu_support": self.support, "slots": self.slots,
                                "ai_tuned": self.preset.ai_tuned, "tuning": self.preset.tuning or None,
                                "vision": self.vision, "state": state, "size_bytes": self.size_bytes,
+                               "setup": hashlib.sha256(json.dumps([self.model_id, self.preset.env], sort_keys=True).encode()).hexdigest()[:12],
                                "description": self.summary}
         return card
 
@@ -253,10 +255,6 @@ def json_format(data: dict) -> str:
         rf = data["text"].get("format")
     t = rf.get("type") if isinstance(rf, dict) else ""
     return t if t in ("json_schema", "json_object") else ""
-
-
-def has_tools(data: dict) -> bool:
-    return bool(data.get("tools"))
 
 
 def resolve(model: str | None, entries: list[ModelEntry], loaded: str | None, default: str | None

@@ -18,10 +18,13 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from . import agentic, scoring
+
 PROMPTS_FILE = Path(__file__).with_name("prompts.toml")
 AUTO = ("math", "time")
 JUDGED = ("proof", "visual")
-DEFAULT_MAX_TOKENS = {"math": 8192, "time": 4096, "proof": 8192, "visual": 16384, "speed": 900}
+# Room to think: a reply cut off by the limit is a wrong answer, and time is scored anyway.
+DEFAULT_MAX_TOKENS = {"math": 16384, "time": 16384, "proof": 16384, "visual": 16384, "speed": 900}
 ITEM_TIMEOUT_S = 1800            # one generation; long-thinking models can need many minutes
 ANSWER_RULE = ("Think it through, then end your reply with one final line of the form "
                "\"ANSWER: <answer>\" and nothing after it.")
@@ -35,7 +38,8 @@ def load_prompts() -> list[dict]:
         p.setdefault("answer", [])
         p.setdefault("max_tokens", DEFAULT_MAX_TOKENS.get(p.get("category", ""), 4096))
         out.append(p)
-    return out
+    out += agentic.load_tasks()
+    return [{**p, "sig": scoring.signature(p)} for p in out]
 
 
 def synthetic_log(tokens: int) -> str:
@@ -108,7 +112,7 @@ def stream_chat(base: str, body: dict, cancel: threading.Event, timeout: float =
     conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=min(timeout, 600))
     t0 = time.time()
     first = None
-    content, reasoning, usage, finish, err = [], [], {}, None, None
+    content, reasoning, calls, usage, finish, err = [], [], {}, {}, None, None
     try:
         conn.request("POST", u.path.rstrip("/") + "/chat/completions", json.dumps(body),
                      {"Content-Type": "application/json", "Accept": "text/event-stream", **_internal()})
@@ -148,6 +152,12 @@ def stream_chat(base: str, body: dict, cancel: threading.Event, timeout: float =
                     first = time.time()
                 content.append(c)
                 reasoning.append(r)
+                for tc in d.get("tool_calls") or []:
+                    call = calls.setdefault(tc.get("index", len(calls)), {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                    call["id"] = tc.get("id") or call["id"]
+                    for k, v in (tc.get("function") or {}).items():
+                        if k in call["function"]:
+                            call["function"][k] += v or ""
                 finish = ch.get("finish_reason") or finish
     except Cancelled:
         raise
@@ -157,13 +167,24 @@ def stream_chat(base: str, body: dict, cancel: threading.Event, timeout: float =
         conn.close()
     end = time.time()
     out = {"content": "".join(content), "reasoning": "".join(reasoning), "usage": usage, "finish": finish,
-           "seconds": end - t0, "ttft": (first - t0) if first else None, "error": err}
+           "tool_calls": [{**c, "id": c["id"] or f"call_{i}"} for i, c in calls.items()], "seconds": end - t0, "ttft": (first - t0) if first else None, "error": err}
     ct, pt = usage.get("completion_tokens") or 0, usage.get("prompt_tokens") or 0
     if first and ct > 1 and end > first:
         out["decode_tps"] = (ct - 1) / (end - first)
     if first and pt:
         out["prefill_tps"] = pt / (first - t0)
     return out
+
+
+def together(turns: list[dict]) -> dict:
+    """The numbers of an agentic task from its turns. No prefill speed: most of each prompt is cached."""
+    used = [t.get("usage") or {} for t in turns]
+    timed = [(u["completion_tokens"] - 1, t["decode_tps"]) for t, u in zip(turns, used) if t.get("decode_tps")]
+    return {"seconds": sum(t["seconds"] for t in turns), "ttft": turns[0].get("ttft"), "finish": turns[-1].get("finish"),
+            "decode_tps": sum(n for n, _ in timed) / sum(n / v for n, v in timed) if timed else None,
+            "reasoning": "".join(t.get("reasoning", "") for t in turns),
+            "usage": {"prompt_tokens": max((u.get("prompt_tokens") or 0 for u in used), default=0),
+                      "completion_tokens": sum(u.get("completion_tokens") or 0 for u in used)}}
 
 
 # ---------------------------------------------------------------------- runs --
@@ -186,8 +207,14 @@ class Runner:
     def models(self) -> list[dict]:
         with urllib.request.urlopen(urllib.request.Request(self.base + "/models", headers=_internal()), timeout=10) as r:
             data = json.load(r).get("data", [])
-        return [{"id": m["id"], "name": m.get("name") or m["id"],
-                 "loaded": (m.get("status") or m.get("state") or "") in ("loaded", "ready")} for m in data]
+        out = []
+        for m in data:
+            x = m.get("ik_local_ai") or {}
+            out.append({"id": m["id"], "name": m.get("name") or m["id"], "base": x.get("base_model") or m["id"],
+                        "context": m.get("context_length") or 0,
+                        **{k: x.get(k) or "" for k in ("engine", "engine_name", "quantization", "origin", "preset_id", "state", "setup")},
+                        "slots": x.get("slots") or 1, "aliases": x.get("aliases") or []})
+        return out
 
     def start(self, models: list[str], prompt_ids: list[str], options: dict) -> dict:
         if self.busy:
@@ -213,6 +240,7 @@ class Runner:
     def _work(self, run: dict) -> None:
         opts = run["options"]
         try:
+            setups = {m["id"]: m["setup"] for m in self.models()}      # tells results before and after a change of the profile apart
             for model in run["models"]:
                 if self._cancel.is_set():
                     break
@@ -232,7 +260,7 @@ class Runner:
                 for it in [i for i in run["items"] if i["model"] == model]:
                     if self._cancel.is_set():
                         break
-                    self._one(run, it, opts)
+                    self._one(run, it, opts, setups)
             run["state"] = "cancelled" if self._cancel.is_set() else "done"
         except Cancelled:
             run["state"] = "cancelled"
@@ -247,9 +275,10 @@ class Runner:
         self._save(run)
         self.on_event(f"Benchmark run {run['id']} {run['state']}")
 
-    def _one(self, run: dict, it: dict, opts: dict) -> None:
+    def _one(self, run: dict, it: dict, opts: dict, setups: dict[str, str]) -> None:
         p = self.prompts[it["prompt"]]
         text = p["prompt"]
+        agent = p["category"] == "agent"
         if p.get("synthetic_tokens"):
             text += "\n\n" + synthetic_log(int(p["synthetic_tokens"]))
         messages = [{"role": "user", "content": text}]
@@ -264,16 +293,23 @@ class Runner:
         elif effort in ("low", "high"):
             body["reasoning_effort"] = effort
         with self._lock:
-            it["status"] = "running"
-            it["started"] = time.time()
+            it.update(status="running", started=time.time(), sig=p["sig"], setup=setups.get(it["model"], ""))
         self._save(run)
-        r = stream_chat(self.base, body, self._cancel)
+        if agent:
+            end = time.time() + ITEM_TIMEOUT_S
+            left = lambda: end - time.time()
+            did = agentic.attempt(p, body, lambda b: stream_chat(self.base, b, self._cancel, max(1, left())), left)
+            r = {**together(did["turns"]), "content": did["content"], "error": did["error"]}
+        else:
+            r = stream_chat(self.base, body, self._cancel)
         upd = dict(status="error" if r.get("error") and not r.get("content") else "done", error=r.get("error"),
                   seconds=round(r["seconds"], 2), ttft=r.get("ttft"), decode_tps=r.get("decode_tps"),
                   prefill_tps=r.get("prefill_tps"), finish=r.get("finish"),
                   prompt_tokens=(r.get("usage") or {}).get("prompt_tokens"),
                   completion_tokens=(r.get("usage") or {}).get("completion_tokens"),
                   reply=r.get("content", ""), reasoning_chars=len(r.get("reasoning", "")))
+        if agent:
+            upd.update(quality=did["quality"], checks=did["checks"], log=did["log"], turns=len(did["turns"]))
         if p["category"] in AUTO:
             upd["answer"], upd["correct"] = grade(p, upd["reply"])
         if p["category"] == "visual":
@@ -296,16 +332,30 @@ class Runner:
         with self._lock:
             return json.dumps(run)
 
+    def _all(self) -> list[dict]:
+        """Every saved run, newest first."""
+        ids = (f.stem for f in sorted((self.store / "runs").glob("*.json"), reverse=True))
+        return [r for r in map(self.load_run, ids) if r and all(k in r for k in ("id", "state", "started", "models", "items"))]
+
     def runs(self) -> list[dict]:
-        out = []
-        for f in sorted((self.store / "runs").glob("*.json"), reverse=True):
-            try:
-                r = json.loads(f.read_text())
-                out.append({"id": r["id"], "state": r["state"], "started": r["started"], "models": r["models"],
-                            "items": len(r["items"])})
-            except (OSError, ValueError, KeyError):
-                continue
-        return out
+        return [{**{k: r[k] for k in ("id", "state", "started", "models")}, "items": len(r["items"]),
+                 "categories": sorted({i["category"] for i in r["items"]}),
+                 "settings": scoring.settings_label(r.get("options") or {})} for r in self._all()]
+
+    def leaderboard(self, run_id: str = "", models: list[dict] | None = None) -> list[dict]:
+        """Scores of all runs together, or of one. Older model ids count for the model they are an alias of."""
+        runs = [r for r in [self.load_run(run_id)] if r] if run_id else self._all()
+        try:
+            now = {a: m["id"] for m in (self.models() if models is None else models) for a in m["aliases"]}
+        except (OSError, ValueError):
+            now = {}                          # the provider is away: older names stay as they are
+        with self._lock:
+            return scoring.leaderboard(runs, self.prompts, lambda m: now.get(m, m))
+
+    def progress(self) -> str:
+        """"3/21", or "" without a run."""
+        items = self.run["items"] if self.run else []
+        return f"{sum(i['status'] not in ('pending', 'running') for i in items)}/{len(items)}" if items else ""
 
     def load_run(self, run_id: str) -> dict | None:
         if self.run and self.run["id"] == run_id:

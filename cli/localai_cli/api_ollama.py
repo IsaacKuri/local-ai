@@ -16,7 +16,7 @@ import json
 import time
 
 from . import __version__
-from .api_common import Generation, data_url, ns, parse_args, run
+from .api_common import Generation, data_url, ns, parse_args, run, sampling
 from .httpio import EngineError, Request, ndjson
 from .entries import OWNER, ModelEntry, has_images, iso_time
 
@@ -134,18 +134,9 @@ async def _pull(router, req: Request, writer) -> None:
 
 # -------------------------------------------------------------- generation --
 def _options(body: dict, opts: dict, e: ModelEntry) -> None:
-    for k in ("temperature", "top_p", "top_k", "seed", "presence_penalty", "frequency_penalty"):
-        if opts.get(k) is not None:
-            body[k] = opts[k]
-    if opts.get("min_p") is not None and e.has("min_p"):
-        body["min_p"] = opts["min_p"]
-    if opts.get("repeat_penalty") is not None and e.has("repeat_penalty"):
-        body["repeat_penalty"] = opts["repeat_penalty"]
+    sampling(body, opts, e, ("temperature", "top_p", "top_k", "seed", "presence_penalty", "frequency_penalty"), "num_predict")
     if opts.get("stop"):
         body["stop"] = opts["stop"]
-    n = opts.get("num_predict")
-    if isinstance(n, int) and n > 0:
-        body["max_tokens"] = n
 
 
 def _format(body: dict, fmt) -> None:

@@ -13,7 +13,6 @@ Every command takes --json. Exit code 0 = done, 1 = error, 2 = usage, 3 = needs 
 """
 from __future__ import annotations
 
-import argparse
 
 from .server import running_engines
 from . import cliutil
@@ -51,21 +50,14 @@ def _choose(ctx: Context, eng: Engine, on: list[str], off: list[str]) -> set[str
 
 
 def run(argv: list[str]) -> int:
-    ap = argparse.ArgumentParser(prog="ik-local-ai-cli engine", description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = cliutil.parser("engine", __doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    def cmd(name, help_, engine=True):
-        p = sub.add_parser(name, help=help_)
-        p.add_argument("--json", action="store_true")
-        if engine:
-            p.add_argument("engine")
-        return p
-    cmd("list", "engines on this machine", engine=False)
-    cmd("status", "one engine in detail")
-    cmd("deps", "check dependencies")
-    cmd("versions", "releases")
-    p = cmd("install", "build/install a release")
+    cliutil.cmd(sub, "list", "engines on this machine")
+    cliutil.cmd(sub, "status", "one engine in detail", "engine")
+    cliutil.cmd(sub, "deps", "check dependencies", "engine")
+    cliutil.cmd(sub, "versions", "releases", "engine")
+    p = cliutil.cmd(sub, "install", "build/install a release", "engine")
     p.add_argument("ref", nargs="?", default="", help="release tag (default: the newest release)")
     p.add_argument("--yes", action="store_true", help="accept the changelog and run the build")
     p.add_argument("--force", action="store_true", help="also when the engine is not supported on this GPU")
@@ -74,7 +66,7 @@ def run(argv: list[str]) -> int:
                    help="leave out an optimization for this platform (id from `engine status`, or all); remembered")
     p.add_argument("--with", action="append", default=[], metavar="PATCH", dest="with_",
                    help="turn an optimization on again (id or all)")
-    cmd("rollback", "switch back to the kept previous build")
+    cliutil.cmd(sub, "rollback", "switch back to the kept previous build", "engine")
     a = ap.parse_args(argv[1:] if argv[:1] == ["engine"] else argv)
     return cliutil.guarded(_run, a)
 
@@ -86,9 +78,8 @@ def _run(a) -> int:
         rows = [{"id": e.id, "name": e.name, "support": e.support_for(ctx.gpu).status,
                  "installed": updates.installed_version(ctx, e) or None, "mode": e.setup_models}
                 for e in ctx.engines.values() if not e.scaffold]
-        cliutil.out(a, {"gpu": gpu, "engines": rows}, f"GPU: {gpu or 'none'}\n" + "\n".join(
+        return cliutil.out(a, {"gpu": gpu, "engines": rows}, f"GPU: {gpu or 'none'}\n" + "\n".join(
             f"  {r['id']:<10} {r['support']:<13} {r['installed'] or 'not installed':<28} {r['name']}" for r in rows))
-        return 0
     eng = cliutil.engine(ctx, a.engine)
     if a.cmd == "deps":
         rows = deps(ctx, eng)
@@ -112,43 +103,39 @@ def _run(a) -> int:
                 "presets": [{"id": p.id, "title": p.name, "model": p.model, "ai_tuned": p.ai_tuned}
                             for p in (prof.presets if prof else [])],
                 "models": sorted(eng.models), "log": str(eng.log_dir / "engine.log")}
-        cliutil.out(a, data, f"{eng.name}: {data['installed'] or 'not installed'}  ({sup.status} on {gpu or 'no GPU'})\n"
+        return cliutil.out(a, data, f"{eng.name}: {data['installed'] or 'not installed'}  ({sup.status} on {gpu or 'no GPU'})\n"
              f"  deps: {sum(r['ok'] for r in rows)}/{len(rows)} ready\n"
              f"  optimizations for {data['platform']}: "
              + (", ".join(f"{o['id']} ({'on' if o['on'] else 'off'}, {'in' if o['in_active_build'] else 'NOT in'} the active build)"
                           for o in data["optimizations"]) or "none") + "\n"
              f"  presets for this GPU: {', '.join(p['id'] for p in data['presets']) or 'none'}\n"
              f"  engine log: {data['log']}")
-        return 0
     if a.cmd == "rollback":
         if busy := [r for r in running_engines(ctx) if r["engine"] == eng.id]:
             raise SystemExit(f"{eng.name} is running (port {busy[0]['port']}, pid {busy[0]['pid']}); stop it first")
         if err := builds.rollback(ctx, eng):
             raise SystemExit(err)
         ver = updates.installed_version(ctx, eng)
-        cliutil.out(a, {"engine": eng.id, "version": ver, "previous": updates.load_state(eng).previous},
+        return cliutil.out(a, {"engine": eng.id, "version": ver, "previous": updates.load_state(eng).previous},
              f"{eng.name}: now {ver} ({updates.load_state(eng).previous} is kept)")
-        return 0
     rels = updates.fetch_releases(eng)
     cur = updates.installed_version(ctx, eng)
     if a.cmd == "versions":
         tag, ahead = updates.base_tag(cur)
         rows = [{"tag": r.tag, "date": r.date, "prerelease": r.prerelease, "installed": r.tag == tag} for r in rels]
-        cliutil.out(a, {"engine": eng.id, "installed": cur, "releases": rows},
+        return cliutil.out(a, {"engine": eng.id, "installed": cur, "releases": rows},
              f"installed: {cur or 'none'}\n" + "\n".join(
                  f"  {'●' if r['installed'] else '○'} {r['tag']:<14} {r['date']}{'  pre' if r['prerelease'] else ''}"
                  for r in rows))
-        return 0
     # install
     sup = eng.support_for(ctx.gpu)
     if sup.status != SUPPORTED and not a.force:
         raise SystemExit(f"{eng.name} is {sup.status} on {gpu or 'this machine'}: {sup.notes} (--force to try anyway)")
     missing = [r for r in deps(ctx, eng) if not r["ok"]]
     if missing:
-        cliutil.out(a, {"engine": eng.id, "needs_user": True, "missing": missing},
+        return cliutil.out(a, {"engine": eng.id, "needs_user": True, "missing": missing},
              "Missing dependencies need the user (sudo). Ask them to run:\n"
-             + "\n".join(f"  {r['install_command']}" for r in missing))
-        return 3
+             + "\n".join(f"  {r['install_command']}" for r in missing), code=3)
     if not rels and not a.ref:
         raise SystemExit("no release list (offline?); give a REF")
     target = next((r for r in rels if r.tag == a.ref), None) if a.ref else rels[0]
@@ -160,14 +147,13 @@ def _run(a) -> int:
     opts = [{"id": p.id, "name": p.name, "on": p.id not in off} for p in patches.available(ctx, eng)]
     flags = "".join(f" --with {x}" for x in a.with_) + "".join(f" --without {x}" for x in a.without)
     if not a.yes:
-        cliutil.out(a, {"engine": eng.id, "from": cur, "to": ref, "changelog": notes, "running": busy,
+        return cliutil.out(a, {"engine": eng.id, "from": cur, "to": ref, "changelog": notes, "running": busy,
                  "platform": platform_label(), "optimizations": opts,
                  "next": f"ik-local-ai-cli engine install {eng.id} {ref}{flags} --yes"},
              f"{eng.name}: {cur or 'not installed'} -> {ref}\n\n{notes or '(no release notes)'}\n\n"
              f"Optimizations for {platform_label()}: "
              + (", ".join(f"{o['id']} ({'on' if o['on'] else 'off'})" for o in opts) or "none") + "\n"
-             f"Run it with: ik-local-ai-cli engine install {eng.id} {ref}{flags} --yes")
-        return 3
+             f"Run it with: ik-local-ai-cli engine install {eng.id} {ref}{flags} --yes", code=3)
     if busy:
         raise SystemExit(f"{eng.name} is running (port {busy[0]['port']}, pid {busy[0]['pid']}); stop it first")
     patches.set_off(eng, off)

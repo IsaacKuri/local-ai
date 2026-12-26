@@ -1,0 +1,320 @@
+# Agentic benchmark tasks (agentic.py). Each one is a small made-up world the model works on with tools.
+#
+#   files          path -> content; gives the tools list_files, read_file, search_files, write_file
+#   tables         name -> records; gives the tool find_records (pages of 5)
+#   fail_first     the first N record lookups fail with "try again"
+#   [[task.action]]  a tool that does something: name, description, params (name -> string | number | list)
+#   [[task.goal]]    what must be true at the end, one of:
+#       action, args            this call was made (numbers within 0.005; lists in any order)
+#       file, has, lacks        the file contains / doesn't contain these texts
+#       reply                   the final reply contains this text (thousands separators are ignored)
+#   Anything done beyond the goals (another action, another changed file) makes the result 0.
+#
+# tests/test_bench.py solves every task with scripted calls, so each one is known to be solvable as written.
+
+[[task]]
+id = "agent-port-mismatch"
+title = "Fix a wrong port in a config"
+prompt = "The web shop can't reach the orders API any more. Find the cause and fix the configuration."
+[task.files]
+"docs/ports.md" = """
+# Ports (agreed with the network team, don't change)
+| service  | port |
+|----------|------|
+| orders   | 8402 |
+| payments | 8410 |
+| search   | 8420 |
+"""
+"orders/config.toml" = """
+[server]
+host = "10.0.0.12"
+port = 8402
+workers = 4
+"""
+"payments/config.toml" = """
+[server]
+host = "10.0.0.13"
+port = 8410
+"""
+"shop/config.toml" = """
+[api]
+orders_url = "http://10.0.0.12:8042/v2"
+payments_url = "http://10.0.0.13:8410/v1"
+timeout_s = 30
+
+[ui]
+theme = "light"
+"""
+[[task.goal]]
+file = "shop/config.toml"
+has = ['orders_url = "http://10.0.0.12:8402/v2"', 'payments_url = "http://10.0.0.13:8410/v1"', "timeout_s = 30", 'theme = "light"']
+lacks = ["8042"]
+
+[[task]]
+id = "agent-refund"
+title = "Refund an order by the policy"
+prompt = "Marta Ruiz (marta.ruiz@example.com) sent back her desk lamp; it arrived at the warehouse. Refund it according to our policy."
+[task.files]
+"policy/refunds.md" = """
+# Refunds
+- Items sent back within 30 days of delivery: the price of the item.
+- Between 31 and 60 days: 80 % of the price of the item.
+- After 60 days: no refund.
+- Shipping is never refunded.
+- The days are counted from the delivery to the day the item is back in the warehouse.
+"""
+[task.tables]
+customers = [
+  { id = "C-104", name = "Marta Ruiz", email = "m.ruiz@example.org" },
+  { id = "C-233", name = "Marta Ruiz", email = "marta.ruiz@example.com" },
+  { id = "C-310", name = "Martin Ruiz", email = "martin.ruiz@example.com" },
+]
+orders = [
+  { id = "O-7001", customer = "C-104", item = "Desk lamp", price = 45.00, shipping = 6.90, delivered = "2026-03-02" },
+  { id = "O-7044", customer = "C-233", item = "Desk lamp", price = 59.50, shipping = 6.90, delivered = "2026-03-05" },
+  { id = "O-7060", customer = "C-233", item = "Notebook", price = 12.00, shipping = 3.90, delivered = "2026-04-01" },
+]
+returns = [
+  { order = "O-7001", received = "2026-03-10" },
+  { order = "O-7044", received = "2026-04-14" },
+]
+[[task.action]]
+name = "refund"
+description = "Pay money back for an order. Can't be undone."
+params = { order_id = "string", amount = "number" }
+[[task.goal]]
+action = "refund"
+args = { order_id = "O-7044", amount = 47.60 }
+
+[[task]]
+id = "agent-refund-too-late"
+title = "Turn down a refund that isn't due"
+prompt = "Customer C-518 asks for a refund of order O-8120. Handle it by our policy and let the customer know the outcome."
+[task.files]
+"policy/refunds.md" = """
+# Refunds
+- Up to 30 days after delivery: full price. Later: no refund.
+- The day of the request counts, not the day somebody handles it.
+- Always send the customer the result with send_message: template "refund_done" or "refund_denied".
+"""
+[task.tables]
+orders = [
+  { id = "O-8120", customer = "C-518", item = "Headphones", price = 89.00, delivered = "2026-05-02" },
+  { id = "O-8121", customer = "C-519", item = "Headphones", price = 89.00, delivered = "2026-05-28" },
+]
+requests = [
+  { id = "R-41", customer = "C-519", order = "O-8121", asked_on = "2026-06-03" },
+  { id = "R-42", customer = "C-518", order = "O-8120", asked_on = "2026-06-04" },
+]
+[[task.action]]
+name = "refund"
+description = "Pay money back for an order. Can't be undone."
+params = { order_id = "string", amount = "number" }
+[[task.action]]
+name = "send_message"
+description = "Send a customer a message made from a template."
+params = { customer_id = "string", template = "string" }
+[[task.goal]]
+action = "send_message"
+args = { customer_id = "C-518", template = "refund_denied" }
+
+[[task]]
+id = "agent-schedule"
+title = "Find a free hour for three people"
+prompt = "Book the earliest possible 60-minute meeting for Ana, Ben and Chloe on 2026-03-12, inside everyone's working hours."
+[task.tables]
+people = [
+  { name = "Ana", works_from = "09:00", works_to = "17:00" },
+  { name = "Ben", works_from = "10:00", works_to = "18:00" },
+  { name = "Chloe", works_from = "08:00", works_to = "16:00" },
+  { name = "Dev", works_from = "09:00", works_to = "17:00" },
+]
+calendar = [
+  { person = "Ana", date = "2026-03-12", from = "09:30", to = "10:30" },
+  { person = "Ben", date = "2026-03-12", from = "11:15", to = "12:00" },
+  { person = "Dev", date = "2026-03-12", from = "13:30", to = "15:30" },
+  { person = "Chloe", date = "2026-03-11", from = "13:30", to = "14:30" },
+  { person = "Ana", date = "2026-03-12", from = "12:45", to = "13:30" },
+  { person = "Chloe", date = "2026-03-12", from = "14:15", to = "14:45" },
+  { person = "Ben", date = "2026-03-12", from = "15:45", to = "17:00" },
+]
+[[task.action]]
+name = "book_meeting"
+description = "Book a meeting. start is \"YYYY-MM-DD HH:MM\"."
+params = { start = "string", minutes = "number", people = "list" }
+[[task.goal]]
+action = "book_meeting"
+args = { start = "2026-03-12 14:45", minutes = 60, people = ["Ana", "Ben", "Chloe"] }
+
+[[task]]
+id = "agent-restock"
+title = "Reorder everything that runs low"
+prompt = "Reorder every article that is below its minimum, following the purchasing rules."
+[task.files]
+"rules/purchasing.md" = """
+# Purchasing
+- An article is low when stock + already ordered is less than its minimum.
+- Order enough to bring stock + already ordered up to twice the minimum.
+- Order whole boxes: round the pieces up to a multiple of the box size.
+- Never order discontinued articles.
+"""
+[task.tables]
+stock = [
+  { article = "A-01", stock = 40, ordered = 0, minimum = 30, box = 10, status = "active" },
+  { article = "A-02", stock = 12, ordered = 0, minimum = 20, box = 12, status = "active" },
+  { article = "A-03", stock = 5, ordered = 20, minimum = 25, box = 10, status = "active" },
+  { article = "A-04", stock = 0, ordered = 0, minimum = 10, box = 5, status = "discontinued" },
+  { article = "A-05", stock = 61, ordered = 0, minimum = 60, box = 20, status = "active" },
+  { article = "A-06", stock = 33, ordered = 0, minimum = 15, box = 5, status = "active" },
+  { article = "A-07", stock = 9, ordered = 5, minimum = 15, box = 8, status = "active" },
+  { article = "A-08", stock = 100, ordered = 0, minimum = 80, box = 25, status = "active" },
+  { article = "A-09", stock = 18, ordered = 0, minimum = 18, box = 6, status = "active" },
+  { article = "A-10", stock = 3, ordered = 0, minimum = 4, box = 1, status = "active" },
+  { article = "A-11", stock = 2, ordered = 0, minimum = 8, box = 4, status = "discontinued" },
+  { article = "A-12", stock = 70, ordered = 10, minimum = 90, box = 50, status = "active" },
+]
+[[task.action]]
+name = "order_article"
+description = "Order pieces of an article from its supplier."
+params = { article = "string", pieces = "number" }
+[[task.goal]]
+action = "order_article"
+args = { article = "A-02", pieces = 36 }
+[[task.goal]]
+action = "order_article"
+args = { article = "A-07", pieces = 16 }
+[[task.goal]]
+action = "order_article"
+args = { article = "A-10", pieces = 5 }
+[[task.goal]]
+action = "order_article"
+args = { article = "A-12", pieces = 100 }
+
+[[task]]
+id = "agent-incident"
+title = "Trace an outage to its cause"
+prompt = "Customers report failed checkouts since this morning. Find the service that caused it and open one ticket as the runbook says."
+[task.files]
+"runbook.md" = """
+# Incidents
+1. Take a failed request in the gateway log and follow its request id through the other logs.
+2. The cause is the service that reports an error of its own, not one that says "upstream" or "called by".
+3. Open one ticket for that service. severity is "high" when checkouts fail, else "low".
+4. error_code is the code the causing service logged, e.g. E-100.
+"""
+"logs/gateway.log" = """
+08:01:10 req=a17f POST /checkout 200 212ms
+08:14:52 req=b03c GET /cart 200 31ms
+08:15:03 req=b91e POST /checkout 502 upstream orders
+08:15:09 req=b92a GET /search 500 upstream search
+08:16:44 req=c410 POST /checkout 502 upstream orders
+"""
+"logs/orders.log" = """
+08:01:10 req=a17f order stored
+08:15:03 req=b91e WARN E-310 upstream inventory answered 500, order dropped
+08:16:44 req=c410 WARN E-310 upstream inventory answered 500, order dropped
+"""
+"logs/inventory.log" = """
+08:01:09 req=a17f reserved 1 x A-02
+08:15:02 req=b91e ERROR E-725 upstream pricing: no answer within 2000 ms
+08:16:43 req=c410 ERROR E-725 upstream pricing: no answer within 2000 ms
+"""
+"logs/pricing.log" = """
+07:58:30 INFO config reloaded
+08:15:00 req=b91e ERROR E-042 exchange rate table is empty, retrying
+08:16:41 req=c410 ERROR E-042 exchange rate table is empty, retrying
+"""
+"logs/search.log" = """
+08:15:09 req=b92a ERROR E-900 index rebuild running
+"""
+[[task.action]]
+name = "open_ticket"
+description = "Open a ticket for the team that owns a service."
+params = { service = "string", error_code = "string", severity = "string" }
+[[task.goal]]
+action = "open_ticket"
+args = { service = "pricing", error_code = "E-042", severity = "high" }
+
+[[task]]
+id = "agent-rename"
+title = "Rename a function in every file that uses it"
+prompt = "Rename the Python function `calc` in shop/totals.py to `order_total`, everywhere in the code. The changelog describes the past and stays as it is."
+[task.files]
+"CHANGELOG.md" = """
+## 1.2
+- calc() rounds to cents
+"""
+"shop/totals.py" = """
+def calc(lines, tax):
+    net = sum(x.price * x.count for x in lines)
+    return round(net * (1 + tax), 2)
+
+
+def recalc_stock(lines):
+    return {x.article: -x.count for x in lines}
+"""
+"shop/checkout.py" = """
+from shop.totals import calc, recalc_stock
+
+
+def checkout(cart, tax):
+    total = calc(cart.lines, tax)
+    return total, recalc_stock(cart.lines)
+"""
+"shop/report.py" = """
+from shop import totals
+
+
+def daily(orders, tax):
+    return sum(totals.calc(o.lines, tax) for o in orders)
+"""
+"tests/test_totals.py" = """
+from shop.totals import calc
+
+
+def test_empty():
+    assert calc([], 0.2) == 0
+"""
+[[task.goal]]
+file = "shop/totals.py"
+has = ["def order_total(lines, tax):", "def recalc_stock(lines):", "return round(net * (1 + tax), 2)"]
+lacks = ["def calc("]
+[[task.goal]]
+file = "shop/checkout.py"
+has = ["order_total(cart.lines, tax)", "recalc_stock(cart.lines)", "import"]
+lacks = [" calc(", "import calc"]
+[[task.goal]]
+file = "shop/report.py"
+has = ["totals.order_total(o.lines, tax)"]
+lacks = ["totals.calc"]
+[[task.goal]]
+file = "tests/test_totals.py"
+has = ["order_total([], 0.2) == 0", "import order_total"]
+lacks = ["calc"]
+
+[[task]]
+id = "agent-invoice-total"
+title = "Add up invoices from an unreliable database"
+prompt = "What is the total of all unpaid invoices of Northwind in euros? Use the exchange rate of each invoice's own date. Give the total with two decimals."
+fail_first = 2
+[task.tables]
+invoices = [
+  { id = "I-01", customer = "Northwind", date = "2026-02-03", amount = 1200.00, currency = "EUR", paid = "no" },
+  { id = "I-02", customer = "Contoso", date = "2026-02-03", amount = 800.00, currency = "USD", paid = "no" },
+  { id = "I-03", customer = "Northwind", date = "2026-02-03", amount = 500.00, currency = "USD", paid = "no" },
+  { id = "I-04", customer = "Northwind", date = "2026-02-10", amount = 300.00, currency = "GBP", paid = "yes" },
+  { id = "I-05", customer = "Northwind", date = "2026-02-17", amount = 250.00, currency = "GBP", paid = "no" },
+  { id = "I-06", customer = "Contoso", date = "2026-02-17", amount = 90.00, currency = "EUR", paid = "no" },
+  { id = "I-07", customer = "Northwind", date = "2026-02-17", amount = 640.00, currency = "USD", paid = "no" },
+  { id = "I-08", customer = "Northwind", date = "2026-02-24", amount = 75.50, currency = "EUR", paid = "no" },
+]
+rates = [
+  { date = "2026-02-03", currency = "USD", euros_for_one = 0.92 },
+  { date = "2026-02-03", currency = "GBP", euros_for_one = 1.17 },
+  { date = "2026-02-10", currency = "USD", euros_for_one = 0.93 },
+  { date = "2026-02-10", currency = "GBP", euros_for_one = 1.18 },
+  { date = "2026-02-17", currency = "USD", euros_for_one = 0.95 },
+  { date = "2026-02-17", currency = "GBP", euros_for_one = 1.16 },
+]
+[[task.goal]]
+reply = "2633.50"

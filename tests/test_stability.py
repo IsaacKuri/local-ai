@@ -422,7 +422,7 @@ def test_the_ui_survives(ctx, install, home, monkeypatch):
     from localai_cli.background import spawn
     from localai_cli.engines_ui import EngineInfo
     from localai_cli.jobs import Job
-    from localai_cli.screens import IdleScreen, ParamScreen, parse_tokens
+    from localai_cli.screens import ParamScreen, PickScreen, parse_tokens
     assert [parse_tokens(x) for x in ("64k", "1.5m", "--2", "²", ".", "")] == [65536, 1572864, None, None, None, None]
 
     async def go():
@@ -437,7 +437,7 @@ def test_the_ui_survives(ctx, install, home, monkeypatch):
             # quick keys close one dialog, not the screen below it
             for key, n in (("enter", 3), ("escape", 2)):
                 app.choose_idle()
-                await wait(lambda: isinstance(app.screen, IdleScreen) and app.screen.query("#idle-list"))
+                await wait(lambda: isinstance(app.screen, PickScreen) and app.screen.query("#pick-list"))
                 await pilot.pause(0.2)
                 for _ in range(n):
                     app.post_message(events.Key(key, None))

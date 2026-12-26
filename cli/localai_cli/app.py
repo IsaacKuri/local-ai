@@ -27,12 +27,12 @@ from .bench_ui import BenchMixin
 from .config import REPO_ROOT, SUPPORTED, Context, Engine, Preset
 from .dashboard_ui import PHASE_STYLE, DashboardView, fmt_uptime
 from .engines_ui import EngineInfo, EnginesMixin
-from .idle import Settings, fmt_minutes
+from .idle import DEFAULT_IDLE_MINUTES, IDLE_CHOICES, Settings, fmt_minutes, parse_minutes
 from .jobs import JobRunner
 from .output_ui import OutputView
 from .profiles_ui import ProfilesMixin
 from .safeguards_ui import SafeguardsMixin
-from .screens import MODAL_CSS, ConfirmScreen, IdleScreen, LogScreen
+from .screens import MODAL_CSS, ConfirmScreen, LogScreen
 from .controller import Controller
 from .provider import make_router
 from .server import ServerManager, port_pid
@@ -475,7 +475,7 @@ class LocalAIApp(ProfilesMixin, RecommendMixin, SetupMixin, DownloadsMixin, Stor
     def _stop_then(self, after=None) -> None:
         msg = self.manager.stop()
         self._on_ui(self.notify, msg)
-        if after:
+        if after and self.manager.state.phase in ("stopped", "crashed"):      # else `after` would only try to stop it again
             self._on_ui(after)
         self._on_ui(self.tick)
 
@@ -534,12 +534,18 @@ class LocalAIApp(ProfilesMixin, RecommendMixin, SetupMixin, DownloadsMixin, Stor
         self._on_ui(self.tick)
 
     def choose_idle(self) -> None:
-        def apply(val: int | None) -> None:
-            if val is None:
-                return
-            self.settings.idle_unload_minutes = val
-            self._save_setting("Auto-unload: off" if not val else f"Auto-unload after {fmt_minutes(val)} without requests")
-        self.push_screen(IdleScreen(self.settings.idle_unload_minutes), apply)
+        def put(minutes: int) -> None:
+            self.settings.idle_unload_minutes = minutes
+            self._save_setting("Auto-unload: off" if not minutes else f"Auto-unload after {fmt_minutes(minutes)} without requests")
+
+        def parse(text: str) -> int:
+            if (minutes := parse_minutes(text)) is None:
+                raise ValueError("Enter 1 to 10080 minutes, e.g. 45, 90m, 2h, 1h30m (or 'off')")
+            return minutes
+        self.choose_value("Unload the model when idle",
+                          "Frees VRAM after no requests for this long. The port stays open: the next request loads the model "
+                          "again and waits for it (only while this UI runs).", IDLE_CHOICES, self.settings.idle_unload_minutes,
+                          DEFAULT_IDLE_MINUTES, fmt_minutes, "Minutes (45) or hours and minutes (1h30m), or off", parse, put)
 
     def idle_text(self, st) -> str:
         m = self.settings.idle_unload_minutes
@@ -597,13 +603,14 @@ class LocalAIApp(ProfilesMixin, RecommendMixin, SetupMixin, DownloadsMixin, Stor
         e = next((e for e in self.provider_models if e.preset.id == p.id), None)
         return e.id if e else (p.model_key or p.id)
 
-    def _save_setting(self, said: str) -> None:
+    def _save_setting(self, said: str = "") -> None:
         try:
             self.settings.save()
         except OSError as exc:
             self.notify(f"Could not save the setting: {exc}", severity="error")
         else:
-            self.notify(said)
+            if said:
+                self.notify(said)
         self.rebuild_menus()
         self.tick()
 

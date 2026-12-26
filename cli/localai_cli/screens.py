@@ -1,4 +1,4 @@
-"""Screens and modals shared by the UI: log viewer, idle picker, confirm, pick."""
+"""Screens and modals shared by the UI: log viewer, confirm, pick, settings, text."""
 from __future__ import annotations
 
 import re
@@ -9,13 +9,12 @@ from textual import on
 from textual.actions import SkipAction
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Vertical, VerticalScroll
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen, ScreenResultType
 from textual.widgets import Footer, Header, Input, OptionList, RichLog, Static
 from textual.widgets.option_list import Option
 
 from . import enginelog
-from .idle import DEFAULT_IDLE_MINUTES, IDLE_CHOICES, fmt_minutes, parse_minutes
 
 ERROR_RE = re.compile(r"error|fatal|abort|fail|segfault|exception|traceback|out of memory|oom", re.I)
 WARN_RE = re.compile(r"warn", re.I)
@@ -23,6 +22,20 @@ WARN_RE = re.compile(r"warn", re.I)
 
 class Modal(ModalScreen[ScreenResultType]):
     """A dialog that closes once: with two quick key presses the second would close the screen below it."""
+
+    SCROLLS = ""                          # what PgUp and PgDn scroll while the list keeps the focus
+    BINDINGS = [Binding("escape", "back", "Back"),
+                Binding("pageup", "scroll_text(-1)", "Scroll up", show=False, priority=True),
+                Binding("pagedown", "scroll_text(1)", "Scroll down", show=False, priority=True)]
+
+    def action_back(self) -> None:
+        self.dismiss(None)
+
+    def action_scroll_text(self, step: int) -> None:
+        if not self.SCROLLS:
+            raise SkipAction()
+        body = self.query_one(self.SCROLLS, VerticalScroll)
+        body.scroll_relative(y=step * max(3, body.size.height - 2), animate=False)
 
     def dismiss(self, result: ScreenResultType | None = None):
         return super().dismiss(result) if self.is_current else None
@@ -145,74 +158,6 @@ class LogScreen(Screen):
         self.query_one("#log", RichLog).scroll_end(animate=False)
 
 
-# ======================================================= idle unload picker ==
-class IdleScreen(Modal[int | None]):
-    """Pick the auto-unload timeout: preset values or a custom duration."""
-
-    BINDINGS = [Binding("escape", "back", "Cancel")]
-
-    def __init__(self, current: int) -> None:
-        super().__init__()
-        self.current = current
-
-    def compose(self) -> ComposeResult:
-        with Vertical(id="idle-box"):
-            yield Static(Text.assemble(
-                ("Unload the model when idle\n", "bold"),
-                ("Frees VRAM after no requests for this long. The port stays open: the next\n"
-                 "request loads the model again and waits for it (only while this UI runs).", "dim")))
-            opts = []
-            for m, label in IDLE_CHOICES:
-                mark = "●" if m == self.current else "○"
-                default = "  (default)" if m == DEFAULT_IDLE_MINUTES else ""
-                opts.append(Option(f" {mark} {label}{default}", id=f"idle:{m}"))
-            custom = self.current not in [m for m, _ in IDLE_CHOICES]
-            opts.append(Option(f" {'●' if custom else '○'} Custom…" + (f"  ({fmt_minutes(self.current)})" if custom else ""),
-                               id="idle:custom"))
-            yield OptionList(*opts, id="idle-list")
-            yield Input(placeholder="minutes (45) or hours+minutes (1h30m); Enter to apply, Esc to go back",
-                        id="idle-input")
-            yield Static(id="idle-msg")
-
-    def on_mount(self) -> None:
-        lst = self.query_one("#idle-list", OptionList)
-        ids = [f"idle:{m}" for m, _ in IDLE_CHOICES]
-        cur = f"idle:{self.current}"
-        lst.highlighted = ids.index(cur) if cur in ids else len(ids)
-        self.query_one("#idle-input", Input).display = False
-        lst.focus()
-
-    @on(OptionList.OptionSelected, "#idle-list")
-    def _picked(self, ev: OptionList.OptionSelected) -> None:
-        val = (ev.option.id or "").removeprefix("idle:")
-        if val == "custom":
-            inp = self.query_one("#idle-input", Input)
-            inp.display = True
-            if self.current not in [m for m, _ in IDLE_CHOICES]:
-                inp.value = str(self.current)
-            inp.focus()
-        else:
-            self.dismiss(int(val))
-
-    @on(Input.Submitted, "#idle-input")
-    def _custom(self, ev: Input.Submitted) -> None:
-        val = parse_minutes(ev.value)
-        if val is None:
-            self.query_one("#idle-msg", Static).update(
-                Text("Enter 1 to 10080 minutes, e.g. 45, 90m, 2h, 1h30m (or 'off')", style="red"))
-            return
-        self.dismiss(val)
-
-    def action_back(self) -> None:
-        inp = self.query_one("#idle-input", Input)
-        if inp.display:
-            inp.display = False
-            self.query_one("#idle-msg", Static).update("")
-            self.query_one("#idle-list", OptionList).focus()
-        else:
-            self.dismiss(None)
-
-
 # ============================================================ confirm modal ==
 class ConfirmScreen(Modal[str | None]):
     """Scrollable text + a list of choices (arrows + Enter). Esc = None.
@@ -220,9 +165,7 @@ class ConfirmScreen(Modal[str | None]):
     choices: [(id, label, style)]. Used for warnings, changelogs, deletes.
     """
 
-    BINDINGS = [Binding("escape", "dismiss_none", "Cancel"),
-                Binding("pageup", "scroll(-1)", "Scroll up", show=False),
-                Binding("pagedown", "scroll(1)", "Scroll down", show=False)]
+    SCROLLS = "#modal-body"
 
     def __init__(self, title: str, body: Text | str, choices: list[tuple[str, str, str]],
                  default: int = 0, wide: bool = False) -> None:
@@ -247,13 +190,6 @@ class ConfirmScreen(Modal[str | None]):
     def _chosen(self, ev: OptionList.OptionSelected) -> None:
         self.dismiss(ev.option.id)
 
-    def action_dismiss_none(self) -> None:
-        self.dismiss(None)
-
-    def action_scroll(self, step: int) -> None:
-        body = self.query_one("#modal-body", VerticalScroll)
-        body.scroll_relative(y=step * max(3, body.size.height - 2), animate=False)
-
 
 # =============================================================== pick modal ==
 class PickScreen(Modal[str | None]):
@@ -262,9 +198,7 @@ class PickScreen(Modal[str | None]):
     items: [(id | None, Text, disabled)]; detail(id) -> Text.
     """
 
-    BINDINGS = [Binding("escape", "dismiss_none", "Back"),
-                Binding("pageup", "scroll(-1)", "Scroll up", show=False, priority=True),
-                Binding("pagedown", "scroll(1)", "Scroll down", show=False, priority=True)]
+    SCROLLS = "#pick-detail-wrap"
 
     def __init__(self, title: str, items: list[tuple[str | None, Text, bool]], detail=None,
                  hint: str = "↑/↓ move · Enter select · PgUp/PgDn scroll the text · Esc back", start: str | None = None) -> None:
@@ -301,23 +235,27 @@ class PickScreen(Modal[str | None]):
             self.query_one("#pick-detail", Static).update(self.detail(opt.id))
             self.query_one("#pick-detail-wrap", VerticalScroll).scroll_home(animate=False)
 
-    def action_scroll(self, step: int) -> None:
-        body = self.query_one("#pick-detail-wrap", VerticalScroll)
-        body.scroll_relative(y=step * max(3, body.size.height - 2), animate=False)
-
     @on(OptionList.OptionSelected, "#pick-list")
     def _chosen(self, ev: OptionList.OptionSelected) -> None:
         self.dismiss(ev.option.id)
 
-    def action_dismiss_none(self) -> None:
-        self.dismiss(None)
+
+class SideScreen(PickScreen):
+    """A PickScreen for long texts: the list on the left, its text over the whole height on the right."""
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="modal-box", classes="wide"):
+            yield Static(Text(self.title_text, style="bold"), id="modal-title")
+            with Horizontal(id="side"):
+                yield OptionList(*[Option(t, id=i, disabled=d) for i, t, d in self.items], id="pick-list")
+                with VerticalScroll(id="pick-detail-wrap"):
+                    yield Static(id="pick-detail")
+            yield Static(Text(self.hint, style="dim"))
 
 
 class CycleScreen(Modal[bool]):
     """A list of settings; Enter steps a setting to its next value. Rows are (id, label, values, text of a
-    value, get, set); id None is a heading. Dismisses with True on Done, False on Esc."""
-
-    BINDINGS = [Binding("escape", "back", "Cancel")]
+    value, get, set); id None is a heading. Dismisses with True on Done."""
 
     def __init__(self, title: str, help_: str, rows: list[tuple]) -> None:
         super().__init__()
@@ -355,14 +293,9 @@ class CycleScreen(Modal[bool]):
         set_(values[(values.index(cur) + 1) % len(values)] if cur in values else values[0])
         self._fill(ev.option_index)
 
-    def action_back(self) -> None:
-        self.dismiss(False)
-
 
 class InputScreen(Modal[str | None]):
     """One line of text (a search, a path, a name). validate(text) returns an error or None."""
-
-    BINDINGS = [Binding("escape", "dismiss_none", "Cancel")]
 
     def __init__(self, title: str, prompt: str = "", value: str = "", placeholder: str = "", validate=None) -> None:
         super().__init__()
@@ -388,9 +321,6 @@ class InputScreen(Modal[str | None]):
             self.query_one("#input-msg", Static).update(Text(err, style="red"))
             return
         self.dismiss(text)
-
-    def action_dismiss_none(self) -> None:
-        self.dismiss(None)
 
 
 def parse_tokens(text: str) -> int | None:
@@ -587,7 +517,7 @@ class ParamScreen(Modal[dict | None]):
 
 
 MODAL_CSS = """
-ConfirmScreen, PickScreen, IdleScreen, CycleScreen, InputScreen, ParamScreen { align: center middle; }
+ConfirmScreen, PickScreen, SideScreen, CycleScreen, InputScreen, ParamScreen { align: center middle; }
 #param-est { height: auto; margin-bottom: 1; }
 #param-help { height: auto; margin: 1 0; }
 #input-msg { height: auto; }
@@ -599,8 +529,8 @@ ConfirmScreen, PickScreen, IdleScreen, CycleScreen, InputScreen, ParamScreen { a
 #modal-choices { height: auto; border: none; margin-bottom: 1; }
 #pick-list { height: auto; max-height: 16; border: none; }
 #pick-detail-wrap { height: auto; max-height: 30vh; border-top: solid $primary-darken-3; padding-top: 1; margin: 1 0; }
-#idle-box { width: 84; height: auto; padding: 1 2; border: thick $primary; background: $surface; }
-#idle-list { height: auto; margin: 1 0; border: none; }
-#idle-msg { height: auto; }
+#side { height: 72vh; }
+#side > #pick-list { width: 26; max-height: 100%; }
+#side > #pick-detail-wrap { width: 1fr; height: 100%; max-height: 100%; border: none; margin: 0; padding: 0 1; }
 #log-bar { height: 1; background: $boost; }
 """

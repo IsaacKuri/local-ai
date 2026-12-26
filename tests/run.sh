@@ -11,5 +11,7 @@ mapfile -t scripts < <(git ls-files --cached --others --exclude-standard '*.sh')
 for f in "${scripts[@]}"; do bash -n "$f"; done
 if command -v shellcheck >/dev/null; then shellcheck -S warning -x "${scripts[@]}"; echo "shellcheck: ${#scripts[@]} scripts ok"
 else echo "shellcheck: not installed, skipped (CI runs it)"; fi
-(cd cli && "$PYTHON" -m pyflakes localai_cli) && "$PYTHON" -m pyflakes tests tools && echo "pyflakes: ok"
+# one command per line: a failure inside an && list would not stop the script
+"$PYTHON" -m pyflakes cli/localai_cli tests tools
+echo "pyflakes: ok"
 exec "$PYTHON" -m pytest -q -p no:cacheprovider tests --ignore tests/gpu "$@"

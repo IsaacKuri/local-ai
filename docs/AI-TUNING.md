@@ -79,7 +79,7 @@ See [MODEL-SETUP.md](MODEL-SETUP.md) for the details. In short:
 - `model list <engine>` shows what the engine can run, with the fit on this GPU
   (`fits`, `partial`, `no`), memory and the largest context.
 - `model add <engine> <id|REPO:QUANT> --download` adds it and downloads it. Downloads resume
-  and are checked for size.
+  and are checked (size and sha256).
 - `model preset <engine> <model-id>` saves a preset with safe defaults for this card and prints
   its id. Start tuning from that preset.
 

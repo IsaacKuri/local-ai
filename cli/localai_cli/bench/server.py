@@ -19,17 +19,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from . import scoring
 from .runner import Runner
 
 STATIC = Path(__file__).with_name("static")
-FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8")}
+FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+         "/charts.js": ("charts.js", "text/javascript; charset=utf-8")}
 DEFAULT_PORT = 18745
 IDLE_CLOSE_S = 30 * 60
 
 
 class BenchServer:
-    def __init__(self, provider_url: str, store: Path, on_event=lambda msg: None) -> None:
+    def __init__(self, provider_url: str, store: Path, on_event=lambda msg: None, memory=lambda engine, preset, context: None) -> None:
         self.provider_url = provider_url
+        self.memory = memory                 # (engine id, preset id, context) -> memory map as a dict, or None
         self.on_event = on_event
         self.runner = Runner(provider_url, store, on_event=on_event)
         self.httpd: ThreadingHTTPServer | None = None
@@ -87,8 +90,7 @@ class BenchServer:
             return "closed"
         r = self.runner.run
         if r and r["state"] == "running":
-            done = sum(1 for i in r["items"] if i["status"] not in ("pending", "running"))
-            return f"open · run {r['id']}: {done}/{len(r['items'])} done"
+            return f"open · run {r['id']}: {self.runner.progress()} done"
         return "open · idle"
 
 
@@ -142,6 +144,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._local():
             return self._send(403, {"error": "local page only"})
         u = urlsplit(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path in FILES:
             name, ctype = FILES[u.path]
             return self._send(200, (STATIC / name).read_bytes(), ctype)
@@ -152,16 +155,21 @@ class _Handler(BaseHTTPRequestHandler):
                 except Exception as exc:
                     models, merr = [], f"the model provider at {b.provider_url} did not answer: {exc}"
                 return self._send(200, {"provider": b.provider_url, "models": models, "models_error": merr,
-                                        "prompts": list(b.runner.prompts.values()), "busy": b.runner.busy,
+                                        "prompts": list(b.runner.prompts.values()), "formula": scoring.FORMULA,
+                                        "suites": scoring.SUITES, "busy": b.runner.busy,
                                         "run": b.runner.run["id"] if b.runner.run else None})
             if u.path == "/api/runs":
                 return self._send(200, {"runs": b.runner.runs()})
             if u.path == "/api/run":
-                rid = (parse_qs(u.query).get("id") or [""])[0]
-                run = b.runner.load_run(rid) if rid else b.runner.run
+                run = b.runner.load_run(q["id"]) if q.get("id") else b.runner.run
                 return self._send(200, b.runner.snapshot(run)) if run else self._send(404, {"error": "no such run"})
             if u.path == "/artifact":
-                return self._artifact(parse_qs(u.query))
+                return self._artifact(q)
+            if u.path == "/api/leaderboard":
+                return self._send(200, {"rows": b.runner.leaderboard(q.get("run", ""))})
+            if u.path == "/api/memory":
+                m = b.memory(q.get("engine", ""), q.get("preset", ""), int(q.get("context") or 0))
+                return self._send(200, m) if m else self._send(404, {"error": "no memory data for this profile"})
             if u.path == "/api/votes":
                 return self._send(200, {"votes": b.runner.votes()})
         except Exception as exc:
@@ -169,9 +177,9 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(404, {"error": "not found"})
 
     def _artifact(self, q: dict) -> None:
-        run = self.bench.runner.load_run((q.get("run") or [""])[0])
+        run = self.bench.runner.load_run(q.get("run", ""))
         try:
-            it = run["items"][int((q.get("i") or ["-1"])[0])] if run else None
+            it = run["items"][int(q.get("i", -1))] if run else None
         except (ValueError, IndexError):
             it = None
         if not it or not it.get("artifact"):

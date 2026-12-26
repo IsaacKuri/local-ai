@@ -18,6 +18,13 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 ## [Unreleased]
 
 ### Added
+- **Memory map.** Model Profiles → a profile → *Memory map* shows which layers and parts of a model are in VRAM, in host
+  RAM or only on disk, and what other context lengths need. Also on the benchmark page and as
+  `profile memory ID [--context N]`.
+- **Benchmark scores and leaderboard.** Two scores from 0 to 100 combine accuracy and time: *Single* (one question, one
+  reply) and *Agentic* (eight new tasks worked through with tools). Runs you already have count for *Single*. Charts save
+  as PNG or SVG, the table as CSV, and `bench scores` prints it.
+- **Benchmark page: search and groups.** Profiles are grouped by model; models, runs, results and memory maps have a search.
 - **Convert models to EXL3 on an Intel GPU.** Model setup and `model add|download … xe-serve` take the 16-bit weights of
   Muse Glimmer 1.5, or a GGUF repository with a LoRA for it, and make the EXL3 version xe-serve runs. It takes about
   3 hours on an Arc Pro B60, can be stopped and resumed, and measures how close the result is to the original. Images and
@@ -27,7 +34,20 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 ### Fixed
 - **EXL3 models on xe-serve under WSL2** lost the GPU after a few words or on the second prompt (Muse Glimmer, Gemma-4
   12B). The engine now starts with Intel's workaround for a driver fault. `WDDM_CHUNK_MB=` (empty) turns it off.
+- `tests/run.sh` stops when pyflakes finds something; it went on before.
+- LoRAs in PEFT format for Qwen4-35B-A3B on xe-serve failed with an `AttributeError`.
+- PgUp and PgDn in a dialog with a long text (release notes, deletes) moved the choice below it instead of the text.
+- Installing, switching or uninstalling an engine tried for ever to stop a server that couldn't be stopped.
+- `engine.sh start` of xe-serve lost a changed `WDDM_CHUNK_MB` when tmux was already running.
 - Muse Glimmer repositories no longer show a warning that they may not run.
+
+### Changed
+- Models you added and half-finished downloads are now in one place, Models & storage: resume, make a profile, delete or
+  remove them there. Model setup and Downloads no longer list them, and *Hide from this list* is gone.
+
+### Removed
+- `engine.sh download` and `engine.sh models verify` of xe-serve. Use `ik-local-ai-cli model download`, or Models & storage in the UI.
+- `install.sh` no longer looks for engine builds and settings from before the first release (`~/src`, `~/.config/local-ai`).
 
 ## [0.1.0-beta.5] - 2026-12-23
 

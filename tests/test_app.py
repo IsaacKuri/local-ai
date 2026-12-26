@@ -204,3 +204,35 @@ def test_every_view_fits_a_small_terminal(ctx, install):
                 assert not nav.highlighted_child.disabled
             app.exit()
     asyncio.run(go())
+
+
+def test_memory_map_screen(ctx, install):
+    """Opens from a profile at its own context; the text follows the context that is picked."""
+    install("v1", test=False)
+    from localai_cli.app import LocalAIApp, MainScreen
+    from localai_cli.screens import SideScreen
+
+    async def go():
+        app = LocalAIApp()
+        async with app.run_test(size=(120, 30)) as pilot:
+            async def until(cond):
+                t0 = time.time()
+                while not cond():
+                    assert time.time() - t0 < 20
+                    await pilot.pause(0.1)
+            await until(lambda: isinstance(app.screen, MainScreen) and app.engine_info.get("fake"))
+            eng, _, p = app.ctx.find_preset("fake-small")
+            app.memory_map(eng, p)
+            await until(lambda: isinstance(app.screen, SideScreen) and app.screen.query("#pick-detail"))
+            await pilot.pause(0.2)
+            lst, text = app.screen.query_one("#pick-list"), lambda: str(app.screen.query_one("#pick-detail").render())
+            assert lst.options[lst.highlighted].id == "32768" and "Context" in text()
+            before = text()
+            await pilot.press("down")
+            await pilot.pause(0.2)
+            assert text() != before
+            assert app.screen.query_one("#pick-detail-wrap").size.width > 60
+            await pilot.press("escape")
+            await until(lambda: isinstance(app.screen, MainScreen))
+            app.exit()
+    asyncio.run(go())

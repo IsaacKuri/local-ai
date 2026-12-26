@@ -19,8 +19,8 @@ def wsl(eng, monkeypatch):
     (eng.dir / "patches").mkdir()
     for n in ("big", "native"):
         (eng.dir / f"patches/{n}.patch").write_text("x")
-    eng.patches = [PatchSpec("big", "Big blocks", ["patches/big.patch"], platforms=["wsl"], notes="why"),
-                   PatchSpec("native", "Native only", ["patches/native.patch"], platforms=["linux"])]
+    eng.patches = [PatchSpec("big", "Big blocks", files=["patches/big.patch"], platforms=["wsl"], notes="why"),
+                   PatchSpec("native", "Native only", files=["patches/native.patch"], platforms=["linux"])]
     on = lambda name: [monkeypatch.setattr(m, "platform_id", lambda: name) for m in (config, patches)]
     on("wsl")
     return on

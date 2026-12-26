@@ -96,12 +96,11 @@ def check(ctx, preset, v: Values, vram_used: float | None, avail: float | None =
 
 def _context_for(eng, preset, f, budget: float) -> int:
     """Largest context (whole 4K steps) whose estimate stays inside `budget`, from the model's KV size."""
+    from .describe import kv_gib
     m = eng.models.get(preset.model)
     if not (m and m.fit and m.fit.kv_kib_per_token and eng.context_env and f.context):
         return 0
     env = {**m.env_raw, **preset.env}
-    scale = eng.kv_scale.get(env.get(eng.kv_env, ""), 1.0) if eng.kv_env else 1.0
-    slots = f.slots if eng.context_per_slot else 1
-    per = m.fit.kv_kib_per_token * scale * slots / 2**20              # GiB per token of context
+    per = kv_gib(eng, m, env, 1, f.slots)              # GiB per token of context
     n = int((f.context - (f.vram_gib - budget) / per) // 4096 * 4096)
     return n if 4096 <= n < f.context else 0

@@ -101,18 +101,37 @@ class _Reader:
 
 def read_gguf_meta(fh) -> dict:
     """Metadata key/values of a GGUF stream (stops before the tensor infos)."""
+    return _gguf_head(_Reader(fh))[0]
+
+
+def gguf_tensors(fh, size: int) -> dict[str, int]:
+    """name -> bytes of every tensor of a GGUF file of `size` bytes."""
     r = _Reader(fh)
+    meta, count = _gguf_head(r)
+    at = {}
+    for _ in range(count):
+        name = r.string()
+        r.read(8 * r.scalar(4) + 4)                # dimensions and type
+        at[name] = r.scalar(10)
+    align = int(meta.get("general.alignment", 32))
+    order = sorted(at, key=at.get)
+    ends = [at[n] for n in order[1:]] + [size - -(-r.n // align) * align]
+    return {n: end - at[n] for n, end in zip(order, ends)}
+
+
+def _gguf_head(r: _Reader) -> tuple[dict, int]:
+    """(metadata, number of tensors); the reader is then at the first tensor info."""
     if r.read(4) != b"GGUF":
         raise ValueError("not a GGUF file")
     version = r.scalar(4)
     if version < 2:
         raise ValueError(f"GGUF version {version} is too old")
-    r.scalar(10)                                  # tensor count
+    tensors = r.scalar(10)
     out = {}
     for _ in range(r.scalar(10)):
         key = r.string()
         out[key] = r.value(r.scalar(4), keep=not key.startswith("tokenizer.ggml."))
-    return out
+    return out, tensors
 
 
 def gguf_meta_remote(repo: str, path: str, revision: str = "main") -> dict:

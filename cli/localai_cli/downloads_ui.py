@@ -1,7 +1,7 @@
-"""Downloads view: what is downloading now (progress, speed, time left), what finished this session,
-and model files left half-downloaded on disk — with Stop, Retry/Resume and the log as menu entries.
+"""Downloads view: what is downloading now (progress, speed, time left), and what finished this session,
+with Stop, Retry/Resume and the log as menu entries.
 
-Deleting files is not done here: that is Models & storage.
+Models left half-downloaded earlier are in Models & storage, like everything else on disk.
 """
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from rich.text import Text
 
 from . import models as mdl
 from .background import spawn
-from .idle import Settings
 from .screens import ConfirmScreen
 from .views import MenuPane
 
@@ -39,37 +38,14 @@ class DownloadsMixin:
     def download_jobs(self) -> list:
         return [j for j in self.jobs.jobs if j.kind in KINDS]
 
-    def partial_models(self) -> list:
-        """Models with some files on disk but not complete, that no job is working on now."""
-        busy = {(j.engine, j.target) for j in self.jobs.active()}
-        out = []
-        for e in self.ctx.engines.values():
-            for m in e.models.values():
-                if (e.id, m.id) in busy:
-                    continue
-                try:
-                    s = mdl.status(m, self.ctx.cfg.models_dir)
-                except OSError:
-                    continue
-                if s.size and not s.present and "shared" not in s.note:
-                    own = mdl.own_size(self.ctx, m)
-                    if own and f"{e.id}:{m.id}:{own}" not in self._dl_hidden():
-                        out.append((e, m, s, own))   # files of its own, not only another model's
-        return out
-
-    def _dl_hidden(self) -> set[str]:
-        """Entries the user hid (engine:model:bytes: they come back if the files change)."""
-        return set(Settings.load().downloads_hidden)
-
     def _dl_name(self, eng_id: str, mid: str) -> str:
         e = self.ctx.engines.get(eng_id)
         m = e.models.get(mid) if e else None
         return m.name if m else mid
 
     def downloads_view(self) -> MenuPane:
-        # rebuilt when the view opens: that looks for half-downloaded models
         return MenuPane("downloads", "dl", 46, key=self.downloads_key, build=self.build_downloads_menu,
-                        detail=self.downloads_detail, act=self.downloads_action, opened=self.rebuild_menus)
+                        detail=self.downloads_detail, act=self.downloads_action)
 
     def downloads_key(self) -> tuple:
         return tuple((j.id, j.status, int((j.progress or 0) * 100)) for j in self.download_jobs())
@@ -86,12 +62,6 @@ class DownloadsMixin:
                                id=f"dl:job:{j.id}"))
         if not running:
             opts.append(Option(Text("  nothing downloading", style="dim"), id="dl:none", disabled=True))
-        partial = self.partial_models()
-        if partial:
-            opts += [None, Option(Text(f"Not finished on disk ({len(partial)})", style="bold"), id="dl:hdr:part", disabled=True)]
-            for e, m, s, own in partial:
-                opts.append(Option(Text.assemble(("  ◐ ", "yellow"), m.name[:34], (f"  {mdl.fmt_size(own)}", "dim")),
-                                   id=f"dl:part:{e.id}:{m.id}"))
         if done:
             opts += [None, Option(Text("This session", style="bold"), id="dl:hdr:done", disabled=True)]
             for j in done[:20]:
@@ -138,27 +108,11 @@ class DownloadsMixin:
                       "failed": "Enter: Retry (resumes where it stopped).",
                       "cancelled": "Enter: Retry (resumes where it stopped).",
                       "ok": "Enter: download or check it again."}.get(j.status, ""), style="dim")
-        elif oid.startswith("dl:part:"):
-            _, _, eid, mid = oid.split(":", 3)
-            e = self.ctx.engines.get(eid)
-            m = e.models.get(mid) if e else None
-            if m:
-                s = mdl.status(m, self.ctx.cfg.models_dir)
-                own = mdl.own_size(self.ctx, m)
-                t.append(f"{m.name}\n", style="bold")
-                t.append(f"{e.name} · {s.note}\n\n")
-                if m.size_gib:
-                    t.append(f"{_bar(s.size / (m.size_gib * 2**30))}  {mdl.fmt_size(s.size)} of ~{m.size_gib:.1f} GiB\n")
-                if own < s.size:
-                    t.append(f"{mdl.fmt_size(s.size - own)} of that is shared with models you have; "
-                             f"{mdl.fmt_size(own)} is its own.\n", style="dim")
-                t.append("\nA download that didn't finish. Enter: Resume, Clear (delete its own unfinished files;\n"
-                         "files other models use stay) or Hide from this list.", style="dim")
         else:
             t.append("Downloads\n\n", style="bold")
             t.append("Model downloads and checks: progress, speed and time left. Enter on one to stop it,\n"
                      "or to retry one that failed or was stopped (it resumes). You get a notification when a\n"
-                     "download finishes. Deleting files is in Models & storage.", style="dim")
+                     "download finishes. Models left half-downloaded earlier are in Models & storage.", style="dim")
         return t
 
     def downloads_action(self, oid: str) -> None:
@@ -180,30 +134,6 @@ class DownloadsMixin:
                 choices += [("log", "Open the log", ""), ("back", "Back", "")]
             self.push_screen(ConfirmScreen(f"{j.kind.title()}: {name}", self.downloads_detail(oid), choices, wide=True),
                              lambda r: self._downloads_do(j, r))
-        elif oid.startswith("dl:part:"):
-            _, _, eid, mid = oid.split(":", 3)
-            e = self.ctx.engines.get(eid)
-            if e and mid in e.models:
-                m = e.models[mid]
-                own = mdl.fmt_size(mdl.own_size(self.ctx, m))
-                self.push_screen(ConfirmScreen(m.name, self.downloads_detail(oid),
-                                               [("resume", "↻ Resume download", "bold green"),
-                                                ("clear", f"✖ Clear: delete its unfinished files ({own})", "bold red"),
-                                                ("hide", "Hide from this list (keep the files)", ""),
-                                                ("back", "Back", "")], wide=True),
-                                 lambda r: self._partial_do(e, m, r))
-
-    def _partial_do(self, e, m, r: str | None) -> None:
-        if r == "resume":
-            self._model_action(e, m, "download")
-        elif r == "clear":
-            self._clear_files(e, m)
-        elif r == "hide":
-            st = Settings.load()
-            st.downloads_hidden = sorted(set(st.downloads_hidden) | {f"{e.id}:{m.id}:{mdl.own_size(self.ctx, m)}"})
-            st.save()
-            self.notify(f"{m.name} hidden from Downloads (it comes back if its files change)")
-        self.rebuild_menus()
 
     def _clear_files(self, e, m) -> None:
         """Delete a not-finished model's files (models.delete keeps files another present model uses)."""

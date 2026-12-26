@@ -63,7 +63,7 @@ def fetch(url: str, first: int | None = None, last: int = 0) -> bytes:
 
 
 # GGUF names of the parts of a dense decoder layer, as Hugging Face checkpoints call them
-DENSE = {"attn_output": "self_attn.o_proj", "attn_q": "self_attn.q_proj", "attn_k": "self_attn.k_proj",
+DENSE_GGUF = {"attn_output": "self_attn.o_proj", "attn_q": "self_attn.q_proj", "attn_k": "self_attn.k_proj",
          "attn_v": "self_attn.v_proj", "attn_gate": "self_attn.gate_proj", "ffn_down": "mlp.down_proj",
          "ffn_up": "mlp.up_proj", "ffn_gate": "mlp.gate_proj"}
 WHOLE = {"token_embd.weight": "embed_tokens.weight", "output.weight": "lm_head.weight"}
@@ -73,7 +73,7 @@ def dense_name(base: str) -> str:
     """The end of the checkpoint's tensor name for a GGUF one ("blk.3.ffn_down.weight"), "" when there is none."""
     block = re.fullmatch(r"blk\.(\d+)\.(\w+)\.weight", base)
     if block:
-        return f"layers.{block[1]}.{DENSE[block[2]]}.weight" if block[2] in DENSE else ""
+        return f"layers.{block[1]}.{DENSE_GGUF[block[2]]}.weight" if block[2] in DENSE_GGUF else ""
     return WHOLE.get(base, "")
 
 

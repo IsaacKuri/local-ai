@@ -112,23 +112,22 @@ PgUp/PgDn to scroll long text such as release notes.
 - **Model setup:** the guided setup — engine, model (curated, the engine build's own catalog,
   or a Hugging Face search for GGUF engines), quantization with its fit on this GPU, options
   (n-gram/engram table, vision projector, MTP drafter), download, then the settings with safe
-  defaults for this machine and a live memory estimate, saved as a profile for the card. Also: the
-  models you added (download, make a profile, remove) and *Refresh engine model lists*. Same steps on the command line: see below and
+  defaults for this machine and a live memory estimate, saved as a profile for the card. Also:
+  *Refresh engine model lists*. The models you added are in Models & storage. Same steps on the command line: see below and
   [docs/MODEL-SETUP.md](../docs/MODEL-SETUP.md).
 - **Downloads:** what is downloading now (progress bar, size, speed, time left, the last log
-  lines), models left half-downloaded on disk (only files of their own count), and what
-  finished this session. Enter on one: **Stop** (the files stay), **Stop and clear**,
-  **Retry** / **Resume** (continues where it stopped), **Clear** (delete its unfinished files;
-  files other models use stay), **Hide**, or its log. A
-  notification (and the terminal bell) says when a download finishes or fails. Deleting files
-  is done in Models & storage.
+  lines) and what finished this session. Enter on one: **Stop** (the files stay), **Stop and
+  clear**, **Retry** (continues where it stopped), **Clear** (delete its unfinished files; files
+  other models use stay), or its log. A notification (and the terminal bell) says when a download
+  finishes or fails. Models left half-downloaded earlier are in Models & storage.
 - **Models & storage:** the models folder, disk space, and a table of what is stored, biggest
   first: models (✓ downloaded / ◐ partial / ● in use), files in the models folder that no model
   uses, and engine builds. **Enter** on a row: download, verify, delete, mark several for one
-  delete, show models that aren't downloaded (shortcuts: d, Space, a). Engines are removed only
+  delete, show models that aren't downloaded (shortcuts: d, Space, a). Models you added are always
+  listed, and also have *Make a profile* and *Remove*. Engines are removed only
   through Enter → Uninstall. The last change is shown under the totals.
 - **Recommended:** what to run on this machine, per application (see below).
-- **Benchmarks:** opens and closes the local benchmark page, and measures memory speed (see below).
+- **Benchmarks:** opens and closes the local benchmark page (leaderboard, runs, memory maps), and measures memory speed (see below).
 - **Logs:** per engine its **engine log** (the whole history, below), then live tails of
   `server.log`, `install.log` and `models.log` (the latest run of each), and
   **Activity**: every install, update, uninstall, download, verify and delete.
@@ -344,29 +343,54 @@ active weights once, so the slowest place they are in sets the limit:
 - **When:** no model may be running. Downloads, builds and games also lower the result.
 - The result is saved per GPU in `~/.local/share/ik-local-ai/bench/memory.json` and used in *Recommended*.
 
+### Memory map
+
+Model Profiles → a profile → *Memory map*, the *Memory* tab of the benchmark page, or
+`ik-local-ai-cli profile memory ID [--context N] [--json]` show where a model's memory goes:
+
+- **By place:** VRAM, host RAM and *on disk only* (in the files but not loaded, such as images when they are off).
+- **By part:** layers, experts, word tables, images, drafter, lookup tables, context (KV cache) and working memory.
+- **By layer:** the size of each layer and how much of it is in VRAM.
+- **By context length:** the VRAM each length needs, and whether it fits.
+
+Part and layer sizes are read from the headers of the downloaded files. The total is measured for the profile where a
+measurement exists, else estimated; *working memory* is what the total holds beyond the parts. A model that isn't
+downloaded is estimated from its file size, evenly per layer. When an engine picks by itself which experts go to host
+RAM, every layer is shown with the same share.
+
 ### Model benchmarks
 
 Benchmarks → *Open benchmark server* starts a local web page
 (`http://127.0.0.1:18745/`, or a free port if that one is taken) and *Open the page
-in a browser* opens it (on WSL it opens in Windows). It measures **raw model
-output** through the model provider; there are no tools or agent harness.
+in a browser* opens it (on WSL it opens in Windows). It tests models through the model provider.
 
-| Category | Graded by | What |
-|---|---|---|
-| Math | the page | Final-answer problems; the reply must end with `ANSWER: …` |
-| Time & dates | the page | Time-zone and DST edges, weekdays, ISO weeks, durations |
-| Proofs | you | *Correct* / *Flawed* per reply, or A/B between two models |
-| Visual | you, A/B | SVG drawings and an HTML canvas animation, rendered side by side |
-| Speed | measured | TTFT, prefill and decode tok/s, with an 8K and a 32K-token prompt |
+| Category | Score | Graded by | What |
+|---|---|---|---|
+| Math | Single | the page | Final-answer problems; the reply must end with `ANSWER: …` |
+| Time & dates | Single | the page | Time-zone and DST edges, weekdays, ISO weeks, durations |
+| Agentic | Agentic | the page | Tasks worked through with tools: fix a config, refund by a policy, trace an outage |
+| Proofs | – | you | *Correct* / *Flawed* per reply, or A/B between two models |
+| Visual | – | you, A/B | SVG drawings and an HTML canvas animation, rendered side by side |
+| Speed | – | measured | TTFT, prefill and decode tok/s, with an 8K and a 32K-token prompt |
 
-- **Runs:** pick models and prompts; they run one model at a time. Each model is
-  loaded first, so load time isn't counted as TTFT.
+- **Leaderboard:** one row per profile, ranked by either score, with search, an engine filter and *only the best
+  profile of each model*. Charts save as PNG or SVG, the table as CSV. `ik-local-ai-cli bench scores [--json]` prints it.
+- **Scores (0 to 100):** each result earns `100 × quality × (0.7 + 0.3 × par ÷ (par + seconds))`; par is 60 s for a
+  question and 120 s for a task. A wrong answer earns nothing, a right one 70 at any speed and 85 at par. The score is
+  the average over the suite's prompts, from the last three results of each; after you change a profile, a new result
+  replaces the older ones. Models that haven't done the whole suite
+  rank below those that have. The weights are our choice, not a standard: compare scores from the same machine only.
+- **Agentic tasks** (`localai_cli/bench/tasks.toml`) are small made-up worlds of files and records in memory. Nothing on
+  this machine is read or changed. Quality is the share of the goals reached, and 0 if the model did something it wasn't
+  asked to, such as a second refund.
+- **Runs:** pick models (grouped by model, with search) and prompts; they run one model at a time. Each model is
+  loaded first, so load time isn't counted. Runs with other options than the defaults get a row of their own.
 - **Measurements:** TTFT is the first streamed token (answer or reasoning); decode
   = completion tokens ÷ time after it; prefill = prompt tokens ÷ TTFT.
 - **Results and votes** are saved in `~/.local/share/ik-local-ai/bench/` (one JSON
   file per run, `votes.jsonl`), so they survive restarts and can be compared later.
 - **Prompts** live in `localai_cli/bench/prompts.toml`. Every expected answer was
-  checked with Python; borrowed prompts cite their source in `REFERENCES.MD`.
+  checked with Python; changing a prompt drops its older results from the scores; borrowed prompts cite their source in `REFERENCES.MD`.
 - **Lifetime:** the server is part of the UI process. It stops when the UI quits,
   with the page's *Close server* button, with *Close* in the UI, or after 30 minutes
   without page activity while no run is going.
@@ -481,7 +505,7 @@ when idle applies as before, and the next request loads the model again.
 - Browsers can call it only from local pages (`http://localhost`, `127.0.0.1`, `app://`), not from an HTML
   file opened from disk.
   Requests with another `Origin` get `403`, like Ollama's default `OLLAMA_ORIGINS`.
-  Neither do requests with a foreign `Host` name (DNS rebinding) unless they carry an API key. The
+  Requests with a foreign `Host` name (DNS rebinding) are refused too, unless they carry an API key. The
   engine's own port follows the same rules. The engine itself listens one port higher (18743), for the
   provider only: programs on this computer can reach it without a key.
 

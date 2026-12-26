@@ -48,6 +48,7 @@ vram = "check"                    # --fit can't: presets fix the layers and the 
 context_per_slot = true            # CTX is per slot: the KV cache holds CTX x PARALLEL tokens
 kv_env   = "KV_TYPE"
 kv_scale = { q8_0 = 1.0, f16 = 1.88, bf16 = 1.88, q4_0 = 0.53 }   # relative to the q8_0 default
+host_tensors = "per_layer_token_embd|engram"   # read from host RAM (memory map)
 kv_bytes = 1.0625                  # bytes per KV element with the default q8_0 (estimates from GGUF metadata)
 
 # Guided model setup (docs/MODEL-SETUP.md): any GGUF from Hugging Face, plus the curated manifests.
@@ -124,7 +125,6 @@ affects = "offload"
 help = "Only when the weights don't fit the GPU: slower decode, limited by RAM bandwidth."
 
 [source]
-legacy_src  = "~/src/llama.cpp"     # where earlier versions of this repo built it; install.sh offers to adopt it
 github      = "ggml-org/llama.cpp"
 prereleases = true          # every llama.cpp build (bNNNNN) is published as a prerelease
 build_time  = "download ~250-700 MB (prebuilt CUDA, ROCm, Vulkan); 10-25 min build (SYCL, HIP under WSL)"

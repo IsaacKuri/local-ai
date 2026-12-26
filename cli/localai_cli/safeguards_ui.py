@@ -136,21 +136,25 @@ class SafeguardsMixin:
         if s.kind == "onoff":
             put(not cur)
             return
+        self.choose_value(s.label, s.help, s.choices, cur, s.default, s.show,
+                          {"gib": "GiB, auto or off", "min": "Minutes, or off", "s": "Seconds"}[s.kind], s.parse, put)
+
+    def choose_value(self, title: str, help_: str, choices, cur, default, show, prompt: str, parse, put) -> None:
+        """Pick one of the usual values or type another. show(v) is a value's text; parse(text) raises ValueError."""
+        def check(text: str) -> str | None:
+            try:
+                parse(text)
+            except ValueError as exc:
+                return str(exc)
+            return None
 
         def typed() -> None:
-            def check(text: str) -> str | None:
-                try:
-                    s.parse(text)
-                except ValueError as exc:
-                    return str(exc)
-                return None
-            self.push_screen(InputScreen(s.label, "GiB, auto or off" if s.kind == "gib" else {"min": "Minutes, or off", "s": "Seconds"}[s.kind],
-                                         value="" if cur == sg.AUTO else str(cur), validate=check),
-                             lambda x: x and put(s.parse(x)))
-        values = list(s.choices) + ([cur] if cur not in s.choices else [])
-        items = [(str(i), Text.assemble("● " if v == cur else "○ ", s.show(v), ("  (default)" if v == s.default else "", "dim")), False)
+            self.push_screen(InputScreen(title, prompt, value="" if cur == sg.AUTO else str(cur), validate=check),
+                             lambda x: x and put(parse(x)))
+        values = list(choices) + ([cur] if cur not in choices else [])
+        items = [(str(i), Text.assemble("● " if v == cur else "○ ", show(v), ("  (default)" if v == default else "", "dim")), False)
                  for i, v in enumerate(values)] + [("other", Text("✎ Another value…"), False)]
-        self.push_screen(PickScreen(s.label, items, lambda _: Text(s.help), start=str(values.index(cur))),
+        self.push_screen(PickScreen(title, items, lambda _: Text(help_), start=str(values.index(cur))),
                          lambda r: r and (typed() if r == "other" else put(values[int(r)])))
 
     def add_exception(self) -> None:

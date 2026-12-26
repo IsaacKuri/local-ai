@@ -30,7 +30,6 @@ CLI_DIR="$REPO_ROOT/cli"
 CLI_VENV="$CLI_DIR/.venv"
 CMD_NAME="ik-local-ai-cli"
 CMD_LINK="$HOME/.local/bin/$CMD_NAME"
-OLD_LINK="$HOME/.local/bin/local-ai"
 DEV_VENV="$REPO_ROOT/.venv-dev"
 CORE_PKGS=(python3 python3-venv git curl tmux iproute2 ca-certificates)
 RC_BEGIN="# >>> ik-local-ai-cli >>>"
@@ -139,38 +138,11 @@ step_models_dir() {
   log "Models folder: $MODELS_DIR_SEL ($(df -h --output=avail "$MODELS_DIR_SEL" | tail -1 | tr -d ' ') free)"
 }
 
-step_migrate() {
-  # Adopt engine builds from an older layout (engine.toml [source] legacy_src), so nothing is rebuilt.
-  ENGINE_SRC_LINES=()
-  local id path old toml
-  for toml in "$REPO_ROOT"/engines/*/engine.toml; do
-    id="$(basename "$(dirname "$toml")")"
-    old="$(ik_conf src "" "engines.$id")"
-    [[ -n "$old" ]] && { ENGINE_SRC_LINES+=("$id=$old"); continue; }
-    path="$(sed -nE 's/^legacy_src *= *"([^"]*)".*/\1/p' "$toml" | head -1)"
-    path="${path/#\~/$HOME}"
-    if [[ -n "$path" && -d "$path/.git" ]]; then
-      if ask_yes "Found an existing $id build in $path. Use it (no rebuild)?" y; then
-        ENGINE_SRC_LINES+=("$id=$path")
-      fi
-    fi
-  done
-  local old_settings="${XDG_CONFIG_HOME:-$HOME/.config}/local-ai/settings.json"
-  if [[ -f "$old_settings" && ! -f "$IK_CONFIG_DIR/settings.json" ]]; then
-    mkdir -p "$IK_CONFIG_DIR"; cp "$old_settings" "$IK_CONFIG_DIR/settings.json"
-    log "Moved UI settings from $old_settings"
-  fi
-}
-
 write_config() {
-  local tmp line
+  local tmp
   mkdir -p "$IK_CONFIG_DIR"
   if [[ -s "$IK_CONFIG_FILE" ]]; then          # yours: only what was answered differently changes
     [[ "$(ik_conf models_dir)" == "$MODELS_DIR_SEL" ]] || ik_conf_set models_dir "$(_toml_str "$MODELS_DIR_SEL")"
-    for line in "${ENGINE_SRC_LINES[@]}"; do
-      [[ "$(ik_conf src "" "engines.${line%%=*}")" == "${line#*=}" ]] \
-        || ik_conf_set src "$(_toml_str "${line#*=}")" "engines.${line%%=*}"
-    done
     log "Checked $IK_CONFIG_FILE"
     return 0
   fi
@@ -186,10 +158,6 @@ write_config() {
     echo
     echo "# Where each engine's source + build lives. Default when absent:"
     echo "# ~/.local/share/ik-local-ai/engines/<engine>/src"
-    for line in "${ENGINE_SRC_LINES[@]}"; do
-      echo "[engines.${line%%=*}]"
-      echo "src = $(_toml_str "${line#*=}")"
-    done
   } >"$tmp"
   mv -f "$tmp" "$IK_CONFIG_FILE"
   log "Saved $IK_CONFIG_FILE"
@@ -248,9 +216,6 @@ step_command() {
   mkdir -p "$(dirname "$CMD_LINK")"
   ln -sfn "$CLI_DIR/$CMD_NAME" "$CMD_LINK"
   log "Linked $CMD_LINK -> $CLI_DIR/$CMD_NAME"
-  if [[ -L "$OLD_LINK" && "$(readlink -f "$OLD_LINK")" == "$REPO_ROOT"/* ]]; then
-    rm -f "$OLD_LINK"; log "Removed the old 'local-ai' link"
-  fi
   local rc; rc="$(_rc_file)"
   case ":$PATH:" in
     *":$HOME/.local/bin:"*) log "$HOME/.local/bin is already in PATH" ;;
@@ -359,7 +324,6 @@ cmd_install() {
   step_preflight
   step_gpus
   step_models_dir
-  step_migrate
   write_config
   step_packages
   step_venv

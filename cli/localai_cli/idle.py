@@ -27,7 +27,7 @@ from .httpio import LoopServer, Request, linger, local_host, local_origin, parse
 SETTINGS_FILE = CONFIG_DIR / "settings.json"
 
 DEFAULT_IDLE_MINUTES = 30
-IDLE_CHOICES: list[tuple[int, str]] = [(0, "Off"), (15, "15 min"), (30, "30 min"), (60, "60 min"), (120, "2 hours")]
+IDLE_CHOICES = [0, 15, 30, 60, 120]     # minutes, 0 = off
 MAX_IDLE_MINUTES = 7 * 24 * 60
 # Requests that only ask about the server: they never count as use and never wake it.
 PASSIVE_PATHS = {"/health", "/metrics"}
@@ -77,7 +77,6 @@ class Settings:
     idle_unload_minutes: int = DEFAULT_IDLE_MINUTES
     last_preset: str = ""
     guards: dict = field(default_factory=dict)       # safeguards.py: {"all": {}, "engines": {}, "models": {}}
-    downloads_hidden: list = field(default_factory=list)   # Downloads entries the user hid (engine:model:bytes)
     lan_enabled: bool = False             # provider reachable from the local network (through Windows, keys required)
     lan_port: int = 18748                 # the port devices use (the gateway in WSL listens on lan_port + 1)
     lan_allow: str = "LocalSubnet"        # Windows firewall remote addresses for the LAN port
@@ -101,7 +100,6 @@ class Settings:
                 guards = _migrated(data)
             return cls(idle_unload_minutes=m if 0 <= m <= MAX_IDLE_MINUTES else DEFAULT_IDLE_MINUTES,
                        last_preset=str(data.get("last_preset", "")), guards=guards,
-                       downloads_hidden=[str(x) for x in data.get("downloads_hidden", []) if isinstance(x, str)],
                        lan_enabled=bool(data.get("lan_enabled", False)),
                        lan_port=int(data.get("lan_port", 18748)) if 1024 <= int(data.get("lan_port", 18748)) < 65535 else 18748,
                        lan_allow=str(data.get("lan_allow", "LocalSubnet")) or "LocalSubnet",

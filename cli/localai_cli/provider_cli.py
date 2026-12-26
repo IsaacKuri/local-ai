@@ -14,7 +14,6 @@ applies them at once. Every command takes --json. Exit codes: 0 done, 1 error, 2
 """
 from __future__ import annotations
 
-import argparse
 import sys
 
 from . import cliutil
@@ -24,32 +23,25 @@ from .idle import Settings
 
 
 def run(argv: list[str]) -> int:
-    ap = argparse.ArgumentParser(prog="ik-local-ai-cli provider", description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = cliutil.parser("provider", __doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    def cmd(parent, name, help_):
-        p = parent.add_parser(name, help=help_)
-        p.add_argument("--json", action="store_true")
-        return p
-    cmd(sub, "status", "security and network state")
+    cliutil.cmd(sub, "status", "security and network state")
     kp = sub.add_parser("key", help="API keys").add_subparsers(dest="sub", required=True)
-    p = cmd(kp, "new", "generate a key")
-    p.add_argument("name")
+    p = cliutil.cmd(kp, "new", "generate a key", "name")
     p.add_argument("--value", default="", help=f"use this key instead of a generated one (>= {security.MIN_CUSTOM} chars)")
-    cmd(kp, "list", "list keys")
-    p = cmd(kp, "revoke", "revoke a key")
-    p.add_argument("name")
+    cliutil.cmd(kp, "list", "list keys")
+    cliutil.cmd(kp, "revoke", "revoke a key", "name")
     lp = sub.add_parser("lan", help="LAN access").add_subparsers(dest="sub", required=True)
-    p = cmd(lp, "setup", "Windows forwarding + firewall (administrator)")
+    p = cliutil.cmd(lp, "setup", "Windows forwarding + firewall (administrator)")
     p.add_argument("--allow", default="", help="firewall remote addresses (default: LocalSubnet or the saved list)")
-    cmd(lp, "on", "turn LAN access on")
-    cmd(lp, "off", "turn LAN access off")
-    cmd(lp, "remove", "remove the Windows forwarding (administrator)")
-    cmd(lp, "status", "LAN state")
+    cliutil.cmd(lp, "on", "turn LAN access on")
+    cliutil.cmd(lp, "off", "turn LAN access off")
+    cliutil.cmd(lp, "remove", "remove the Windows forwarding (administrator)")
+    cliutil.cmd(lp, "status", "LAN state")
     lk = sub.add_parser("local-key", help="require a key on this computer").add_subparsers(dest="sub", required=True)
-    cmd(lk, "on", "require it")
-    cmd(lk, "off", "don't")
+    cliutil.cmd(lk, "on", "require it")
+    cliutil.cmd(lk, "off", "don't")
     a = ap.parse_args(argv[1:] if argv[:1] == ["provider"] else argv)
     return cliutil.guarded(_run, a)
 
@@ -72,46 +64,41 @@ def _run(a) -> int:
     if a.cmd == "status" or (a.cmd == "lan" and a.sub == "status"):
         d = _status(s)
         w = d["windows"]
-        cliutil.out(a, d, f"API keys: {len(d['keys'])}" + "".join(f"\n  {k['name']:<20} {k['hint']}  used {k['uses']}×"
+        return cliutil.out(a, d, f"API keys: {len(d['keys'])}" + "".join(f"\n  {k['name']:<20} {k['hint']}  used {k['uses']}×"
                                                          for k in d["keys"])
              + f"\nLAN access: {'on' if s.lan_enabled else 'off'} (port {s.lan_port}, allowed {s.lan_allow})"
              + (f"\nWindows: forwarding {'✔' if w['forward'] else '✖'}, firewall {'✔' if w['firewall'] else '✖'}"
                 if w["available"] else f"\nWindows: {w['error']}")
              + "".join(f"\n  {u}" for u in d["lan_urls"] if s.lan_enabled)
              + f"\nKey required on this computer: {'yes' if s.require_key_local else 'no'}")
-        return 0
     if a.cmd == "key":
         ks = security.store()
         if a.sub == "new":
             k, secret = ks.add(a.name, a.value)
             port = Context().cfg.provider_port
-            cliutil.out(a, {"name": k.name, "id": k.id, "key": secret, "hint": k.hint},
+            return cliutil.out(a, {"name": k.name, "id": k.id, "key": secret, "hint": k.hint},
                  f"API key for {k.name} (shown once, keep it safe):\n\n  {secret}\n\n"
                  f"Clients send it as 'Authorization: Bearer <key>' (Anthropic clients: 'x-api-key').\n"
                  f"This computer: http://127.0.0.1:{port}/v1" + (f"   network: port {s.lan_port}" if s.lan_enabled else ""))
-            return 0
         if a.sub == "list":
             rows = [{"id": k.id, "name": k.name, "hint": k.hint, "created": k.created, "last_used": k.last_used,
                      "uses": k.uses} for k in ks.keys]
-            cliutil.out(a, rows, "\n".join(f"{r['id']}  {r['name']:<20} {r['hint']}  created {r['created']}  "
+            return cliutil.out(a, rows, "\n".join(f"{r['id']}  {r['name']:<20} {r['hint']}  created {r['created']}  "
                                     f"last used {r['last_used'] or 'never'} ({r['uses']}×)" for r in rows) or "no keys")
-            return 0
         k = ks.revoke(a.name)
         note = ""
         if not ks.keys and (s.lan_enabled or s.require_key_local):
             s.lan_enabled = s.require_key_local = False
             s.save()
             note = "; that was the last key, so LAN access and the local key rule are off"
-        cliutil.out(a, {"revoked": k.name, "id": k.id, "settings_off": bool(note)}, f"Revoked {k.name} ({k.hint}){note}")
-        return 0
+        return cliutil.out(a, {"revoked": k.name, "id": k.id, "settings_off": bool(note)}, f"Revoked {k.name} ({k.hint}){note}")
     if a.cmd == "local-key":
         if a.sub == "on" and not security.store().keys:
             raise ValueError("create a key first: ik-local-ai-cli provider key new NAME")
         s.require_key_local = a.sub == "on"
         s.save()
-        cliutil.out(a, {"require_key_local": s.require_key_local},
+        return cliutil.out(a, {"require_key_local": s.require_key_local},
              f"Key required on this computer: {'yes' if s.require_key_local else 'no'} (applies when the UI or headless starts)")
-        return 0
     # lan
     if a.sub in ("setup", "remove", "on") and not is_wsl():
         raise ValueError("LAN access goes through Windows and needs WSL; not available on native Linux yet")
@@ -135,14 +122,12 @@ def _run(a) -> int:
         err = lanwin.remove(s.lan_port)
         if err:
             raise ValueError(f"Windows removal: {err}")
-        cliutil.out(a, {"removed": True}, "Windows forwarding and firewall rule removed; LAN access is off.")
-        return 0
+        return cliutil.out(a, {"removed": True}, "Windows forwarding and firewall rule removed; LAN access is off.")
     if a.sub == "on" and not security.store().keys:
         raise ValueError("create a key first: ik-local-ai-cli provider key new NAME")
     s.lan_enabled = a.sub == "on"
     s.save()
     w = lanwin.status(s.lan_port) if s.lan_enabled else None
     hint = "" if not w or w.ready else "\nWindows forwarding is not set up yet: ik-local-ai-cli provider lan setup"
-    cliutil.out(a, {"lan_enabled": s.lan_enabled, "windows_ready": bool(w and w.ready)},
+    return cliutil.out(a, {"lan_enabled": s.lan_enabled, "windows_ready": bool(w and w.ready)},
          f"LAN access: {'on' if s.lan_enabled else 'off'} (applies when the UI or headless starts){hint}")
-    return 0

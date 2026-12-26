@@ -263,3 +263,12 @@ def parse_args(args) -> dict | str:
 
 def ns(seconds: float) -> int:
     return int(max(0.0, seconds) * 1e9)
+
+
+def sampling(body: dict, asked: dict, e, keys: tuple, limit: str) -> None:
+    """Copy the sampling options of a request, without those the engine lacks. `limit` is the dialect's name for max_tokens."""
+    for k in (*keys, *(k for k in ("min_p", "repeat_penalty") if e.has(k))):
+        if asked.get(k) is not None:
+            body[k] = asked[k]
+    if isinstance(asked.get(limit), int) and asked[limit] > 0:
+        body["max_tokens"] = asked[limit]

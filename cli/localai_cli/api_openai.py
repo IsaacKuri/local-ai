@@ -11,7 +11,7 @@ from urllib.parse import unquote
 
 from . import replies, toolemu
 from .api_common import ReplyGuard, oai_error, run
-from .entries import OWNER, ModelEntry, has_images, has_tools, json_format, prepare_openai
+from .entries import OWNER, ModelEntry, has_images, json_format, prepare_openai
 from .health import Stalled, reply_parts, timed, visible_tokens
 from .httpio import EngineError, Request, engine_request, sse
 
@@ -86,7 +86,7 @@ async def route(router, req: Request, writer, path: str, data: dict, target: str
                                                f"{e.engine.name}). Models with image input: {seeing}",
                                                code="image_input_not_supported"))
         return
-    if has_tools(data) and not e.tools:
+    if data.get("tools") and not e.tools:
         router.reply(req, writer, 400, oai_error(f"model '{e.id}' does not support tools",
                                                code="tools_not_supported"))
         return

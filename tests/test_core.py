@@ -13,12 +13,12 @@ def test_a_stale_copy_does_not_undo_what_another_process_saved(home):
     cli.save()
     cli = Settings.load()
     cli.lan_enabled = False
-    cli.downloads_hidden = ["fake:x:1"]
+    cli.patches_off = {"fake": ["big"]}
     cli.save()
     ui.last_preset = "fake-big"
     ui.save()
     s = Settings.load()
-    assert (s.last_preset, s.lan_enabled, s.guards, s.downloads_hidden) == ("fake-big", False, {"all": {"enforce": True}}, ["fake:x:1"])
+    assert (s.last_preset, s.lan_enabled, s.guards, s.patches_off) == ("fake-big", False, {"all": {"enforce": True}}, {"fake": ["big"]})
     assert ui.guards == s.guards                        # the UI sees them from then on
     ui.guards["all"]["stall_min"] = 5                   # changed in place counts as a change
     ui.save()

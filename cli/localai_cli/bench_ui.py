@@ -8,7 +8,7 @@ from rich.text import Text
 from textual import work
 from textual.widgets.option_list import Option
 
-from . import membench
+from . import membench, memmap
 from . import recommend as rec
 from .config import DATA_DIR, is_wsl
 from .views import MenuPane
@@ -38,13 +38,18 @@ class BenchMixin:
             return
         from .bench import BenchServer       # imported on demand: the core UI never depends on it
         self.bench = BenchServer(url, DATA_DIR / "bench",
-                                 on_event=lambda m: self._on_ui(self._bench_event, m))
+                                 on_event=lambda m: self._on_ui(self._bench_event, m), memory=self._bench_memory)
         if err := self.bench.start():
             self.bench = None
             self.notify(err, severity="error", timeout=12)
             return
         self.notify(f"Benchmark page open at {self.bench.url} — it closes with this UI", timeout=12)
         self.tick()
+
+    def _bench_memory(self, engine: str, preset: str, context: int) -> dict | None:
+        """The memory map of a profile, for the page."""
+        found = next(((e, p) for e, _, p in self.ctx.presets() if (e.id, p.id) == (engine, preset)), None)
+        return memmap.build(self.ctx, *found, context).dict() if found else None
 
     def _bench_event(self, msg: str) -> None:
         self.notify(msg, timeout=10)
@@ -154,20 +159,22 @@ class BenchMixin:
             t.append(f"\n{self.bench.url}\n", style="bold underline")
         t.append("\n\nA local web page to test raw model performance through the model provider "
                  f"({self._bench_provider_url() or 'off'}):\n")
-        t.append("  • Math and time/date problems, graded automatically from a final ANSWER line\n"
+        t.append("  • Leaderboard with two scores from accuracy and time: Single (one question, one reply) and Agentic "
+                 "(tasks worked through with tools), with search and charts to save as PNG, SVG or CSV\n"
+                 "  • Math and time/date problems, graded automatically from a final ANSWER line\n"
+                 "  • Agentic tasks on made-up files and records: nothing on this machine is touched\n"
                  "  • Proofs, judged by you (correct / flawed, or A/B between two models)\n"
                  "  • Visual tasks (SVG and HTML canvas), compared side by side A/B by you\n"
-                 "  • Speed: time to first token, prefill and decode tok/s, measured from the stream\n")
-        t.append("No tools or agent harness: this is not an agent benchmark.\n\n", style="dim")
+                 "  • Speed: time to first token, prefill and decode tok/s, measured from the stream\n"
+                 "  • Memory map: which layers and parts of a model are in VRAM, host RAM or only on disk\n\n")
         t.append("The server is bound to this UI: it stops when the UI quits, from the page's Close button, "
                  "from Close here, or after 30 min without page activity while no run is active. "
                  "It listens on 127.0.0.1 only. Results are saved in ~/.local/share/ik-local-ai/bench/.\n",
                  style="dim")
         r = self.bench.runner.run if self.bench else None
         if r:
-            done = sum(1 for i in r["items"] if i["status"] not in ("pending", "running"))
             auto = [i for i in r["items"] if i.get("correct") is not None]
-            t.append(f"\nLast run {r['id']}: {r['state']} · {done}/{len(r['items'])} items", style="bold")
+            t.append(f"\nLast run {r['id']}: {r['state']} · {self.bench.runner.progress()} items", style="bold")
             if auto:
                 t.append(f" · auto-graded {sum(1 for i in auto if i['correct'])}/{len(auto)} correct")
         return t

@@ -32,7 +32,7 @@
   th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
   th { color: var(--muted); font-weight: 500; }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-  select, input[type=number] { background: #0e1115; color: var(--fg); border: 1px solid var(--border);
+  select, input[type=number], input[type=search] { background: #0e1115; color: var(--fg); border: 1px solid var(--border);
                                border-radius: 5px; padding: 5px 8px; }
   pre.reply { white-space: pre-wrap; word-break: break-word; background: #0e1115; border: 1px solid var(--border);
               border-radius: 6px; padding: 10px; max-height: 420px; overflow: auto; margin: 6px 0; font-size: 12.5px; }
@@ -41,6 +41,14 @@
   .ab iframe { width: 100%; height: 460px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
   .pill { display: inline-block; padding: 1px 8px; border-radius: 10px; background: #2b3440; font-size: 12px; }
+  input[type=search] { min-width: 280px; }
+  details.group { border: 1px solid var(--border); border-radius: 6px; margin: 6px 0; padding: 0 10px; }
+  details.group > summary { cursor: pointer; padding: 8px 0; }
+  details.group > .grid, details.group > table { margin-bottom: 10px; }
+  .chart { overflow-x: auto; } .chart svg { max-width: 100%; height: auto; }
+  .big { font-size: 15px; font-weight: 600; }
+  tr.pick { cursor: pointer; } tr.pick:hover, tr.pick.on { background: #222933; }
+  .scroll { max-height: 340px; overflow: auto; }
   #closed { display: none; padding: 60px; text-align: center; }
 </style>
 </head>
@@ -51,17 +59,41 @@
   <button class="act danger" id="close-btn" title="Stop this page's server (the terminal UI keeps running)">Close server</button>
 </header>
 <nav>
-  <button data-tab="run" class="on">Run</button>
+  <button data-tab="board" class="on">Leaderboard</button>
+  <button data-tab="run">Run</button>
   <button data-tab="results">Results</button>
   <button data-tab="compare">Compare A / B</button>
+  <button data-tab="memory">Memory</button>
   <button data-tab="prompts">Prompts</button>
 </nav>
 <main>
-  <section id="tab-run" class="on">
+  <section id="tab-board" class="on">
     <div class="card">
-      <h2>1 · Models</h2>
-      <p class="muted">Every model the provider offers. They run one after another; switching models takes a load each.</p>
-      <div id="models" class="grid"></div>
+      <div class="row">
+        <input type="search" id="board-search" placeholder="Search model, quant, engine, context…">
+        <label>Engine <select id="board-engine"></select></label>
+        <label>Rank by <select id="board-suite"><option value="single">Single score</option><option value="agentic">Agentic score</option></select></label>
+        <label class="chk"><input type="checkbox" id="board-best"> only the best profile of each model</label>
+        <button class="act secondary" id="board-csv">Save CSV</button>
+      </div>
+      <div id="board"></div>
+      <p class="muted" id="formula"></p>
+    </div>
+    <div class="card"><h2>Charts</h2><p class="muted">They show the rows of the table above, at most 15.</p><div id="board-charts"></div></div>
+  </section>
+
+  <section id="tab-run">
+    <div class="card">
+      <h2>1 · Models <span class="pill" id="models-count">none picked</span></h2>
+      <p class="muted">They run one after another; switching models takes a load each.</p>
+      <div class="row">
+        <input type="search" id="models-search" placeholder="Search model, quant, engine, context…">
+        <label>Engine <select id="models-engine"></select></label>
+        <label class="chk"><input type="checkbox" id="models-new"> without a score</label>
+        <button class="act secondary" id="models-all">Pick all shown</button>
+        <button class="act secondary" id="models-none">Clear</button>
+      </div>
+      <div id="models"></div>
     </div>
     <div class="card">
       <h2>2 · Prompts</h2>
@@ -75,9 +107,7 @@
           <option value="low">low</option><option value="high">high</option></select></label>
         <label>Max tokens <input type="number" id="opt-max" min="16" max="131072" placeholder="per prompt"></label>
       </div>
-      <p class="muted">Math and time prompts are graded automatically from a final "ANSWER:" line. Proofs and
-        visuals are judged by you (Results and Compare). Speed prompts are timed only. This measures raw model output:
-        no tools or agent harness.</p>
+      <p class="muted">Other options than the defaults get a leaderboard row of their own.</p>
       <div class="row">
         <button class="act" id="start-btn">Start run</button>
         <button class="act secondary" id="cancel-btn" disabled>Cancel</button>
@@ -89,11 +119,25 @@
 
   <section id="tab-results">
     <div class="card">
-      <div class="row"><label>Run <select id="run-select"></select></label>
+      <div class="row"><input type="search" id="runs-search" placeholder="Search runs by model or date…">
         <button class="act secondary" id="reload-runs">Reload</button></div>
-      <div id="summary"></div>
+      <div id="runs" class="scroll"></div>
     </div>
-    <div class="card"><h2>Items</h2><div id="items"></div></div>
+    <div class="card"><h2>Scores of this run</h2><div id="summary"></div></div>
+    <div class="card"><h2>Items</h2>
+      <div class="row"><input type="search" id="items-search" placeholder="Search model, prompt or result…"></div>
+      <div id="items"></div></div>
+  </section>
+
+  <section id="tab-memory">
+    <div class="card">
+      <div class="row">
+        <input type="search" id="mem-search" placeholder="Search model, quant, engine, context…">
+        <label>Profile <select id="mem-model"></select></label>
+        <label>Context <select id="mem-context"></select></label>
+      </div>
+      <div id="mem-view"></div>
+    </div>
   </section>
 
   <section id="tab-compare">
@@ -116,13 +160,14 @@
       <button class="act" data-vote="b">B is better</button>
       <span id="cmp-msg" class="muted"></span>
     </div>
-    <div class="card"><h2>Votes so far</h2><div id="leaderboard" class="muted">No votes yet.</div></div>
+    <div class="card"><h2>Votes so far</h2><div id="votes" class="muted">No votes yet.</div></div>
   </section>
 
   <section id="tab-prompts"><div class="card"><div id="prompt-list"></div></div></section>
 </main>
 <div id="closed"><h2>The benchmark server is closed.</h2>
   <p class="muted">Open it again from the terminal UI: Benchmarks → Open benchmark server.</p></div>
+<script src="/charts.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

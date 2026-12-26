@@ -12,13 +12,14 @@ import tomllib
 from rich.text import Text
 from textual.widgets.option_list import Option
 
-from . import describe, profiles
+from . import describe, memmap, profiles
 from . import models as mdl
 from . import modelsetup as ms
 from . import safeguards as sg
+from .background import background
 from .config import DATA_DIR, Engine, Preset, quant_label
 from .engines_ui import SUPPORT_STYLE, EngineInfo
-from .screens import ConfirmScreen, InputScreen, ParamScreen, PickScreen
+from .screens import ConfirmScreen, InputScreen, ParamScreen, PickScreen, SideScreen
 from .views import MenuPane
 
 WIDTH = 50                  # characters of a menu row
@@ -258,6 +259,7 @@ class ProfilesMixin:
             items.append(("start", Text("▶  Stop the running model and start this" if busy else "▶  Start", style="bold green"), False))
         if not (self.selected and self.selected.id == pid):
             items.append(("select", Text("●  Select, without starting"), False))
+        items.append(("memory", Text("▤  Memory map"), False))
         items += [(None, Text(""), True), ("fields", Text("✎  Customize…"), False), ("text", Text("≡  Edit as text…"), False),
                   ("copy", Text("⧉  Copy to a new profile…"), False), ("limits", Text("◈  Safeguards for this model…"), False)]
         if p.base:
@@ -270,6 +272,7 @@ class ProfilesMixin:
             "download": "Downloads the model's files. Follow it in Downloads.",
             "start": "Loads the model with this profile. It stops when you quit.",
             "select": "Makes it the profile that Start uses, and that answers requests without a model name.",
+            "memory": "Which layers and parts are in VRAM, in host RAM or only on disk, and how much other context lengths need.",
             "fields": "Change the common settings from a list, with a live memory estimate. A curated profile isn't changed "
                       "itself: your version replaces it in the list, tagged customized, and you can go back at any time.",
             "text": f"Opens this profile's text in {self._editor()[0]}, ready to edit, with the settings it doesn't use as comments. "
@@ -288,6 +291,8 @@ class ProfilesMixin:
                 self.restart_server() if busy else self.start_selected()
             elif r == "select":
                 self.select_profile(p)
+            elif r == "memory":
+                self.memory_map(eng, p)
             elif r == "fields":
                 self.customize_profile(eng, p)
             elif r == "text":
@@ -303,6 +308,19 @@ class ProfilesMixin:
                 self.run_in_terminal(f"Editing {prof.custom_file.name}", [[*self._editor(), str(prof.custom_file)]], pause=False,
                                      after=lambda: self._profiles_file_saved(prof.custom_file))
         self.push_screen(PickScreen(p.name, items, lambda r: Text(help_[r])), picked)
+
+    @background
+    def memory_map(self, eng: Engine, p: Preset) -> None:
+        """Reads the headers of the model's files, so not on the UI thread."""
+        maps = {p.context: memmap.build(self.ctx, eng, p)}
+        maps |= {c.context: memmap.build(self.ctx, eng, p, c.context) for c in maps[p.context].contexts if c.context != p.context}
+
+        def row(c: int) -> Text:
+            t = Text(f"{memmap.ctx_label(c):>5}", style="bold" if c == p.context else "")
+            return t.append(f"  {maps[c].vram_gib:5.1f} GiB" if maps[c].vram_gib else "", style="dim")
+        items = [(str(c), row(c), False) for c in sorted(maps)]
+        self._on_ui(self.push_screen, SideScreen(f"Memory map · {self._purpose(p)}", items, lambda c: memmap.render(maps[int(c)], 64),
+                                                 hint="↑/↓ context length · PgUp/PgDn scroll · Esc back", start=str(p.context)))
 
     # ------------------------------------------------------------- editing --
     def customize_profile(self, eng: Engine, p: Preset) -> None:

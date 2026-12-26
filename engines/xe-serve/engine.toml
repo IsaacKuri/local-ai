@@ -13,7 +13,7 @@ default_port = 18742
 priority    = 10                      # higher = preferred when several engines fit the GPU
 default_src = "{data}/engines/xe-serve/src"   # where install clones + builds ({data} = ~/.local/share/ik-local-ai)
 
-# Live statistics: Prometheus names for the dashboard's logical keys (cli/localai_cli/stats.py METRIC_KEYS).
+# Live statistics: Prometheus names for the dashboard's logical keys (cli/localai_cli/stats.py).
 [metrics]
 path = "/metrics"
 live_tokens     = "xe_serve_live_generation_tokens_total"
@@ -67,6 +67,7 @@ context_per_slot = false           # MAX_SEQ is one paged KV pool shared by the 
 kv_env   = "KV_QUANT"
 kv_scale = { int8 = 0.5, k8v4 = 0.375, int4 = 0.25 }   # relative to the bf16 default
 kv_bytes = 2.0                     # bf16 KV by default
+expert_host_env = "MOE_HOST_GB"    # GiB of experts in host RAM (memory map)
 # xe-serve 0.15 kernels address buffers with 32-bit offsets: rows past 2 GiB of one buffer lose the
 # device (Level Zero 0x70000001). Under WSL the driver also caps one buffer at 1 GiB (the helper
 # raises it with MAX_ALLOC_MB). Seen with Qwen3.8-27B EXL3 (248,320 × 5,120 embedding, 2.37 GiB)
@@ -145,7 +146,6 @@ needs = "reasoning"
 help = "On: the model thinks before answering unless a request turns it off (models that only think when asked are asked). Off: quick replies."
 
 [source]
-legacy_src  = "~/src/xe-serve"     # where earlier versions of this repo built it; install.sh offers to adopt it
 github      = "SergiioB/xe-serve"     # releases = versions you can install / roll back to
 prereleases = false                   # true = also offer -rc releases
 build_time  = "3-6 min"
