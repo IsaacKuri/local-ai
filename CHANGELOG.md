@@ -17,6 +17,8 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
 ## [Unreleased]
 
+## [0.1.0-beta.6] - 2026-12-27
+
 ### Breaking
 - xe-serve's `engine.sh download` and `engine.sh models verify` are gone. Use `ik-local-ai-cli model download`, or Models &
   storage in the UI.
@@ -463,7 +465,8 @@ First public beta.
 - `REFERENCES.MD` (dated sources and measurements), `CITATION.cff`, `AGENTS.md`
   standards.
 
-[Unreleased]: https://github.com/IsaacKuri/local-ai/compare/v0.1.0-beta.5...HEAD
+[Unreleased]: https://github.com/IsaacKuri/local-ai/compare/v0.1.0-beta.6...HEAD
+[0.1.0-beta.6]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.6
 [0.1.0-beta.5]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.5
 [0.1.0-beta.4]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.4
 [0.1.0-beta.3]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.3
