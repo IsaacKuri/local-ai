@@ -21,7 +21,7 @@ from . import builds, patches
 from . import safeguards as sg
 from .background import background
 from .updates import EngineState
-from .config import EXPERIMENTAL, SUPPORTED, DepSpec, Engine, PatchSpec, platform_label
+from .config import EXPERIMENTAL, SUPPORTED, DepCheck, Engine, PatchSpec, platform_label
 from .idle import fmt_minutes
 from .storage import human
 from .views import MenuPane
@@ -34,7 +34,7 @@ SUPPORT_STYLE = {SUPPORTED: ("✓ supported", "green"), EXPERIMENTAL: ("⚠ expe
 @dataclass
 class EngineInfo:
     version: str | None = None
-    deps: list[tuple[DepSpec, bool, str]] = field(default_factory=list)
+    deps: list[DepCheck] = field(default_factory=list)
     models: dict[str, mdl.ModelStatus] = field(default_factory=dict)
     releases: list[updates.Release] | None = None
     rel_error: str = ""
@@ -46,7 +46,7 @@ class EngineInfo:
 
     @property
     def deps_ok(self) -> int:
-        return sum(1 for _, ok, _ in self.deps if ok)
+        return sum(c.ok for c in self.deps)
 
 
 class EnginesMixin:
@@ -66,13 +66,7 @@ class EnginesMixin:
                 info.version = updates.installed_version(self.ctx, eng)
                 info.other_gpu = updates.built_for_other_gpu(self.ctx, eng)
                 info.unpatched = patches.missing(self.ctx, eng) if info.version else []
-                for d in eng.deps_for(self.ctx.gpu):
-                    try:
-                        r = eng.run(["check", d.id], self.ctx.env_for(eng), timeout=30, helper=eng.deps_helper)
-                        info.deps.append((d, r.returncode == 0, (r.stdout or r.stderr).strip().splitlines()[-1:][0]
-                                          if (r.stdout or r.stderr).strip() else ""))
-                    except Exception as exc:
-                        info.deps.append((d, False, f"check failed: {exc}"))
+                info.deps = eng.check_deps(self.ctx.gpu, self.ctx.env_for(eng))
                 for m in eng.models.values():
                     info.models[m.id] = mdl.status(m, self.ctx.cfg.models_dir)
             if releases and eng.github:
@@ -257,12 +251,12 @@ class EnginesMixin:
             self._scope_table(t, eng.id)
         elif act == "deps":
             t.append("Dependencies for this GPU and platform\n", style="bold")
-            for d, ok, line in info.deps:
-                t.append(f"  {'✓' if ok else '✖'} ", style="green" if ok else "red")
-                t.append(f"{d.name}", style="bold" if not ok else "")
-                t.append(f"\n      {line}\n", style="dim")
-                if d.notes:
-                    t.append(f"      {d.notes}\n", style="dim")
+            for c in info.deps:
+                t.append(f"  {c.mark[0]} ", style=c.mark[1])
+                t.append(c.dep.name, style="" if c.ok else "bold")
+                t.append(f"\n      {c.text}\n", style="dim")
+                if c.dep.notes:
+                    t.append(f"      {c.dep.notes}\n", style="dim")
             if not info.deps:
                 t.append("  none for this GPU\n", style="dim")
             t.append("\nEnter: install what is missing. Installs that need sudo run in this terminal "
@@ -346,7 +340,7 @@ class EnginesMixin:
         row("Version", info.version or "not installed")
         if info.updates and info.version:
             row("Update", f"{info.updates[0].tag} ({info.updates[0].date})", "green")
-        missing = [d.name for d, ok, _ in info.deps if not ok]
+        missing = [c.dep.name for c in info.deps if not c.ok]
         row("Dependencies", f"missing: {', '.join(missing)}" if missing else "ready" if info.checked else "checking…", "yellow" if missing else "green")
         for p in patches.available(self.ctx, eng) if info.version else []:
             off, lacks = p.id in patches.turned_off(eng), p in info.unpatched
@@ -492,13 +486,14 @@ class EnginesMixin:
     # -------------------------------------------------------------- deps --
     def act_deps(self, eng: Engine) -> None:
         info = self.engine_info.get(eng.id, EngineInfo())
-        missing = [d for d, ok, _ in info.deps if not ok]
+        missing = [c.dep for c in info.deps if not c.ok]
         items = []
         if missing:
             items.append(("all", Text(f"Install all missing ({len(missing)})", style="bold green"), False))
             items.append((None, Text(""), False))
-        for d, ok, line in info.deps:
-            items.append((d.id, Text.assemble(("✓ " if ok else "✖ ", "green" if ok else "red"), d.name), False))
+        for c in info.deps:
+            items.append((c.dep.id, Text.assemble((f"{c.mark[0]} ", c.mark[1]), (c.dep.name, "" if c.needed else "dim"),
+                                                  ("" if c.needed else "  not needed", "dim")), False))
         if not items:
             self.notify("No dependencies for this GPU")
             return
@@ -507,11 +502,13 @@ class EnginesMixin:
             if did == "all":
                 return Text("Runs, in this terminal:\n" + "\n".join(
                     f"  {eng.deps_helper.relative_to(self.repo_root)} install {d.id}" for d in missing), style="dim")
-            d, ok, line = next(x for x in info.deps if x[0].id == did)
-            return Text.assemble((d.name + "\n", "bold"), (line + "\n", "dim"), (d.notes + "\n" if d.notes else "", "dim"),
+            c = next(x for x in info.deps if x.dep.id == did)
+            d = c.dep
+            enter = "reinstall or remove" if c.needed and c.found else "install" if c.needed else "remove" if c.found and d.sudo else ""
+            return Text.assemble((d.name + "\n", "bold"), (c.text + "\n", "dim"), (d.notes + "\n" if d.notes else "", "dim"),
                                  (f"vendors {', '.join(d.vendors)} · archs {', '.join(d.archs)} · platforms {', '.join(d.platforms)}"
                                   f"{' · needs sudo' if d.sudo else ''}\n", "dim"),
-                                 ("\nEnter: " + ("reinstall or remove" if ok else "install"), ""))
+                                 (f"\nEnter: {enter}" if enter else "", ""))
 
         def picked(did: str | None) -> None:
             if not did:
@@ -522,15 +519,19 @@ class EnginesMixin:
                                         lambda: self.run_in_terminal(f"{eng.name}: install dependencies", cmds,
                                                                      after=lambda: self.refresh_engines(releases=False)))
                 return
-            d, ok, _ = next(x for x in info.deps if x[0].id == did)
-            if not ok:
+            c = next(x for x in info.deps if x.dep.id == did)
+            d = c.dep
+            if not c.needed and not (c.found and d.sudo):       # nothing to install, nothing we could remove
+                self.notify(f"{d.name}: {c.text}", timeout=12)
+                return
+            if not c.ok:
                 self.with_support_check(eng, "install dependencies", lambda: self.run_in_terminal(
                     f"{eng.name}: install {d.name}", [[str(eng.deps_helper), "install", d.id]],
                     after=lambda: self.refresh_engines(releases=False)))
                 return
-            self.push_screen(ConfirmScreen(f"{d.name}", f"{d.name} is installed.",
-                                           [("cancel", "Cancel", "bold"), ("install", "Reinstall", ""),
-                                            ("remove", "Remove (other engines may need it)", "red")]),
+            choices = [("cancel", "Cancel", "bold"), ("install", "Reinstall", ""), ("remove", "Remove (other engines may need it)", "red")]
+            self.push_screen(ConfirmScreen(d.name, f"{d.name} is installed." if c.needed else c.text,
+                                           [x for x in choices if c.needed or x[0] != "install"]),
                              lambda r: r in ("install", "remove") and self.run_in_terminal(
                                  f"{eng.name}: {r} {d.name}", [[str(eng.deps_helper), r, d.id]],
                                  after=lambda: self.refresh_engines(releases=False)))
@@ -673,8 +674,10 @@ class EnginesMixin:
         if action in ("download", "verify"):
             fn = mdl.download if action == "download" else mdl.verify
             res = self.jobs.start(eng.id, f"{action} {m.id}", eng.log_dir / "models.log",
-                                  lambda job: fn(self.ctx, eng, m, job))
-            self._started(res, f"{action.title()} started: {m.name} — follow it in Downloads (stop / retry there)")
+                                  lambda job: fn(self.ctx, eng, m, job), queue=True)
+            queued = not isinstance(res, str) and res.status == "queued"
+            self._started(res, f"{action.title()} queued: {m.name} starts when the ones before it are done (Downloads)" if queued else
+                          f"{action.title()} started: {m.name} — follow it in Downloads (stop / retry there)")
 
     def in_use(self, eng: Engine, m) -> bool:
         """Tell the user when the model's files can't go now. Asked again after the dialog: a request may have
@@ -682,8 +685,8 @@ class EnginesMixin:
         st = self.manager.state
         if st.preset and st.preset.model == m.id and st.phase in ("starting", "ready", "unloaded", "external", "stopping"):
             why = "is in use by the running server; stop it first"
-        elif any(j.target == m.id for j in self.jobs.active(eng.id)):
-            why = "is being downloaded or checked; stop that first (Downloads)"
+        elif any(j.target == m.id for j in self.jobs.active(eng.id, queued=True)):
+            why = "is being downloaded or checked, or waits for it; stop that first (Downloads)"
         else:
             return False
         self.notify(f"{m.name} {why}", severity="error")

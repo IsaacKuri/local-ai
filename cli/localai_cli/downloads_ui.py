@@ -1,4 +1,4 @@
-"""Downloads view: what is downloading now (progress, speed, time left), and what finished this session,
+"""Downloads view: what is downloading now (progress, speed, time left), what waits, and what finished this session,
 with Stop, Retry/Resume and the log as menu entries.
 
 Models left half-downloaded earlier are in Models & storage, like everything else on disk.
@@ -15,7 +15,7 @@ from .screens import ConfirmScreen
 from .views import MenuPane
 
 KINDS = ("download", "verify")
-ICON = {"running": ("⇣", "yellow"), "ok": ("✓", "green"), "failed": ("✖", "red"), "cancelled": ("■", "grey62")}
+ICON = {"running": ("⇣", "yellow"), "queued": ("⋯", "cyan"), "ok": ("✓", "green"), "failed": ("✖", "red"), "cancelled": ("■", "grey62")}
 
 
 def _bar(p: float | None, width: int = 30) -> str:
@@ -54,7 +54,8 @@ class DownloadsMixin:
         from textual.widgets.option_list import Option
         jobs = self.download_jobs()
         running = [j for j in jobs if j.status == "running"]
-        done = [j for j in reversed(jobs) if j.status != "running"]
+        waiting = [j for j in jobs if j.status == "queued"]
+        done = [j for j in reversed(jobs) if j.status not in ("running", "queued")]
         opts: list = [Option(Text(f"Now ({len(running)})", style="bold"), id="dl:hdr:now", disabled=True)]
         for j in running:
             p = f"{j.progress * 100:4.0f}%" if j.progress is not None else "  …  "
@@ -62,9 +63,10 @@ class DownloadsMixin:
                                id=f"dl:job:{j.id}"))
         if not running:
             opts.append(Option(Text("  nothing downloading", style="dim"), id="dl:none", disabled=True))
-        if done:
-            opts += [None, Option(Text("This session", style="bold"), id="dl:hdr:done", disabled=True)]
-            for j in done[:20]:
+        for title, hdr, rows in ((f"Waiting ({len(waiting)})", "queue", waiting), ("This session", "done", done[:20])):
+            if rows:
+                opts += [None, Option(Text(title, style="bold"), id=f"dl:hdr:{hdr}", disabled=True)]
+            for j in rows:
                 icon, style = ICON.get(j.status, ("·", ""))
                 opts.append(Option(Text.assemble((f"  {icon} ", style), (f"{j.kind} " if j.kind != "download" else "", "dim"),
                                                  self._dl_name(j.engine, j.target)[:34]), id=f"dl:job:{j.id}"))
@@ -94,6 +96,12 @@ class DownloadsMixin:
             if j.status == "running" and not j.stage:
                 sp = j.speed
                 t.append(f"   ·   {mdl.fmt_size(sp)}/s   ·   {_dur(j.eta)} left" if sp else "   ·   measuring speed…")
+            if j.status == "queued":
+                line = self.jobs.active(j.engine, queued=True)
+                t.append(f"Starts when these are done: {', '.join(self._dl_name(x.engine, x.target) for x in line[:line.index(j)])}\n"
+                         if j in line else "")
+                t.append("\nEnter: take it out of the queue.", style="dim")
+                return t
             t.append(f"\nstarted {time.strftime('%H:%M:%S', time.localtime(j.started))}, "
                      f"{'running for' if j.status == 'running' else 'took'} "
                      f"{_dur((j.ended or time.time()) - j.started)}" + (f" · retry of #{j.retry_of}" if j.retry_of else "") + "\n",
@@ -111,8 +119,9 @@ class DownloadsMixin:
         else:
             t.append("Downloads\n\n", style="bold")
             t.append("Model downloads and checks: progress, speed and time left. Enter on one to stop it,\n"
-                     "or to retry one that failed or was stopped (it resumes). You get a notification when a\n"
-                     "download finishes. Models left half-downloaded earlier are in Models & storage.", style="dim")
+                     "or to retry one that failed or was stopped (it resumes). Each engine downloads one model\n"
+                     "at a time; the others wait in line. You get a notification when a download finishes. Models\n"
+                     "left half-downloaded earlier are in Models & storage.", style="dim")
         return t
 
     def downloads_action(self, oid: str) -> None:
@@ -123,6 +132,8 @@ class DownloadsMixin:
                 choices = [("stop", "■ Stop (keep the files to resume later)", "bold"),
                            ("stopclear", "✖ Stop and clear (delete what it downloaded)", "bold red"),
                            ("log", "Open the log", ""), ("back", "Back", "")]
+            elif j.status == "queued":
+                choices = [("unqueue", "■ Take it out of the queue", "bold"), ("back", "Back", "")]
             else:
                 again = "↻ Retry (resume)" if j.status in ("failed", "cancelled") else f"↻ {j.kind.title()} again"
                 choices = [("retry", again, "bold green")]
@@ -160,7 +171,9 @@ class DownloadsMixin:
         spawn(self, wait)
 
     def _downloads_do(self, j, r: str | None) -> None:
-        if r in ("stop", "stopclear"):
+        if r == "unqueue":
+            self.jobs.stop(j)                   # it may have started meanwhile: then it stops, and the files stay
+        elif r in ("stop", "stopclear"):
             e = self.ctx.engines.get(j.engine)
             m = e.models.get(j.target) if e else None
             if j.status == "running":
@@ -175,7 +188,7 @@ class DownloadsMixin:
             if isinstance(res, str):
                 self.notify(res, severity="error")
             else:
-                self.notify(f"{j.kind.title()} restarted: {self._dl_name(j.engine, j.target)}")
+                self.notify(f"{j.kind.title()} {'queued' if res.status == 'queued' else 'restarted'}: {self._dl_name(j.engine, j.target)}")
         elif r == "clear":
             e = self.ctx.engines.get(j.engine)
             if e and j.target in e.models:

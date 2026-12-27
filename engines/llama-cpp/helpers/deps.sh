@@ -61,13 +61,22 @@ dep_oneapi_remove() {
 }
 
 # ------------------------------------------------------------ NVIDIA CUDA --
-# On WSL the driver comes from Windows; only the toolkit (nvcc) is installed here. Only needed to
-# build llama.cpp from source (INSTALL_METHOD=source); the prebuilt release bundles the runtime.
+# Only needed to build llama.cpp from source (INSTALL_METHOD=source); the prebuilt release bundles the runtime.
+# Never on WSL: Ubuntu's package depends on libnvidia-compute, a Linux driver that replaces the one Windows
+# provides [ref: nvidia-wsl-cuda]. NVIDIA's own cuda-toolkit package has no driver in it.
 dep_cuda_toolkit_check() {
   command -v nvcc >/dev/null && { echo "installed ($(nvcc --version | grep -o 'release [0-9.]*'))"; return 0; }
   echo "missing: nvcc (CUDA toolkit)"; return 1
 }
-dep_cuda_toolkit_install() { apt_install "${CUDA_PKGS[@]}"; }
+dep_cuda_toolkit_install() {
+  if is_wsl; then
+    warn "Not installed: under WSL Ubuntu's CUDA package would replace the Windows NVIDIA driver with a Linux one."
+    warn "The normal llama.cpp install doesn't need it. To build from source, install NVIDIA's own 'cuda-toolkit':"
+    warn "https://docs.nvidia.com/cuda/wsl-user-guide/"
+    return 1
+  fi
+  apt_install "${CUDA_PKGS[@]}"
+}
 dep_cuda_toolkit_remove()  { apt_purge_installed "${CUDA_PKGS[@]}"; }
 
 # ---------------------------------------------------------- Vulkan runtime --

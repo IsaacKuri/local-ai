@@ -335,6 +335,8 @@ class LocalAIApp(ProfilesMixin, MemoryMixin, RecommendMixin, SetupMixin, Downloa
                         "or make a profile for it in Model setup.", title="Download finished", timeout=30)
         elif job.status == "ok":
             self.notify(f"{job.engine}: {name} — {job.kind} finished", timeout=8)
+        elif job.status == "cancelled" and job.queue and not job.log_started:
+            self.notify(f"{name}: taken out of the queue")
         elif job.status == "cancelled" and job.kind == "download":
             self.notify(f"{name}: download stopped. The files stay; Downloads → Retry resumes it.", timeout=12)
         elif job.status in ("failed", "cancelled"):
@@ -342,7 +344,7 @@ class LocalAIApp(ProfilesMixin, MemoryMixin, RecommendMixin, SetupMixin, Downloa
             self.notify(f"{job.engine}: {name} — {job.kind} {job.status}: {job.message}"
                         + (" (Downloads → Retry)" if job.kind == "download" else ""),
                         title=f"{job.kind.title()} {job.status}", severity="error", timeout=30)
-        if job.status != "running":
+        if job.status not in ("queued", "running"):
             self.disk_changed()
         self.tick()
 
@@ -603,6 +605,8 @@ class LocalAIApp(ProfilesMixin, MemoryMixin, RecommendMixin, SetupMixin, Downloa
         for j in self.jobs.active():
             pct = f" {j.progress * 100:.0f}%" if j.progress is not None else ""
             side.append(f"\n\n⚙ {j.engine}: {j.title}{pct}", style="yellow")
+        if waiting := len(self.jobs.active(queued=True)) - len(self.jobs.active()):
+            side.append(f"\n{waiting} more waiting", style="dim")
         ups = [e for e, i in self.engine_info.items() if i.updates and i.version]
         if ups:
             side.append(f"\n\n↑ updates: {', '.join(ups)}", style="green")

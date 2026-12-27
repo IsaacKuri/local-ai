@@ -21,16 +21,9 @@ from .config import SUPPORTED, Context, Engine, platform_label
 
 
 def deps(ctx: Context, eng: Engine) -> list[dict]:
-    rows = []
-    for d in eng.deps_for(ctx.gpu):
-        try:
-            r = eng.run(["check", d.id], ctx.env_for(eng), timeout=60, helper=eng.deps_helper)
-            ok, line = r.returncode == 0, ((r.stdout or r.stderr).strip().splitlines() or [""])[-1]
-        except Exception as exc:  # a broken check is a missing dependency, not a crash
-            ok, line = False, f"check failed: {exc}"
-        rows.append({"id": d.id, "name": d.name, "ok": ok, "detail": line, "sudo": d.sudo, "notes": d.notes,
-                     "install_command": f"{eng.deps_helper} install {d.id}"})
-    return rows
+    return [{"id": c.dep.id, "name": c.dep.name, "ok": c.ok, "needed": c.needed, "detail": c.text, "sudo": c.dep.sudo,
+             "notes": c.dep.notes, "install_command": f"{eng.deps_helper} install {c.dep.id}" if c.needed else ""}
+            for c in eng.check_deps(ctx.gpu, ctx.env_for(eng))]
 
 
 def optimizations(ctx: Context, eng: Engine) -> list[dict]:
@@ -85,7 +78,7 @@ def _run(a) -> int:
         rows = deps(ctx, eng)
         missing = [r for r in rows if not r["ok"]]
         cliutil.out(a, {"engine": eng.id, "deps": rows, "missing": len(missing)},
-             "\n".join(f"  {'✔' if r['ok'] else '✖'} {r['name']:<28} {r['detail']}" for r in rows)
+             "\n".join(f"  {'–' if not r['needed'] else '✔' if r['ok'] else '✖'} {r['name']:<28} {r['detail']}" for r in rows)
              + ("\n\nMissing dependencies need the user (sudo). Ask them to run:\n"
                 + "\n".join(f"  {r['install_command']}" for r in missing) if missing else ""))
         return 3 if missing else 0

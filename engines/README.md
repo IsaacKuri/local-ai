@@ -77,9 +77,13 @@ archs     = ["*"]                    # e.g. ["bmg-g21", "bmg-g31"]
 platforms = ["wsl", "linux"]
 sudo      = true                     # the UI suspends so sudo can prompt
 notes     = "…"
+[dep.not_needed]                     # optional: platforms where nothing has to be installed, and why
+wsl = "it is the Windows driver"
 ```
 
-The CLI shows only the entries that apply to the selected GPU and platform.
+The CLI shows only the entries that apply to the selected GPU and platform. An entry that is
+`not_needed` there is shown as such, never counts as missing and can't be installed from the CLI.
+Let its `install` refuse too when it would do harm.
 `deps.sh` sources `lib/deps.sh` and dispatches to
 `dep_<id>_check|install|remove`; `-` in the id becomes `_` in the function name.
 Dependencies that several engines need (Intel GPU runtime, NVIDIA driver, build tools)

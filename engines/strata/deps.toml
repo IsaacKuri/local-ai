@@ -8,7 +8,9 @@ vendors   = ["nvidia"]
 archs     = ["*"]
 platforms = ["wsl", "linux"]
 sudo      = false
-notes     = "On WSL the driver is the Windows one; nothing is installed inside WSL. RTX 50 needs a driver with CUDA 13 (R580 or newer)."
+notes     = "RTX 50 needs a driver with CUDA 13 (R580 or newer)."
+[dep.not_needed]    # [ref: nvidia-wsl-cuda]
+wsl = "it is the Windows driver; update it in Windows"
 
 [[dep]]
 id        = "amdgpu-kfd"

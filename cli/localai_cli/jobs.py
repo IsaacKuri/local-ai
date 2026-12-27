@@ -2,7 +2,8 @@
 
 A job runs in a thread, writes everything to a log file (shown in the Logs
 view) and exposes status/progress for the UI. One job per engine at a time, so
-a build and a download of the same engine never race.
+a build and a download of the same engine never race. Downloads and checks wait
+for their turn ("queued"); other jobs are refused while one runs.
 """
 from __future__ import annotations
 
@@ -27,7 +28,7 @@ class Job:
     engine: str
     title: str
     log_file: Path
-    status: str = "running"          # running | ok | failed | cancelled
+    status: str = "running"          # queued | running | ok | failed | cancelled
     message: str = ""
     started: float = field(default_factory=time.time)
     ended: float = 0.0
@@ -41,6 +42,7 @@ class Job:
     proc: subprocess.Popen | None = None
     fn: Callable | None = None           # the work, kept so the job can be retried
     retry_of: int = 0                    # id of the job this one retries
+    queue: bool = False                  # waits while the engine has another job, instead of being refused
     samples: deque = field(default_factory=lambda: deque(maxlen=30))   # (time, done_bytes) for the speed
     elog: enginelog.RotatingLog | None = None     # the engine's persistent engine.log (None: not an engine job)
     _file: enginelog.RotatingLog | None = None    # this job's log file, capped like the engine log
@@ -48,6 +50,11 @@ class Job:
     @property
     def kind(self) -> str:
         return self.title.split(" ", 1)[0]          # download | verify | build | uninstall
+
+    @property
+    def log_started(self) -> bool:
+        """False for a job that was taken out of the queue before it ran."""
+        return self._file is not None
 
     @property
     def target(self) -> str:
@@ -144,63 +151,93 @@ class JobRunner:
         self.on_change: Callable[[Job], None] = lambda job: None
         self.source = "ui"                   # who runs the jobs, for the activity log (ui | cli)
 
-    def active(self, engine: str | None = None) -> list[Job]:
-        return [j for j in self.jobs if j.status == "running" and (engine is None or j.engine == engine)]
+    def active(self, engine: str | None = None, queued: bool = False) -> list[Job]:
+        """The running jobs, with `queued` also the ones that wait."""
+        return [j for j in self.jobs if (j.status == "running" or queued and j.status == "queued") and engine in (None, j.engine)]
 
-    def start(self, engine: str, title: str, log_file: Path, fn: Callable[[Job], str | None]) -> Job | str:
-        """fn(job) does the work and returns an error string or None. Returns the Job, or an error."""
+    def start(self, engine: str, title: str, log_file: Path, fn: Callable[[Job], str | None], queue: bool = False) -> Job | str:
+        """fn(job) does the work and returns an error string or None. Returns the Job, or an error.
+        With `queue` the job waits its turn when the engine has another one."""
         with self._lock:
             busy = self.active(engine)
-            if busy:
+            if same := next((j for j in self.active(engine, queued=True) if j.title == title), None):
+                return f"{title} is already {same.status}"
+            if busy and not queue:
                 return f"{engine} is busy: {busy[0].title}"
-            job = Job(id=self._next, engine=engine, title=title, log_file=log_file, fn=fn)
+            job = Job(id=self._next, engine=engine, title=title, log_file=log_file, fn=fn, queue=queue,
+                      status="queued" if busy else "running")
             self._next += 1
             self.jobs.append(job)
-        log_file.parent.mkdir(parents=True, exist_ok=True)
-        if log_file.parent.name == "logs":                  # engines/<id>/logs/: also into its engine.log
-            job.elog = enginelog.for_dir(log_file.parent)
-        job.log(f"=== {time.strftime('%F %T')}  {title}")
+        if job.status == "queued":
+            self.on_change(job)
+        else:
+            self._launch(job)
+        return job
 
-        def run() -> None:
-            try:
-                err = fn(job)
-            except Exception as exc:  # a job must never take the app down
-                err = f"{type(exc).__name__}: {exc}"
-                import traceback
-                for ln in traceback.format_exc().splitlines():
-                    job.log(ln, "E")
-            job.ended = time.time()
-            if job.cancel.is_set():
-                job.status, job.message = "cancelled", "cancelled"
-            elif err:
-                cause = job.cause
-                if cause and cause not in err:
-                    err = f"{err.rstrip()} Cause: {cause}"
-                job.status, job.message = "failed", err
-            else:
-                job.status = "ok"
-            job.log(f"=== {job.status.upper()}{': ' + job.message if job.message else ''}",
-                    "E" if job.status == "failed" else "I")
+    def _launch(self, job: Job) -> None:
+        job.log_file.parent.mkdir(parents=True, exist_ok=True)
+        if job.log_file.parent.name == "logs":              # engines/<id>/logs/: also into its engine.log
+            job.elog = enginelog.for_dir(job.log_file.parent)
+        job.log(f"=== {time.strftime('%F %T')}  {job.title}")
+        threading.Thread(target=self._run, args=(job,), name=f"job-{job.id}", daemon=True).start()
+        self.on_change(job)
+
+    def _run(self, job: Job) -> None:
+        try:
+            err = job.fn(job)
+        except Exception as exc:  # a job must never take the app down
+            err = f"{type(exc).__name__}: {exc}"
+            import traceback
+            for ln in traceback.format_exc().splitlines():
+                job.log(ln, "E")
+        job.ended = time.time()
+        status = "cancelled" if job.cancel.is_set() else "failed" if err else "ok"
+        if status == "failed":
+            cause = job.cause
+            if cause and cause not in err:
+                err = f"{err.rstrip()} Cause: {cause}"
+        job.message = {"cancelled": "cancelled", "failed": err}.get(status, "")
+        with self._lock:                                    # nothing may start between this job and the next in line
+            job.status = status
+            following = next((j for j in self.jobs if j.status == "queued" and j.engine == job.engine), None)
+            if following:
+                following.status, following.started = "running", time.time()
+        try:
+            job.log(f"=== {job.status.upper()}{': ' + job.message if job.message else ''}", "E" if job.status == "failed" else "I")
             action, _, what = job.title.partition(" ")
             activity.record(action, what or job.engine, engine=job.engine, size=job.total_bytes or None,
                             result=job.status, detail=job.message, source=self.source)
             self.on_change(job)
+        finally:
+            if following:
+                self._launch(following)
 
-        threading.Thread(target=run, name=f"job-{job.id}", daemon=True).start()
-        self.on_change(job)
-        return job
+    def stop(self, job: Job) -> None:
+        """Stop a running job, or take a waiting one out of the queue."""
+        with self._lock:
+            waiting = job.status == "queued"
+            if waiting:
+                job.status, job.message, job.ended = "cancelled", "taken out of the queue", time.time()
+        if waiting:
+            self.on_change(job)
+        else:
+            job.stop()
 
     def retry(self, job: Job) -> Job | str:
         """Run a finished job's work again (downloads resume where they stopped)."""
-        if job.status == "running":
-            return f"{job.title} is still running"
+        if job.status in ("running", "queued"):
+            return f"{job.title} is still {job.status}"
         if not job.fn:
             return f"{job.title} can't be retried"
-        new = self.start(job.engine, job.title, job.log_file, job.fn)
+        new = self.start(job.engine, job.title, job.log_file, job.fn, job.queue)
         if isinstance(new, Job):
             new.retry_of = job.id
         return new
 
     def cancel_all(self) -> None:
+        with self._lock:
+            for j in self.jobs:                 # first the waiting ones: they would start as the running ones end
+                if j.status == "queued":
+                    j.status, j.message, j.ended = "cancelled", "taken out of the queue", time.time()
         for j in self.active():
             j.stop()

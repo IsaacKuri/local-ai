@@ -111,7 +111,7 @@ settings ([docs/MODEL-SETUP.md](docs/MODEL-SETUP.md)). Still missing:
 
 These need the hardware. The recipe is in [engines/TESTING-GPUS.md](engines/TESTING-GPUS.md).
 
-- [ ] **NVIDIA:** replace the estimates with measured `vram_gib` and `decode_tps`, then set `verified = true`.
+- [ ] **NVIDIA:** llama.cpp runs on an RTX 4090 (WSL2); replace the estimates with measured `vram_gib` and `decode_tps`, then set `verified = true`.
 - [ ] **AMD:** measurements, and validation under WSL.
 - [ ] **Strata:** a first real run on NVIDIA (WSL2 and Linux). AMD under WSL is blocked, because Strata's HIP engines
       hang without `/dev/kfd`. Intel needs native Linux.

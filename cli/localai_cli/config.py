@@ -184,12 +184,41 @@ class DepSpec:
     platforms: list[str] = field(default_factory=lambda: ["*"])
     sudo: bool = True
     notes: str = ""
+    not_needed: dict[str, str] = field(default_factory=dict)     # platform -> why nothing has to be installed there
 
     def applies(self, gpu: Gpu | None, platform: str) -> bool:
         v = gpu.vendor if gpu else ""
         a = gpu.arch if gpu else ""
         return (("*" in self.vendors or v in self.vendors) and ("*" in self.archs or a in self.archs)
                 and ("*" in self.platforms or platform in self.platforms))
+
+
+@dataclass
+class DepCheck:
+    """What the check of a dependency said on this machine."""
+    dep: DepSpec
+    found: bool
+    line: str
+
+    @property
+    def needed(self) -> bool:
+        return platform_id() not in self.dep.not_needed
+
+    @property
+    def ok(self) -> bool:
+        return self.found or not self.needed
+
+    @property
+    def mark(self) -> tuple[str, str]:
+        return ("✓", "green") if self.needed and self.found else ("–", "dim") if not self.needed else ("✖", "red")
+
+    @property
+    def text(self) -> str:
+        if self.needed:
+            return self.line
+        # what the CLI can't install (a driver) can still be absent, and then the GPU doesn't work
+        state = f" · {self.line}" if self.found or not self.dep.sudo else ""
+        return f"not needed on {platform_label()}: {self.dep.not_needed[platform_id()]}{state}"
 
 
 @dataclass
@@ -561,6 +590,16 @@ class Engine:
     def deps_for(self, gpu: Gpu | None) -> list[DepSpec]:
         plat = platform_id()
         return [d for d in self.deps if d.applies(gpu, plat)]
+
+    def check_deps(self, gpu: Gpu | None, env: dict[str, str]) -> list[DepCheck]:
+        rows = []
+        for d in self.deps_for(gpu):
+            try:
+                r = self.run(["check", d.id], env, timeout=60, helper=self.deps_helper)
+                rows.append(DepCheck(d, r.returncode == 0, ((r.stdout or r.stderr).strip().splitlines() or [""])[-1]))
+            except Exception as exc:  # a broken check is a missing dependency, not a crash
+                rows.append(DepCheck(d, False, f"check failed: {exc}"))
+        return rows
 
     # ---- helpers
     def run(self, args: list[str], env: dict[str, str], timeout: float | None = 30,

@@ -42,8 +42,13 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 - `engine.sh start` of xe-serve lost a changed `WDDM_CHUNK_MB` when tmux was already running.
 - Green and red text was nearly invisible on the highlighted row of every list.
 - Muse Glimmer repositories no longer show a warning that they may not run.
+- **NVIDIA under WSL:** the CUDA toolkit counted as missing, and installing it put a Linux NVIDIA driver into WSL, which
+  breaks the one from Windows. It and the driver are now marked as not needed there and can't be installed.
+- The check for the NVIDIA driver said nothing when it found none, or a broken one.
 
 ### Changed
+- **Downloads queue up.** A second download or check for the same engine waits for its turn; it was refused before.
+- **llama.cpp is supported on NVIDIA, AMD and Arc Alchemist,** no longer experimental. Tested on an RTX 4090 under WSL2.
 - Models you added and half-finished downloads are now in one place, Models & storage: resume, make a profile, delete or
   remove them there. Model setup and Downloads no longer list them, and *Hide from this list* is gone.
 

@@ -41,7 +41,9 @@ vendors   = ["nvidia"]
 archs     = ["*"]
 platforms = ["wsl", "linux"]
 sudo      = false
-notes     = "WSL: the Windows driver (never a Linux one inside WSL). The prebuilt CUDA 13 build needs R580 or newer; older drivers get the CUDA 12.8 build."
+notes     = "The prebuilt CUDA 13 build needs R580 or newer; older drivers get the CUDA 12.8 build."
+[dep.not_needed]    # [ref: nvidia-wsl-cuda]
+wsl = "it is the Windows driver; update it in Windows"
 
 [[dep]]
 id        = "cuda-toolkit"
@@ -51,6 +53,8 @@ archs     = ["*"]
 platforms = ["wsl", "linux"]
 sudo      = true
 notes     = "Optional: the default install is llama.cpp's prebuilt CUDA release, which bundles the runtime."
+[dep.not_needed]    # Ubuntu's package brings a Linux driver along, which breaks the one from Windows
+wsl = "llama.cpp's release brings the CUDA runtime"
 
 [[dep]]
 id        = "amdgpu-kfd"

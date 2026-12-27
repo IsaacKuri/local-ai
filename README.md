@@ -82,12 +82,12 @@ All views are explained in [cli/README.md](cli/README.md#views).
 | Engine | Intel Arc | NVIDIA | AMD |
 |---|---|---|---|
 | [xe-serve](https://github.com/SergiioB/xe-serve) | **supported** on Battlemage | – | – |
-| [llama.cpp](https://github.com/ggml-org/llama.cpp) | **supported** on Battlemage, experimental on Alchemist | experimental | experimental |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) | **supported** | **supported** | **supported** |
 | [Strata](https://github.com/Niko1221/Strata), for large MoE models | experimental, native Linux only | experimental | experimental, native Linux only |
 
-*Supported* means tested on an Arc Pro B60 under WSL2. *Experimental* means built, but not measured
-on such a card. NVIDIA (12–32 GB) and AMD (16–32 GB) cards have presets with estimated memory use;
-[help by testing yours](engines/TESTING-GPUS.md).
+You are warned before you install or start an *experimental* engine. Tested so far, under WSL2: both supported
+engines on an Arc Pro B60, and llama.cpp on an RTX 4090. The presets for NVIDIA (12–32 GB) and AMD (16–32 GB)
+cards have estimated memory use and speeds; [help by measuring yours](engines/TESTING-GPUS.md).
 
 ## Curated models
 
@@ -143,8 +143,8 @@ The CLI is in **beta** (`0.1.0-beta.N`). Channels and rollback:
   up the architecture in `gpu-db/`. It asks you when it doesn't know the card.
 - **Support:** each engine lists the architectures it supports. You are warned before you install or
   start one that isn't *supported* on your card.
-- **Dependencies** depend on the card. llama.cpp needs oneAPI on Intel, only the driver on NVIDIA, and
-  ROCm on AMD under WSL.
+- **Dependencies** depend on the card. llama.cpp needs oneAPI on Intel, only the driver on NVIDIA (under
+  WSL that is the Windows one, so nothing is installed), and ROCm on AMD under WSL.
 - **Profiles** belong to a card, or to a group of cards with the same memory. An unknown card gets
   those of its architecture that fit its memory.
 

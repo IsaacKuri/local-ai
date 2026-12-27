@@ -1,8 +1,8 @@
 # Testing on a new GPU (NVIDIA, AMD)
 
-The NVIDIA and AMD paths were built and checked without the cards: detection on recorded ids,
-presets and Recommended on simulated GPUs, llama.cpp's prebuilt CPU/Vulkan builds serving a tiny
-model, Strata through its mock engine. Everything below needs the real card. Each step says what
+llama.cpp was tested on an RTX 4090 under WSL2. The rest of the NVIDIA and AMD paths was built and checked
+without the cards: detection on recorded ids, presets and Recommended on simulated GPUs, Strata through its
+mock engine. The presets' memory use and speeds are estimates. Everything below needs the real card. Each step says what
 a good result looks like; send the output of the failed step, or the numbers of step 4, as an issue.
 
 Use test ports so nothing you already run is touched: `IK_PROVIDER_PORT=28741 PORT=28742`.
@@ -28,7 +28,7 @@ for a card that shares its memory class: presets are then matched by arch and VR
 ## 2. Engine, dependencies, presets
 
 ```bash
-ik-local-ai-cli --list engines           # llama.cpp + Strata "experimental" on this card
+ik-local-ai-cli --list engines           # llama.cpp "supported", Strata "experimental"
 ik-local-ai-cli --list presets           # presets for the card's memory class
 ik-local-ai-cli --list recommend         # what fits, with GPU / RAM per quant
 ```

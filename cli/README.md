@@ -141,7 +141,8 @@ same for other context lengths. More: [below](#memory-map).
 as images or a drafter, download, settings. The result is a profile for your card. Details and the same
 steps on the command line: [docs/MODEL-SETUP.md](../docs/MODEL-SETUP.md).
 
-**Downloads** shows running downloads with speed and time left, and those finished in this session.
+**Downloads** shows running downloads with speed and time left, the ones that wait, and those finished in this
+session. Each engine downloads one model at a time; start more and they queue up. Closing the app empties the queue.
 **Enter** on one offers *Stop* (the files stay), *Stop and clear*, *Retry* (goes on where it stopped),
 *Clear* and its log. You get a notification when a download ends.
 
@@ -162,7 +163,8 @@ downloaded model uses are always kept.
 and import. Then comes a row per engine; **Enter** opens its actions:
 
 - *Install* / *Update* shows the release notes first. The build runs in the background.
-- *Dependencies* lists what your GPU needs, and installs it in the terminal so `sudo` can ask.
+- *Dependencies* lists what your GPU needs, and installs it in the terminal so `sudo` can ask. What WSL doesn't
+  need, such as an NVIDIA driver, is marked and never installed.
 - *Versions & rollback* lists every release, with the notes you would gain or lose. For llama.cpp and
   xe-serve the previous build is kept, so [going back](#engine-builds) is instant.
 - *Memory to keep free, reply checks* are this engine's own [safeguards](#safeguards).

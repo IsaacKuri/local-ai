@@ -48,9 +48,9 @@ dep_intel_gpu_runtime_remove() {
 # must never be installed inside WSL. Native Linux: Ubuntu's `ubuntu-drivers` picks the package.
 _nvidia_smi() { command -v nvidia-smi 2>/dev/null || { [[ -x /usr/lib/wsl/lib/nvidia-smi ]] && echo /usr/lib/wsl/lib/nvidia-smi; }; }
 dep_nvidia_driver_check() {
-  local smi v; smi="$(_nvidia_smi)"
+  local smi v; smi="$(_nvidia_smi || true)"
   [[ -n "$smi" ]] || { echo "missing: nvidia-smi (no NVIDIA driver visible)"; return 1; }
-  v="$("$smi" 2>/dev/null | sed -n 's/.*Driver Version: *\([0-9.]*\).*CUDA Version: *\([0-9.]*\).*/driver \1, CUDA \2/p' | head -1)"
+  v="$("$smi" 2>/dev/null | sed -n 's/.*Driver Version: *\([0-9.]*\).*CUDA Version: *\([0-9.]*\).*/driver \1, CUDA \2/p' | head -1 || true)"
   [[ -n "$v" ]] || { echo "nvidia-smi found but no GPU answered"; return 1; }
   echo "installed ($v)"
 }
