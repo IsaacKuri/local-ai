@@ -17,7 +17,20 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
 ## [Unreleased]
 
-### Added
+### Breaking
+- xe-serve's `engine.sh download` and `engine.sh models verify` are gone. Use `ik-local-ai-cli model download`, or Models &
+  storage in the UI.
+
+### Highlights
+- **NVIDIA under WSL: check for a Linux driver.** Installing the CUDA toolkit from *Dependencies* put a Linux NVIDIA driver
+  into WSL, which breaks the one from Windows. If you did that, open *Engine settings → llama.cpp → Dependencies*, choose
+  the CUDA toolkit and *Remove*, then run `wsl --shutdown` in Windows. Both are now marked as not needed under WSL and
+  can't be installed there.
+- **llama.cpp is supported on NVIDIA, AMD and Arc Alchemist,** no longer experimental. Tested on an RTX 4090 under WSL2.
+- **Convert models to EXL3 on an Intel GPU.** Model setup and `model add|download … xe-serve` take the 16-bit weights of
+  Muse Glimmer 1.5, or a GGUF repository with a LoRA for it, and make the EXL3 version xe-serve runs. It takes about
+  3 hours on an Arc Pro B60, can be stopped and resumed, and measures how close the result is to the original. Images and
+  Meta's drafter fit next to a 128K context on 24 GB. How it works: `docs/EXL3-CONVERSION.md`.
 - **Memory map.** A new view in the menu shows which layers and parts of a model are in VRAM, in host
   RAM or only on disk, and what other context lengths need. Also on the benchmark page and as
   `profile memory ID [--context N]`.
@@ -26,11 +39,10 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 - **Benchmark scores and leaderboard.** Two scores from 0 to 100 combine accuracy and time: *Single* (one question, one
   reply) and *Agentic* (eight new tasks worked through with tools). Runs you already have count for *Single*. Charts save
   as PNG or SVG, the table as CSV, and `bench scores` prints it.
+- **Downloads queue up.** A second download or check for the same engine waits for its turn; it was refused before.
+
+### Added
 - **Benchmark page: search and groups.** Profiles are grouped by model; models, runs, results and memory maps have a search.
-- **Convert models to EXL3 on an Intel GPU.** Model setup and `model add|download … xe-serve` take the 16-bit weights of
-  Muse Glimmer 1.5, or a GGUF repository with a LoRA for it, and make the EXL3 version xe-serve runs. It takes about
-  3 hours on an Arc Pro B60, can be stopped and resumed, and measures how close the result is to the original. Images and
-  Meta's drafter fit next to a 128K context on 24 GB. How it works: `docs/EXL3-CONVERSION.md`.
 - `model originals ENGINE MODEL [--delete]` and a question after the conversion: delete the files a model was made from.
 
 ### Fixed
@@ -44,18 +56,13 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 - `engine.sh start` of xe-serve lost a changed `WDDM_CHUNK_MB` when tmux was already running.
 - Green and red text was nearly invisible on the highlighted row of every list.
 - Muse Glimmer repositories no longer show a warning that they may not run.
-- **NVIDIA under WSL:** the CUDA toolkit counted as missing, and installing it put a Linux NVIDIA driver into WSL, which
-  breaks the one from Windows. It and the driver are now marked as not needed there and can't be installed.
 - The check for the NVIDIA driver said nothing when it found none, or a broken one.
 
 ### Changed
-- **Downloads queue up.** A second download or check for the same engine waits for its turn; it was refused before.
-- **llama.cpp is supported on NVIDIA, AMD and Arc Alchemist,** no longer experimental. Tested on an RTX 4090 under WSL2.
 - Models you added and half-finished downloads are now in one place, Models & storage: resume, make a profile, delete or
   remove them there. Model setup and Downloads no longer list them, and *Hide from this list* is gone.
 
 ### Removed
-- `engine.sh download` and `engine.sh models verify` of xe-serve. Use `ik-local-ai-cli model download`, or Models & storage in the UI.
 - `install.sh` no longer looks for engine builds and settings from before the first release (`~/src`, `~/.config/local-ai`).
 
 ## [0.1.0-beta.5] - 2026-12-23
