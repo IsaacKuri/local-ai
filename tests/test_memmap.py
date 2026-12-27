@@ -1,11 +1,14 @@
 """The memory map: sizes from the files' headers, and what the profile's settings move out of VRAM."""
+import asyncio
 import io
 import json
 import struct
+import time
 from dataclasses import replace
 
 import pytest
 from localai_cli import memmap, modelinfo
+from localai_cli import recommend as rec
 
 MB = 2**20
 
@@ -91,3 +94,56 @@ def test_gguf_tensor_sizes():
     raw = b"GGUF" + struct.pack("<IQQ", 3, 2, 1) + s("general.alignment") + struct.pack("<II", 4, 64) + info("a", 0) + info("b", 128)
     start = -(-len(raw) // 64) * 64
     assert modelinfo.gguf_tensors(io.BytesIO(raw), start + 200) == {"a": 128, "b": 72}
+
+
+def test_recommended_agrees_with_its_table(ctx, monkeypatch):
+    """The map next to a recommendation: the same totals as the table, on a card where all, a part or nothing fits."""
+    e = ctx.engines["fake"]
+    e.cpu_offload, e.context_env = "CPU_LAYERS", e.context_env or "CTX"
+    m = e.models["fake-model"]
+    m.fit = replace(m.fit, file_gib=12, gpu_gib=13, host_gib=2, layers=24, offload_share=0.8, kv_kib_per_token=64, max_context=131072)
+    seen = set()
+    for vram, fit in ((24, rec.GPU), (12, rec.PARTIAL), (4, rec.NONE)):
+        gpu = replace(ctx.gpu, vram_gib=vram)
+        q = rec.QuantFit("Q4", 12, 2, model_id=m.id)
+        r = rec.evaluate(q, m.fit, e, gpu, 64, measured=True)
+        assert r.fit == fit
+        mm = memmap.recommended(ctx, e, r)
+        seen.add(fit)
+        assert mm.card_gib == vram and mm.context == (r.context or rec.MIN_CONTEXT)
+        if fit != rec.NONE:
+            assert mm.vram_gib == pytest.approx(r.vram_gib, abs=0.05) and mm.total("ram") == pytest.approx(r.host_gib, abs=0.05)
+        else:
+            assert mm.vram_gib > vram and all(c.fits == "no" for c in mm.contexts)
+        text = memmap.render(mm, 40, layers=False).plain
+        assert "Host RAM" in text and "Layers  ■" not in text
+    assert seen == {rec.GPU, rec.PARTIAL, rec.NONE}
+    assert memmap.recommended(ctx, e, replace(r, quant=rec.QuantFit("Q8", 24))) is None      # not packaged
+
+
+def test_recommended_view_shows_the_map(ctx, monkeypatch):
+    from localai_cli.app import LocalAIApp, MainScreen
+
+    async def go():
+        app = LocalAIApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            async def until(cond):
+                t0 = time.time()
+                while not cond():
+                    assert time.time() - t0 < 20
+                    await pilot.pause(0.1)
+            await until(lambda: isinstance(app.screen, MainScreen) and app.engine_info.get("fake"))
+            app.screen.show_view("recommend")
+            await until(lambda: app.recs)
+            e = next(x for x in app.recs[1] if app._rec_maps.get(x.key))
+            text = app.rec_detail(f"rec:m:{e.key}").plain
+            assert text.index("Memory · ") < text.index("VRAM in total") < text.index("Good for") < text.index("Quantizations")
+            # a model whose files can't be read still has its recommendation
+            monkeypatch.setattr(memmap, "build", lambda *a, **k: 1 / 0)
+            app.recs = None
+            app.refresh_recommendations()
+            await until(lambda: app.recs)
+            text = app.rec_detail(f"rec:m:{e.key}").plain
+            assert "Quantizations" in text and "Memory · " not in text
+            app.exit()
+    asyncio.run(go())

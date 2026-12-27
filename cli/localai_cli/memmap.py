@@ -17,9 +17,9 @@ from pathlib import Path
 from rich.text import Text
 
 from . import modelinfo
-from .config import Context, Engine, ModelManifest, Preset, mem_gib
+from .config import Context, Engine, Gpu, ModelManifest, Preset, mem_gib
 from .describe import facts, kv_gib
-from .recommend import COMFORT, RAM_RESERVE_GIB
+from .recommend import COMFORT, MIN_CONTEXT, RAM_RESERVE_GIB, QuantResult
 
 GIB = 2**30
 VRAM, RAM, DISK = "vram", "ram", "disk"
@@ -161,9 +161,9 @@ def _measured(ctx: Context, eng: Engine, p: Preset) -> dict[int, float]:
     return {x.context: x.vram_gib for x in [*same, p] if x.vram_gib}
 
 
-def build(ctx: Context, eng: Engine, p: Preset, context: int = 0) -> MemoryMap:
-    """The map of a profile, or of the same profile with another context length."""
-    md, m, gpu = ctx.cfg.models_dir, eng.models.get(p.model), ctx.gpu
+def build(ctx: Context, eng: Engine, p: Preset, context: int = 0, gpu: Gpu | None = None) -> MemoryMap:
+    """The map of a profile, or of the same profile with another context length. `gpu`: another one than the selected."""
+    md, m, gpu = ctx.cfg.models_dir, eng.models.get(p.model), gpu or ctx.gpu
     f = facts(eng, p, gpu, md)
     ram = mem_gib()[1]
     card = gpu.vram_gib if gpu else 0.0
@@ -236,6 +236,18 @@ def build(ctx: Context, eng: Engine, p: Preset, context: int = 0) -> MemoryMap:
     return out
 
 
+def recommended(ctx: Context, eng: Engine, r: QuantResult) -> MemoryMap | None:
+    """The map of a recommendation: the engine's default settings with the context (and offload) recommend.py planned."""
+    if not r.manifest:
+        return None                                      # not packaged: only its file size is known
+    context = r.context or MIN_CONTEXT                   # one that doesn't fit: what it would need
+    env = {eng.context_env: str(context)} if eng.context_env else {}
+    if r.offload_layers:
+        env[eng.cpu_offload] = str(r.offload_layers)
+    title = f"Memory · {r.quant.name} · {ctx_label(context)} context"
+    return build(ctx, eng, Preset(f"model:{r.manifest}", eng.id, title, model=r.manifest, env=env, context=context), gpu=r.gpu)
+
+
 # -------------------------------------------------------------------- text --
 def ctx_label(tokens: int) -> str:
     return f"{tokens // 1024**2}M" if tokens % 1024**2 == 0 and tokens else f"{tokens // 1024}K"
@@ -252,7 +264,7 @@ def _bar(mm: MemoryMap, place: str, size: float, width: int) -> Text:
     return t.append("░" * (width - used), style="grey37")
 
 
-def render(mm: MemoryMap, width: int = 72) -> Text:
+def render(mm: MemoryMap, width: int = 72, layers: bool = True) -> Text:
     t = Text(f"{mm.title}\n", style="bold")
     sizes = {VRAM: mm.card_gib, RAM: mm.ram_gib}
     for place in PLACE:
@@ -266,13 +278,13 @@ def render(mm: MemoryMap, width: int = 72) -> Text:
             used = mm.vram_gib if place == VRAM and mm.vram_gib else mm.total(place)
             t.append(f"{used:.1f} of {sizes[place]:.0f} GiB")
             if place == VRAM:
-                t.append(f"  {'measured' if mm.measured else 'estimated'} · plan {mm.plan_gib:.1f}", style="dim")
+                t.append(f"  {'measured' if mm.measured else 'estimated'}" + (f" · plan {mm.plan_gib:.1f}" if width >= 48 else ""), style="dim")
             t.append("\n").append_text(_bar(mm, place, sizes[place], width))
         t.append("\n")
         for p in parts:
             t.append("  ■ ", style=KINDS[p.kind][1])
             t.append(f"{KINDS[p.kind][0]:<21}{p.gib:6.2f} GiB\n")
-    if mm.layers:
+    if mm.layers and layers:
         t.append("\nLayers  ", style="bold")
         colours = [(KINDS["layers"][1], "VRAM"), ("#d9a441", "part in host RAM"), ("#b5533c", "mostly in host RAM")]
         kinds = [0 if s > 0.995 else 1 if s >= 0.5 else 2 for s in (x.vram_gib / x.gib if x.gib else 1 for x in mm.layers)]

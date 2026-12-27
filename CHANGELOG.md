@@ -21,6 +21,8 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 - **Memory map.** A new view in the menu shows which layers and parts of a model are in VRAM, in host
   RAM or only on disk, and what other context lengths need. Also on the benchmark page and as
   `profile memory ID [--context N]`.
+- **Recommended shows the memory a model will use,** also before you download it: what goes into VRAM and host RAM, and
+  what other context lengths need.
 - **Benchmark scores and leaderboard.** Two scores from 0 to 100 combine accuracy and time: *Single* (one question, one
   reply) and *Agentic* (eight new tasks worked through with tools). Runs you already have count for *Single*. Charts save
   as PNG or SVG, the table as CSV, and `bench scores` prints it.

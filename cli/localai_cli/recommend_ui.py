@@ -4,21 +4,24 @@ from __future__ import annotations
 from rich.text import Text
 from textual.widgets.option_list import Option
 
-from . import membench
+from . import membench, memmap
 from . import recommend as rec
 from .background import background
 from .views import MenuPane
+
+WIDTH = 46                  # columns of the list
 
 
 class RecommendMixin:
     """Part of LocalAIApp."""
 
     recs: tuple | None = None                # (system info, entries, installed engines)
+    _rec_maps: dict = {}                     # entry key -> memory map of its best quantization
     _recs_busy = _recs_failed = False
     _recs_sig: tuple = ()
 
     def recommend_view(self) -> MenuPane:
-        return MenuPane("recommend", "rec", 46, key=self.rec_key, build=self.build_rec_menu, detail=self.rec_detail,
+        return MenuPane("recommend", "rec", WIDTH, key=self.rec_key, build=self.build_rec_menu, detail=self.rec_detail,
                         act=self.rec_action, opened=self.refresh_recommendations, rescan=self.refresh_recommendations)
 
     def refresh_recommendations(self) -> None:
@@ -34,6 +37,7 @@ class RecommendMixin:
             self._recs_sig = tuple(sorted(installed.items()))
             si = rec.system_info(self.ctx)
             result = (si, rec.entries(self.ctx, si, installed), installed)
+            self._rec_maps = {e.key: self._rec_map(e) for e in result[1]}
         except Exception as exc:
             result = None
             self._recs_failed = True       # don't retry on every tick; r retries
@@ -41,6 +45,13 @@ class RecommendMixin:
         finally:
             self._recs_busy = False
         self._on_ui(self._set_recs, result)
+
+    def _rec_map(self, e) -> memmap.MemoryMap | None:
+        b = e.best()
+        try:
+            return memmap.recommended(self.ctx, e.engine, b) if b else None
+        except Exception:                     # a damaged model file: its numbers are still in the table
+            return None
 
     def _set_recs(self, result) -> None:
         self.recs = result
@@ -125,6 +136,8 @@ class RecommendMixin:
         m0 = m0 or e.manifests[0]
         if m0.params or m0.arch:
             t.append(f"  {m0.params} parameters · {m0.arch}\n", style="dim")
+        if (mm := self._rec_maps.get(e.key)) and mm.parts:
+            t.append("\n").append_text(memmap.render(mm, max(32, min(60, self.size.width - WIDTH - 38)), layers=False))
         t.append("\nGood for\n", style="bold")
         for u in e.uses:
             t.append(f"  • {rec.USES[u]}", style="")

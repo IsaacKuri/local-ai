@@ -195,6 +195,8 @@ three fits:
 Each row shows the model's best quantization and its largest recommended context.
 Highlighting a model shows, on the right:
 
+- **Memory:** the [memory map](#memory-map) of the best quantization at its largest recommended context: what goes
+  into VRAM and host RAM, and what other context lengths need. It is an estimate until you download the model.
 - **Good for:** its applications (agents, coding, chat, reasoning, long documents,
   images, several clients), with why: tool calling, window size, reasoning mode.
 - **Quantizations:** every quantization known for that engine, with its fit, the

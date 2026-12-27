@@ -52,9 +52,9 @@ ik-local-ai-cli --list presets                   # profiles for your GPU
 
 You move with the arrow keys and Enter. Click a picture to enlarge it.
 
-| **Recommended:** which models fit your GPU | **Model profiles:** pick one and start it |
+| **Recommended:** which models fit, and the memory they use | **Model profiles:** pick one and start it |
 |---|---|
-| [![Recommended: models grouped by engine, with what they are good for](docs/images/recommended.png)](docs/images/recommended.png) | [![Model profiles: the list of profiles and the details of the selected one](docs/images/model-profiles.png)](docs/images/model-profiles.png) |
+| [![Recommended: models grouped by engine, with the memory the selected one will use](docs/images/recommended.png)](docs/images/recommended.png) | [![Model profiles: the list of profiles and the details of the selected one](docs/images/model-profiles.png)](docs/images/model-profiles.png) |
 | **Memory map:** where a model's memory goes | **Live output:** replies as they are written |
 | [![Memory map: parts of the model in VRAM and host RAM, by context length](docs/images/memory-map.png)](docs/images/memory-map.png) | [![Live output: the list of replies and the text of the newest one](docs/images/live-output.png)](docs/images/live-output.png) |
 
