@@ -265,6 +265,9 @@ Before a release, or after changing `exl3.py`:
 ./tests/gpu/run.sh convert        # random matrices through search, file format and back
 ```
 
+Not tested yet (2026-12-27): one run from start to finish that includes the image part. The model above got its image part
+in a separate step, with the same code.
+
 ## What it costs
 
 On an Arc Pro B60, for Muse Glimmer 1.5 30B at 4 bits:

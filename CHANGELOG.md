@@ -30,7 +30,8 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 - **Convert models to EXL3 on an Intel GPU.** Model setup and `model add|download … xe-serve` take the 16-bit weights of
   Muse Glimmer 1.5, or a GGUF repository with a LoRA for it, and make the EXL3 version xe-serve runs. It takes about
   3 hours on an Arc Pro B60, can be stopped and resumed, and measures how close the result is to the original. Images and
-  Meta's drafter fit next to a 128K context on 24 GB. How it works: `docs/EXL3-CONVERSION.md`.
+  Meta's drafter fit next to a 128K context on 24 GB. The text and image steps were each tested, but not yet together in
+  one run from start to finish. How it works: `docs/EXL3-CONVERSION.md`.
 - **Memory map.** A new view in the menu shows which layers and parts of a model are in VRAM, in host
   RAM or only on disk, and what other context lengths need. Also on the benchmark page and as
   `profile memory ID [--context N]`.
