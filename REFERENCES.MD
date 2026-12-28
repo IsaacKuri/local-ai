@@ -573,6 +573,14 @@ Qwen4-35B-A3B W4A16 (AutoRound) on vLLM 0.36.0 (XPU, PyTorch 2.15), one Arc Pro 
 - The same model cut to 30 of 40 layers with random weights (14.9 GiB): 256 tokens in 3.7 s, a 6.4K prompt in 2.1-2.3 s.
 - Two smaller models with random weights, text only, 76-77% of the card: Gemma-4 26B-A4B W4A16 (AMD) took 13.96 GiB, left
   72,972 tokens of context, 77 tok/s, a 5.4K prompt at 2,434 tok/s. Gemma-4 12B QAT W4A16 (Google): 8.1 GiB, 144,843
-  tokens, 31 and 1,368 tok/s. Speeds with real weights are not measured.
+  tokens, 31 and 1,368 tok/s.
+- Gemma-4 26B-A4B W4A16 with its real weights (amd/gemma-4-26B-A4B-it-w4a16-llmcompressor, revision 5f5d9fa5) writes
+  nonsense: "our our our". With `--moe-backend triton` it writes unrelated words. Copying the 1.38 GiB word table to the card
+  in pieces changed the text, but didn't fix it. Without compiled graphs it stops: "Assertion `srcIndex < srcSelectDimSize`".
+- Not only vLLM: with plain PyTorch 2.15 on the same card, `x[mask]` was wrong in 203 of 750 tries and `nonzero()` returned
+  wrong results or asked for too much memory, while `max`, `sum`, matrix products and running sums were right. Filling an
+  existing block of 1.38 GiB from RAM lost the device. The same with 8 Level Zero settings and with Intel's compiler 2.38,
+  2.41 and 2.43 instead of Ubuntu's 2.28. Intel's runtimes 26.27, 26.35 and 26.44 crashed at start under WSL2; Ubuntu has
+  26.05. Cause unknown.
 - The Python files in the model's repository, which `--trust-remote-code` runs, are identical to those of
   Qwen/Qwen4-35B-A3B at the pinned revision.

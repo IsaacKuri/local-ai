@@ -88,8 +88,8 @@ All views are explained in [cli/README.md](cli/README.md#views).
 | [vLLM](https://github.com/vllm-project/vllm), for safetensors models | experimental | experimental | experimental, native Linux only |
 
 You are warned before you install or start an *experimental* engine. Tested so far, under WSL2: all four
-engines on an Arc Pro B60, and llama.cpp on an RTX 4090. vLLM only gets part of an Intel card under WSL2, so choose a model
-about 7 GB smaller than the card [ref: m-vllm-b60-wsl]. What each engine needs on your card, and the special cases of WSL2:
+engines on an Arc Pro B60, and llama.cpp on an RTX 4090. vLLM installs and runs on an Intel card
+under WSL2, but isn't usable there yet: too slow or wrong answers [ref: m-vllm-b60-wsl]. What each engine needs on your card, and the special cases of WSL2:
 [docs/INSTALLING-ENGINES.md](docs/INSTALLING-ENGINES.md). The presets for NVIDIA (12–32 GB) and AMD (16–32 GB)
 cards have estimated memory use and speeds; [help by measuring yours](engines/TESTING-GPUS.md).
 

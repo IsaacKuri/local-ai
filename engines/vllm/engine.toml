@@ -100,8 +100,9 @@ vendor = "intel"
 archs  = ["bmg-g21", "bmg-g31"]
 status = "experimental"
 notes  = """Qwen4-35B-A3B answers correctly under WSL2 on an Arc Pro B60, but at 0.6 tok/s: Windows gives WSL 18.3 GiB of
-that card and the model needs 19.1. A model that fits runs at full speed [ref: m-vllm-b60-wsl]. Native Linux and other
-Arc cards are not tested by this project."""
+that card and the model needs 19.1. Gemma-4 26B fits and is fast there, but writes nonsense: some of PyTorch's GPU
+operations give wrong results [ref: m-vllm-b60-wsl]. Not usable under WSL2 yet. Native Linux and other Arc cards are not
+tested by this project."""
 
 [[support]]
 vendor = "nvidia"

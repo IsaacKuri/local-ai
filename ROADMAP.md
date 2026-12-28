@@ -115,8 +115,8 @@ These need the hardware. The recipe is in [engines/TESTING-GPUS.md](engines/TEST
 - [ ] **AMD:** measurements, and validation under WSL.
 - [ ] **Strata:** a first real run on NVIDIA (WSL2 and Linux). AMD under WSL is blocked, because Strata's HIP engines
       hang without `/dev/kfd`. Intel works under WSL2; native Linux is untested.
-- [ ] **vLLM:** a first real run on NVIDIA and AMD, and on an Arc card under native Linux. Under WSL2 it needs a model of
-      up to about 17 GB to show its real speed on an Arc Pro B60.
+- [ ] **vLLM:** a first real run on NVIDIA and AMD, and on an Arc card under native Linux. Under WSL2, find out why
+      PyTorch's mask selection (`nonzero`) gives wrong results on an Arc Pro B60.
 
 ## Shared work (no GPU needed)
 
