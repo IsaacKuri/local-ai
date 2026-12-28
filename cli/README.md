@@ -19,6 +19,7 @@ The manual of the terminal UI, the command line and the model provider. To insta
 - [Safeguards](#safeguards): memory limits and broken replies
 - [When an engine breaks](#when-an-engine-breaks)
 - [Logs](#logs)
+- [Known issues](#known-issues)
 
 **How it works**
 - [Versions of the CLI](#versions-of-the-cli)
@@ -598,6 +599,12 @@ The activity log is `~/.local/share/ik-local-ai/activity.log`. Its columns are t
 ```
 2026-12-16 21:54:12  helper    ok         install     xe-serve    v0.15.0
 ```
+
+## Known issues
+
+- **vLLM on Intel cards under WSL2 gives wrong or very slow answers.** Seen on an Arc Pro B60 with vLLM 0.36.0: Gemma-4 26B
+  writes nonsense, and Qwen4 answers correctly but at 0.6 tokens per second. No setting we tried helps. Use xe-serve,
+  llama.cpp or Strata instead [ref: m-vllm-b60-wsl].
 
 ## Versions of the CLI
 
