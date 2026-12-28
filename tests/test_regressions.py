@@ -77,6 +77,8 @@ def test_dialogs(ctx, install):
             tried = []
             app.manager.stop = lambda *a: tried.append(1) or "Not stopped"
             app.manager.scan_external = lambda: None       # it would find no such server and call it stopped
+            snap = app.stats.snap
+            await until(lambda: app.stats.snap is not snap)  # a scan that was already running would do the same
             app.manager.state.phase = "external"
             app._serving = lambda eng: True
             app._start_install(app.ctx.engines["fake"], "v2")
