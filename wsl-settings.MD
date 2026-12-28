@@ -6,6 +6,8 @@ the maintainer's machine (Intel Arc Pro B60 24 GB, 64 GB RAM); adjust them to yo
 In a hurry: set `memory=` in [section 1](#1-userprofilewslconfig-windows-side), keep the Windows GPU driver
 current, and keep models on the Linux disk.
 
+Why models can be slow, wrong or refused under WSL2, and what the app does about it: [docs/WSL2.md](docs/WSL2.md).
+
 1. [`.wslconfig`: memory](#1-userprofilewslconfig-windows-side)
 2. [GPU access](#2-gpu-access-inside-wsl)
 3. [Filesystem](#3-filesystem) and [disk space](#disk-space-wsls-disk-doesnt-shrink-by-itself)

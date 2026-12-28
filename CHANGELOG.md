@@ -17,6 +17,9 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
 ## [Unreleased]
 
+### Added
+- A guide to the limits of WSL2: GPU memory, wrong or slow answers, and what the app does about each (`docs/WSL2.md`).
+
 ## [0.1.0-beta.7] - 2026-12-28
 
 ### Highlights

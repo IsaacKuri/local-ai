@@ -66,6 +66,7 @@ All views are explained in [cli/README.md](cli/README.md#views).
 |---|---|
 | Use the UI, the command line or the APIs | [cli/README.md](cli/README.md) |
 | Set up WSL, or get disk space back | [wsl-settings.MD](wsl-settings.MD) |
+| Know what WSL2 limits, and why | [docs/WSL2.md](docs/WSL2.md) |
 | Install an engine, on Intel, NVIDIA or AMD | [docs/INSTALLING-ENGINES.md](docs/INSTALLING-ENGINES.md) |
 | Add a model from Hugging Face | [docs/MODEL-SETUP.md](docs/MODEL-SETUP.md) |
 | Let an AI agent tune a model | [docs/AI-TUNING.md](docs/AI-TUNING.md) |

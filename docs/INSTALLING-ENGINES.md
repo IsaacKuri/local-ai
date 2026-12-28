@@ -227,6 +227,8 @@ On native Linux, check with `ls /dev/kfd`. If the file is missing, the engines c
 
 ## WSL2 on any card
 
+The reasons behind these, and how to manage GPU memory: [WSL2.md](WSL2.md).
+
 - **The GPU driver belongs in Windows.** Linux inside WSL2 only gets the libraries that talk to it.
 - **RAM:** WSL2 takes half of your RAM unless you change it. Models that keep a part in RAM need more: [set
   `memory=`](../wsl-settings.MD#1-userprofilewslconfig-windows-side).

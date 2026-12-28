@@ -509,6 +509,8 @@ Qwen4-35B-A3B XeBit4.3 with a converted LoRA, xe-serve 0.19.0, Arc Pro B60 24 GB
   depth 3, the same replies on four short prompts (128K, INT8 KV, 800-token stories).
 - `turboderp/gemma-4-12B-it-exl3` (4.00bpw_mul1) loaded and answered once, then every request failed with
   `Level Zero error 0x70000001 in sync`.
+- Again on 2026-12-28 with `ForceWddmHugeChunkSizeMB=4096` [ref: neo-1032], 16K context: Gemma-4 12B EXL3 answered six
+  prompts in a row (up to 300 tokens). Qwen4 EXL3 with MTP from the checkpoint still aborted at the first request.
 
 ### m-lan-gateway
 Provider API keys and LAN gateway, WSL2 NAT mode on Windows 11 — 2026-12-18
