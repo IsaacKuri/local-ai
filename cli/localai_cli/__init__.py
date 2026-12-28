@@ -1,2 +1,2 @@
 """ik-local-ai-cli: terminal UI and headless runner for local LLM engines."""
-__version__ = "0.1.0-beta.6"   # SemVer; release with tools/release.py (see AGENTS.md)
+__version__ = "0.1.0-beta.7"   # SemVer; release with tools/release.py (see AGENTS.md)

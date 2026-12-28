@@ -17,6 +17,8 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
 ## [Unreleased]
 
+## [0.1.0-beta.7] - 2026-12-28
+
 ### Highlights
 - **New engine: vLLM** (experimental), for safetensors models as published. Each version is a separate Python environment;
   nothing is compiled. It comes with two models in 4 bits: Gemma-4 26B, at 60 tok/s on an Arc Pro B60 under
@@ -482,7 +484,8 @@ First public beta.
 - `REFERENCES.MD` (dated sources and measurements), `CITATION.cff`, `AGENTS.md`
   standards.
 
-[Unreleased]: https://github.com/IsaacKuri/local-ai/compare/v0.1.0-beta.6...HEAD
+[Unreleased]: https://github.com/IsaacKuri/local-ai/compare/v0.1.0-beta.7...HEAD
+[0.1.0-beta.7]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.7
 [0.1.0-beta.6]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.6
 [0.1.0-beta.5]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.5
 [0.1.0-beta.4]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.4
