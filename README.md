@@ -175,6 +175,8 @@ scratch/            temporary work, ignored by git
 ./tests/run.sh         # every check that needs no GPU; CI runs the same
 ```
 
+- **Card and driver:** every issue and pull request has to name the graphics card and the driver version, so we know where a
+  problem or a change comes from. The templates ask for both. A check fails on pull requests without them.
 - **Secrets:** [gitleaks](https://github.com/gitleaks/gitleaks) scans every commit through
   [pre-commit](https://pre-commit.com), and CI scans the full history. Never skip the hook with
   `--no-verify`. For a false positive, put `# gitleaks:allow` on that line.

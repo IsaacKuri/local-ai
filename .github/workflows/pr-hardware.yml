@@ -1,0 +1,19 @@
+# A pull request has to name the graphics card and driver it comes from. Runs again when the description is edited.
+name: pr-hardware
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  hardware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Card and driver are given
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}   # through the environment: it is untrusted text
+        run: python3 tools/check_pr.py

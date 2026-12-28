@@ -137,3 +137,30 @@ def test_engine_helpers_print_their_help(engine):
     for d in tomllib.loads(deps.read_text())["dep"]:
         for action in ("check", "install", "remove"):
             assert re.search(rf"(?m)^dep_{d['id'].replace('-', '_')}_{action}\(\)", main), f"{engine}: {d['id']} {action}"
+
+
+def test_pull_requests_name_card_and_driver():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("check_pr", REPO / "tools/check_pr.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    template = (REPO / ".github/PULL_REQUEST_TEMPLATE.md").read_text()
+    both = ["Graphics card", "Driver version"]
+    assert m.missing("") == m.missing(template) == m.missing("Fixes a typo") == both
+
+    def fill(card, driver):
+        return template.replace("card:**", f"card:** {card}").replace("version:**", f"version:** {driver}")
+    assert m.missing(fill("Intel Arc Pro B60 24 GB", "32.0.101.8976")) == []
+    assert m.missing(fill("Radeon VII", "kernel 6.17").replace("\n", "\r\n")) == []   # GitHub sends CRLF
+    assert m.missing(fill("Arc Pro B60", "latest")) == ["Driver version"]
+    assert m.missing(fill("n/a", "32.0.101.8976")) == ["Graphics card"]
+    assert m.missing(fill("<!-- card -->", "<!-- 1.2 -->")) == both
+
+
+def test_issue_forms_require_card_and_driver():
+    forms = [f for f in (REPO / ".github/ISSUE_TEMPLATE").glob("*.yml") if f.name != "config.yml"]
+    assert forms and "blank_issues_enabled: false" in (REPO / ".github/ISSUE_TEMPLATE/config.yml").read_text()
+    for f in forms:
+        for field in ("card", "driver"):
+            block = re.search(rf"(?ms)^    id: {field}\n(.*?)(?=^  - type:|\Z)", f.read_text())
+            assert block and "required: true" in block[1], f"{f.name}: {field}"

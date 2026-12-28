@@ -1,0 +1,69 @@
+name: Report a problem
+description: Something fails, is slow, or gives wrong answers
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The graphics card and driver version are required: most problems depend on them, and without them we can't tell
+        where a problem comes from. Remove API keys and personal data from logs before you paste them.
+  - type: input
+    id: card
+    attributes:
+      label: Graphics card
+      description: The exact model, with its memory.
+      placeholder: Intel Arc Pro B60 24 GB
+    validations:
+      required: true
+  - type: input
+    id: driver
+    attributes:
+      label: Driver version
+      description: |
+        Under WSL2 this is the driver in **Windows**. This command prints card and driver, in PowerShell or in WSL2:
+        `powershell.exe -NoProfile -Command "Get-CimInstance Win32_VideoController | Format-List Name, DriverVersion"`
+        On native Linux: `nvidia-smi` for NVIDIA. For Intel and AMD, the kernel version from `uname -r`.
+      placeholder: 32.0.101.8976
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - WSL2 on Windows
+        - Native Linux
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: "`ik-local-ai-cli --version`"
+    validations:
+      required: true
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Engine
+      options:
+        - The app itself
+        - xe-serve
+        - llama.cpp
+        - Strata
+        - vLLM
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you got. Name the model and profile if one was loaded.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: "`ik-local-ai-cli logs <engine> --errors`"
+      render: text

@@ -19,6 +19,7 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
 ### Added
 - A guide to the limits of WSL2: GPU memory, wrong or slow answers, and what the app does about each (`docs/WSL2.md`).
+- Templates for issues and pull requests. Both require the graphics card and the driver version.
 
 ## [0.1.0-beta.7] - 2026-12-28
 

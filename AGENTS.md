@@ -57,6 +57,16 @@ This repository is public. Follow these rules for every change:
 - **Setup:** `./install.sh dev` installs the hooks. Check with
   `./install.sh status`.
 - **Commits:** commit only when the owner asks; push only when explicitly asked.
+- **Issues and pull requests** must name the graphics card and the driver version, or they
+  are not accepted.
+  - Read both from the machine (the command is in `.github/PULL_REQUEST_TEMPLATE.md`).
+    Never guess them or make them up. If you can't read them, ask the user.
+  - Pull requests: fill in `.github/PULL_REQUEST_TEMPLATE.md`. The `pr-hardware` check
+    fails without both.
+  - Issues: `gh issue create` and the API skip the forms. Give every required field of the
+    matching form in `.github/ISSUE_TEMPLATE/` as a heading with its answer.
+  - Name the card and driver the work was tested on. If it wasn't tested on a card, give
+    those of the machine you work on and say that it wasn't tested.
 - **Servers bind to 127.0.0.1 only.**
 - **Dependencies:** follow `docs/DEPENDENCIES.md`. Change versions with `tools/deps.py`,
   never by editing a lock file.

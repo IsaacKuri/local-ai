@@ -1,0 +1,2 @@
+# Every issue goes through a form, because a blank one can't ask for the card and driver.
+blank_issues_enabled: false

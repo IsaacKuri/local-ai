@@ -1,0 +1,42 @@
+name: Suggest something
+description: A new feature, model, engine or graphics card
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: The graphics card and driver version are required here too, so we know which hardware a request is about.
+  - type: input
+    id: card
+    attributes:
+      label: Graphics card
+      description: The exact model, with its memory.
+      placeholder: Intel Arc Pro B60 24 GB
+    validations:
+      required: true
+  - type: input
+    id: driver
+    attributes:
+      label: Driver version
+      description: |
+        Under WSL2 this is the driver in **Windows**. This command prints card and driver, in PowerShell or in WSL2:
+        `powershell.exe -NoProfile -Command "Get-CimInstance Win32_VideoController | Format-List Name, DriverVersion"`
+        On native Linux: `nvidia-smi` for NVIDIA. For Intel and AMD, the kernel version from `uname -r`.
+      placeholder: 32.0.101.8976
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - WSL2 on Windows
+        - Native Linux
+    validations:
+      required: true
+  - type: textarea
+    id: request
+    attributes:
+      label: What you would like
+      description: What should be possible, and what you need it for.
+    validations:
+      required: true
