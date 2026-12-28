@@ -23,7 +23,8 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
   WSL2, and Qwen4-35B-A3B, which is far too slow there (0.6 tok/s) because Windows gives WSL only part of the card. NVIDIA
   and AMD cards are not tested yet.
 - **Strata runs on Intel Arc under WSL2** (experimental). Two presets for the Arc Pro B60: Qwen4-35B-A3B with 128K and 256K
-  context, at 71-73 tok/s. If you already had Strata installed, add *bubblewrap* under *Dependencies*.
+  context, at 71-73 tok/s. If you already had Strata installed, update it to 0.2.44
+  and add *bubblewrap* under *Dependencies*.
 
 ### Added
 - An install guide for the engines on Intel, NVIDIA and AMD cards: dependencies, what gets compiled, disk space, and the
