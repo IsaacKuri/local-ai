@@ -574,13 +574,24 @@ Qwen4-35B-A3B W4A16 (AutoRound) on vLLM 0.36.0 (XPU, PyTorch 2.15), one Arc Pro 
 - Two smaller models with random weights, text only, 76-77% of the card: Gemma-4 26B-A4B W4A16 (AMD) took 13.96 GiB, left
   72,972 tokens of context, 77 tok/s, a 5.4K prompt at 2,434 tok/s. Gemma-4 12B QAT W4A16 (Google): 8.1 GiB, 144,843
   tokens, 31 and 1,368 tok/s.
-- Gemma-4 26B-A4B W4A16 with its real weights (amd/gemma-4-26B-A4B-it-w4a16-llmcompressor, revision 5f5d9fa5) writes
-  nonsense: "our our our". With `--moe-backend triton` it writes unrelated words. Copying the 1.38 GiB word table to the card
-  in pieces changed the text, but didn't fix it. Without compiled graphs it stops: "Assertion `srcIndex < srcSelectDimSize`".
-- Not only vLLM: with plain PyTorch 2.15 on the same card, `x[mask]` was wrong in 203 of 750 tries and `nonzero()` returned
-  wrong results or asked for too much memory, while `max`, `sum`, matrix products and running sums were right. Filling an
-  existing block of 1.38 GiB from RAM lost the device. The same with 8 Level Zero settings and with Intel's compiler 2.38,
-  2.41 and 2.43 instead of Ubuntu's 2.28. Intel's runtimes 26.27, 26.35 and 26.44 crashed at start under WSL2; Ubuntu has
-  26.05. Cause unknown.
+- PyTorch's ready-made GPU code gives wrong results here (torch 2.15.0+xpu, Ubuntu's Intel driver 26.05.37020). Of 53
+  operations compared with the CPU, 35 were right; wrong were `nonzero`, `x[mask]`, `unique`, `bincount`, `flip`, `softmax` and
+  others, at some sizes. With `NEOReadDebugKeys=1 RebuildPrecompiledKernels=1` the driver compiles that code itself, and 52
+  were right; the last one, a bf16 matrix product, has the same rounding error on the CPU. The same scan routine built here
+  was right without the setting. Why the ready-made code fails is not known. Intel's newer runtimes 26.27, 26.35 and 26.44
+  crashed at start under WSL2.
+- Gemma-4 26B-A4B W4A16 (amd/gemma-4-26B-A4B-it-w4a16-llmcompressor, revision 5f5d9fa5): "our our our" without the setting,
+  right answers with it. First start 128 s, later ones 41-47 s. Text only, 64K context, four slots:
+
+  | GPU_UTIL | Room for context | Writing | Reading 3.3K tokens |
+  |---|---|---|---|
+  | 0.72 | 70,467 tokens | 60.0 tok/s | 5,150 tok/s |
+  | 0.74 | 84,117 tokens | 60.0-60.9 tok/s | 5,156-5,218 tok/s |
+  | 0.77 | 105,200 tokens | 28.1-28.3 tok/s | 2,715-2,768 tok/s |
+
+  A code hidden in a 46.5K-token prompt was found at each of them. Tool call, JSON schema and arithmetic passed at 0.77. Four requests
+  at once at 0.72: 100-102 tok/s together.
+- Not solved: filling an existing block of 1.38 GiB from RAM lost the device in one script but not in another, and reading a
+  1.4 GiB block back in one piece failed. vLLM with Gemma-4 didn't run into it.
 - The Python files in the model's repository, which `--trust-remote-code` runs, are identical to those of
   Qwen/Qwen4-35B-A3B at the pinned revision.

@@ -72,6 +72,11 @@ runtime_env() {
     amd)    idx="$(ik_hip_index)"; [[ -n "$idx" ]] && export HIP_VISIBLE_DEVICES="${HIP_VISIBLE_DEVICES:-$idx}" ;;
     intel)  # Ubuntu's package also brings the driver for older cards, which crashes Level Zero programs under WSL
             export ZE_ENABLE_ALT_DRIVERS="${ZE_ENABLE_ALT_DRIVERS:-libze_intel_gpu.so.1}"
+            # PyTorch's ready-made GPU code gives wrong results under WSL, so the driver compiles it again. It keeps the
+            # result in ~/.cache/neo_compiler_cache: only the first start is slower [ref: m-vllm-b60-wsl]
+            if is_wsl; then
+              export NEOReadDebugKeys=1 RebuildPrecompiledKernels="${RebuildPrecompiledKernels:-1}"
+            fi
             if [[ -z "${ZE_AFFINITY_MASK:-}" ]]; then
               idx="$(xpu_index)"; [[ -n "$idx" ]] && export ZE_AFFINITY_MASK="$idx"
             fi ;;

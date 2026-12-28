@@ -602,9 +602,9 @@ The activity log is `~/.local/share/ik-local-ai/activity.log`. Its columns are t
 
 ## Known issues
 
-- **vLLM on Intel cards under WSL2 gives wrong or very slow answers.** Seen on an Arc Pro B60 with vLLM 0.36.0: Gemma-4 26B
-  writes nonsense, and Qwen4 answers correctly but at 0.6 tokens per second. No setting we tried helps. Use xe-serve,
-  llama.cpp or Strata instead [ref: m-vllm-b60-wsl].
+- **vLLM on Intel cards under WSL2 is very slow with large models.** Windows gives WSL only part of the card: 18.3 of 24 GiB
+  on an Arc Pro B60. Gemma-4 26B fits and writes 60 tokens per second; Qwen4 doesn't, and writes 0.6. Use xe-serve or
+  Strata for Qwen4 [ref: m-vllm-b60-wsl].
 
 ## Versions of the CLI
 

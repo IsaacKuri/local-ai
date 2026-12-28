@@ -120,7 +120,7 @@ The group change needs a new login. Under WSL2, run `wsl --shutdown` in Windows 
 
 ### Intel: WSL2
 
-The app takes care of the first four. They matter if you run an engine by hand.
+The app takes care of the first five. They matter if you run an engine by hand.
 
 - **Crash right at the start.** Ubuntu's package also installs the driver for older cards, and it crashes under WSL2.
   Every engine here is started with `ZE_ENABLE_ALT_DRIVERS=libze_intel_gpu.so.1`, which skips it.
@@ -130,12 +130,12 @@ The app takes care of the first four. They matter if you run an engine by hand.
   your card, with `bubblewrap`. That is why it is a dependency here.
 - **vLLM stops at the start.** WSL2 doesn't report free GPU memory, and can't share a large table between RAM and the
   card. The patch *Memory handling for Intel cards on WSL2* solves both.
-- **vLLM isn't usable yet.** It installs and starts, but the two models we tried failed on an Arc Pro B60
-  [ref: m-vllm-b60-wsl]. Use another engine.
-  - *Too slow:* WSL2 only got 18.3 GiB of the card's 24. What doesn't fit goes to normal RAM, without an error. Qwen4
-    answered correctly, at 0.6 tokens per second.
-  - *Wrong answers:* Gemma-4 26B fits and is fast, but writes nonsense, because some of PyTorch's GPU operations give wrong
-    results there.
+- **vLLM's first start is slower.** PyTorch's ready-made GPU code gives wrong results under WSL2, so the app has your driver
+  compile it again. The driver keeps the result, so this happens once per vLLM version. By hand: `NEOReadDebugKeys=1
+  RebuildPrecompiledKernels=1`. Without it, Gemma-4 26B wrote nonsense [ref: m-vllm-b60-wsl].
+- **vLLM is very slow.** WSL2 only got 18.3 GiB of a 24 GB Arc Pro B60. What doesn't fit goes to normal RAM, without an
+  error: Qwen4 fell to 0.6 tokens per second. Choose a model about 7 GB smaller than the card, and keep `GPU_UTIL` at 0.74 or
+  less.
 - **No Vulkan.** There is no Intel Vulkan driver in WSL2. llama.cpp uses SYCL there.
 
 ## NVIDIA

@@ -2,7 +2,18 @@
 # Titles are built from data; `name` is what the preset is for (format: engines/README.md).
 
 [profile]
-default_preset = "vllm-qwen4"
+default_preset = "vllm-gemma4"
+
+[[preset]]
+id          = "vllm-gemma4"
+name        = "Agents"
+model       = "gemma-4-26b-a4b-w4a16"
+description = """64K context, up to four requests at once (about 100 tok/s together). Under WSL2 a larger GPU_UTIL than 0.74
+makes it half as fast, because Windows moves part of the memory to RAM."""
+env         = { CTX = "65536", PARALLEL = "4", GPU_UTIL = "0.72" }
+vram_gib    = 17.3
+decode_tps  = 60.0       # under WSL2 [ref: m-vllm-b60-wsl]
+uses        = ["agents", "coding", "chat", "parallel"]
 
 [[preset]]
 id          = "vllm-qwen4"
