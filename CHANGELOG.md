@@ -24,6 +24,10 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 - **Strata runs on Intel Arc under WSL2** (experimental). Two presets for the Arc Pro B60: Qwen4-35B-A3B with 128K and 256K
   context, at 71-73 tok/s. If you already had Strata installed, add *bubblewrap* under *Dependencies*.
 
+### Added
+- An install guide for the engines on Intel, NVIDIA and AMD cards: dependencies, what gets compiled, disk space, and the
+  special cases of WSL2 (`docs/INSTALLING-ENGINES.md`).
+
 ### Fixed
 - `tune trial` told you to use `--force` for an experimental engine, but didn't accept it.
 - The load test after an engine build works with engines that only answer to their own model name.

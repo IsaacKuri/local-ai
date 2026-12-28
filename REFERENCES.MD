@@ -571,5 +571,8 @@ Qwen4-35B-A3B W4A16 (AutoRound) on vLLM 0.36.0 (XPU, PyTorch 2.15), one Arc Pro 
   the older Level Zero adapter (`SYCL_UR_USE_LEVEL_ZERO_V2=0`) vLLM didn't start. The Windows desktop held about 4 GiB
   of reservations at the time; whether the limit moves with that is not tested.
 - The same model cut to 30 of 40 layers with random weights (14.9 GiB): 256 tokens in 3.7 s, a 6.4K prompt in 2.1-2.3 s.
+- Two smaller models with random weights, text only, 76-77% of the card: Gemma-4 26B-A4B W4A16 (AMD) took 13.96 GiB, left
+  72,972 tokens of context, 77 tok/s, a 5.4K prompt at 2,434 tok/s. Gemma-4 12B QAT W4A16 (Google): 8.1 GiB, 144,843
+  tokens, 31 and 1,368 tok/s. Speeds with real weights are not measured.
 - The Python files in the model's repository, which `--trust-remote-code` runs, are identical to those of
   Qwen/Qwen4-35B-A3B at the pinned revision.

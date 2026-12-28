@@ -66,6 +66,7 @@ All views are explained in [cli/README.md](cli/README.md#views).
 |---|---|
 | Use the UI, the command line or the APIs | [cli/README.md](cli/README.md) |
 | Set up WSL, or get disk space back | [wsl-settings.MD](wsl-settings.MD) |
+| Install an engine, on Intel, NVIDIA or AMD | [docs/INSTALLING-ENGINES.md](docs/INSTALLING-ENGINES.md) |
 | Add a model from Hugging Face | [docs/MODEL-SETUP.md](docs/MODEL-SETUP.md) |
 | Let an AI agent tune a model | [docs/AI-TUNING.md](docs/AI-TUNING.md) |
 | Find out why an engine failed | [docs/ENGINE-LOGS.md](docs/ENGINE-LOGS.md) |
@@ -87,8 +88,9 @@ All views are explained in [cli/README.md](cli/README.md#views).
 | [vLLM](https://github.com/vllm-project/vllm), for safetensors models | experimental | experimental | experimental, native Linux only |
 
 You are warned before you install or start an *experimental* engine. Tested so far, under WSL2: all four
-engines on an Arc Pro B60, and llama.cpp on an RTX 4090. vLLM only gets part of an Intel card under WSL2, so a model has
-to be about 5 GB smaller than the card [ref: m-vllm-b60-wsl]. The presets for NVIDIA (12–32 GB) and AMD (16–32 GB)
+engines on an Arc Pro B60, and llama.cpp on an RTX 4090. vLLM only gets part of an Intel card under WSL2, so choose a model
+about 7 GB smaller than the card [ref: m-vllm-b60-wsl]. What each engine needs on your card, and the special cases of WSL2:
+[docs/INSTALLING-ENGINES.md](docs/INSTALLING-ENGINES.md). The presets for NVIDIA (12–32 GB) and AMD (16–32 GB)
 cards have estimated memory use and speeds; [help by measuring yours](engines/TESTING-GPUS.md).
 
 ## Curated models
