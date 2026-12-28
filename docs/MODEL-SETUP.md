@@ -59,7 +59,7 @@ Rules for agents:
 |---|---|---|
 | `gguf` | Any GGUF on Hugging Face, plus the curated manifests | llama.cpp |
 | `catalog` | Only the checkpoints its build supports: the build's own list, plus the curated manifests | xe-serve (also takes repositories, below) |
-| `manifests` | The curated manifests only | Strata |
+| `manifests` | The curated manifests only | Strata, vLLM |
 
 ### 2. Model and quantization
 

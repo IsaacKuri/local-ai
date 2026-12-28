@@ -37,6 +37,7 @@ PORT="${PORT:-18752}"                     # the CLI passes the preset's port
 LOG_DIR="${LOG_DIR:-$MODULE_DIR/logs}"    # server.log of start (git-ignored)
 GPU_VENDOR="${GPU_VENDOR:-$(ik_gpu vendor)}"   # make of the selected GPU: picks Strata's engine family
 GPU_PCI="${GPU_PCI:-$(ik_gpu pci)}"            # vendor:device of the selected GPU: pins the device
+GPU_ARCH="${GPU_ARCH:-$(ik_gpu arch)}"
 
 STRATA_HOME="${STRATA_HOME:-$(ik_engine_src strata "$IK_DATA_DIR/engines/strata/src")}"   # the Terminal
 STRATA_BIN="$STRATA_HOME/terminal/current/bin/strata"
@@ -57,7 +58,23 @@ STRATA_MOCK="${STRATA_MOCK:-0}"                # 1 = Strata's scripted mock engi
 
 feed_for() { [[ "$1" == latest ]] && echo "$RELEASES/latest/download" || echo "$RELEASES/download/$1"; }
 need_terminal() { [[ -x "$STRATA_BIN" ]] || die "Strata is not installed (ik-local-ai-cli -> Engine settings -> Strata -> Install)"; }
-strata() { "$STRATA_BIN" "$@"; }
+
+# Strata looks for Intel cards in /sys/class/drm, which doesn't describe them under WSL. Show it a folder that does
+# (only Strata sees it). ZE_ENABLE_ALT_DRIVERS: Ubuntu's package also brings the driver for older cards, which crashes
+# every Level Zero program under WSL [ref: m-strata-b60-wsl].
+strata() {
+  if [[ "$GPU_VENDOR" != intel || "$STRATA_MOCK" == 1 ]]; then "$STRATA_BIN" "$@"; return; fi
+  export ZE_ENABLE_ALT_DRIVERS="${ZE_ENABLE_ALT_DRIVERS:-libze_intel_gpu.so.1}"
+  if ! is_wsl; then "$STRATA_BIN" "$@"; return; fi
+  command -v bwrap >/dev/null || die "Strata needs bubblewrap to find an Intel card under WSL (Engine settings -> Strata -> Dependencies)"
+  local card="$STRATA_HOME/wsl-card"
+  local driver=xe; [[ "$GPU_ARCH" == acm-* ]] && driver=i915
+  mkdir -p "$card/card0/device" "$card/$driver"
+  echo "0x${GPU_PCI%%:*}" > "$card/card0/device/vendor"
+  echo "0x${GPU_PCI#*:}" > "$card/card0/device/device"
+  ln -sfn "../../$driver" "$card/card0/device/driver"
+  bwrap --dev-bind / / --bind "$card" /sys/class/drm "$STRATA_BIN" "$@"
+}
 
 # Strata picks the card's engine itself (NVIDIA first, then AMD, then Intel); name the make of the
 # selected GPU so a PC with cards of two makes uses the one selected here.
@@ -88,11 +105,6 @@ platform_check() {
   [[ "$STRATA_MOCK" == 1 ]] && return 0
   if is_wsl && [[ "$GPU_VENDOR" == amd ]]; then
     die "Strata's AMD (HIP) engines hang under WSL (no /dev/kfd). Run Strata on native Linux, or use llama.cpp here."
-  fi
-  # Tested on an Arc Pro B60 (Strata 0.2.33, engine 0.1.83 sycl): install, download and the model
-  # pack work under WSL, but the engine segfaults right after Level Zero's zesInit, before loading.
-  if is_wsl && [[ "$GPU_VENDOR" == intel && "${STRATA_FORCE:-0}" != 1 ]]; then
-    die "Strata's Intel engine crashes at start under WSL (tested 0.1.83 on an Arc Pro B60). Use native Linux (STRATA_FORCE=1 tries anyway)."
   fi
   return 0
 }
@@ -166,7 +178,7 @@ cmd_check() {
   need_terminal
   log "strata doctor"; strata doctor || true
   log "Engine feed for this PC"; strata update --check || true
-  is_wsl && [[ "$GPU_VENDOR" != nvidia ]] && warn "Under WSL Strata only runs on NVIDIA cards (see engine.toml notes)."
+  is_wsl && [[ "$GPU_VENDOR" == amd ]] && warn "Strata's AMD engines don't run under WSL (see engine.toml notes)."
   true
 }
 

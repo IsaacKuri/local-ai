@@ -76,6 +76,7 @@ def test_dialogs(ctx, install):
             # a server that can't be stopped: say so once, don't try for ever
             tried = []
             app.manager.stop = lambda *a: tried.append(1) or "Not stopped"
+            app.manager.scan_external = lambda: None       # it would find no such server and call it stopped
             app.manager.state.phase = "external"
             app._serving = lambda eng: True
             app._start_install(app.ctx.engines["fake"], "v2")

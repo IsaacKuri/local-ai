@@ -83,20 +83,23 @@ All views are explained in [cli/README.md](cli/README.md#views).
 |---|---|---|---|
 | [xe-serve](https://github.com/SergiioB/xe-serve) | **supported** on Battlemage | – | – |
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) | **supported** | **supported** | **supported** |
-| [Strata](https://github.com/Niko1221/Strata), for large MoE models | experimental, native Linux only | experimental | experimental, native Linux only |
+| [Strata](https://github.com/Niko1221/Strata), for large MoE models | experimental | experimental | experimental, native Linux only |
+| [vLLM](https://github.com/vllm-project/vllm), for safetensors models | experimental | experimental | experimental, native Linux only |
 
-You are warned before you install or start an *experimental* engine. Tested so far, under WSL2: both supported
-engines on an Arc Pro B60, and llama.cpp on an RTX 4090. The presets for NVIDIA (12–32 GB) and AMD (16–32 GB)
+You are warned before you install or start an *experimental* engine. Tested so far, under WSL2: all four
+engines on an Arc Pro B60, and llama.cpp on an RTX 4090. vLLM only gets part of an Intel card under WSL2, so a model has
+to be about 5 GB smaller than the card [ref: m-vllm-b60-wsl]. The presets for NVIDIA (12–32 GB) and AMD (16–32 GB)
 cards have estimated memory use and speeds; [help by measuring yours](engines/TESTING-GPUS.md).
 
 ## Curated models
 
 Measured on an Intel Arc Pro B60 (24 GB) under WSL2, one request at a time
-[ref: m-xe-b60-presets] [ref: m-xe-b60-nano] [ref: m-xe-b60-deepseek]:
+[ref: m-xe-b60-presets] [ref: m-xe-b60-nano] [ref: m-xe-b60-deepseek] [ref: m-strata-b60-wsl]:
 
 | Model | Engine | Longest context | Writing | Reading the prompt |
 |---|---|---|---|---|
 | Qwen4-35B-A3B | xe-serve | 640K | 105 tok/s | 5,940 tok/s |
+| Qwen4-35B-A3B | Strata | 256K | 71 tok/s | 1,140 tok/s |
 | Qwen4-35B-A3B | llama.cpp | 64K | 44 tok/s | 1,000 tok/s |
 | Gemma-4-26B-A4B | xe-serve | 256K | 75 tok/s | 960 tok/s |
 | Muse Glimmer 1.5 30B | xe-serve | 512K | 61 tok/s | 1,700 tok/s |
@@ -183,7 +186,7 @@ scratch/            temporary work, ignored by git
 
 | | License |
 |---|---|
-| xe-serve | Apache-2.0 |
+| xe-serve, vLLM | Apache-2.0 |
 | llama.cpp, Strata | MIT |
 | Qwen4, Qwen3.6, Qwen3.8-Flash-Next | Apache-2.0 |
 | Muse Glimmer 1.5 (Meta) | Apache-2.0 |

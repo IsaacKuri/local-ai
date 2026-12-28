@@ -542,3 +542,34 @@ OSV vulnerability database and API — https://google.github.io/osv.dev/api/ —
 ### python-eol
 Python release and support dates — https://endoflife.date/python — accessed 2026-12-21
 - 3.14 gets security fixes until 2030-10-31; 3.15 until 2031-10-31.
+
+### vllm-docs
+vLLM installation guides and releases, v0.36.0 — https://docs.vllm.ai/en/v0.36.0/getting_started/installation/ — accessed 2026-12-27
+- One wheel index per make: PyPI with `--torch-backend=auto` (NVIDIA), `wheels.vllm.ai/<version>/xpu` plus PyTorch's XPU
+  index (Intel), `wheels.vllm.ai/rocm/<version>/<variant>` (AMD). The Intel and AMD wheels need Python 3.14.
+- Cited in: `engines/vllm/helpers/engine.sh`.
+
+### m-strata-b60-wsl
+Qwen4-35B-A3B Compact on Strata 0.2.44 (engine q4_lite 0.1.94, SYCL), one Arc Pro B60, WSL2 — 2026-12-27
+- Strata finds Intel cards only through `/sys/class/drm`, which has no entry for them under WSL2. With a described card
+  shown there (bubblewrap) and `ZE_ENABLE_ALT_DRIVERS=libze_intel_gpu.so.1`, it installs and runs.
+- `tune trial`, 3.8K-token prompt: 63.5 tok/s, 73.2 with the draft layer (`--mtp on`, off by default here). Prompts at
+  1,070-1,140 tok/s. Through the API with the draft layer: code 101-104 tok/s, prose 80.
+- 17.3 GiB VRAM at 128K, 17.6 at 256K. RAM: 1.9 GiB in the engine, about 3 GiB in all, plus 12 GiB of file cache.
+- Recall right at 96K and 215K tokens. Tool call, JSON schema, arithmetic and an image right.
+- Three requests at once were served one after another: 69 tok/s in total.
+
+### m-vllm-b60-wsl
+Qwen4-35B-A3B W4A16 (AutoRound) on vLLM 0.36.0 (XPU, PyTorch 2.15), one Arc Pro B60, WSL2 — 2026-12-27
+- Needs `ZE_ENABLE_ALT_DRIVERS=libze_intel_gpu.so.1` (else PyTorch crashes) and two changes in `wsl-intel-memory.patch`:
+  the driver can't report free memory, and refuses to share the 19.6 GiB lookup table with the card.
+- Answers are right (facts, arithmetic, Spanish, reasoning, tool call, JSON schema), at 0.6 tok/s. The model takes
+  19.13 GiB, 1.02 GiB held 103,158 tokens of context.
+- Cause: WSL gets 18.3 GiB of this card. A program holding 21 GiB had 18.27 in VRAM and the rest in shared memory. Blocks
+  past that were read at 24 GiB/s, the others at 385, and one attention step of Qwen4 took 57 ms instead of 0.1. Turning
+  off the growing KV cache, eager mode, graph mode, synchronous scheduling, bigger driver address chunks: no change. With
+  the older Level Zero adapter (`SYCL_UR_USE_LEVEL_ZERO_V2=0`) vLLM didn't start. The Windows desktop held about 4 GiB
+  of reservations at the time; whether the limit moves with that is not tested.
+- The same model cut to 30 of 40 layers with random weights (14.9 GiB): 256 tokens in 3.7 s, a 6.4K prompt in 2.1-2.3 s.
+- The Python files in the model's repository, which `--trust-remote-code` runs, are identical to those of
+  Qwen/Qwen4-35B-A3B at the pinned revision.

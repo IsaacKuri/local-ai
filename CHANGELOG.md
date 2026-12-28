@@ -17,6 +17,17 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
 ## [Unreleased]
 
+### Highlights
+- **New engine: vLLM** (experimental), for safetensors models as published. Each version is a separate Python environment;
+  nothing is compiled. It comes with one model, Qwen4-35B-A3B in 4 bits. **On an Intel card under WSL2 that model is far
+  too slow to use (0.6 tok/s):** Windows gives WSL only part of the card. NVIDIA and AMD cards are not tested yet.
+- **Strata runs on Intel Arc under WSL2** (experimental). Two presets for the Arc Pro B60: Qwen4-35B-A3B with 128K and 256K
+  context, at 71-73 tok/s. If you already had Strata installed, add *bubblewrap* under *Dependencies*.
+
+### Fixed
+- `tune trial` told you to use `--force` for an experimental engine, but didn't accept it.
+- The load test after an engine build works with engines that only answer to their own model name.
+
 ## [0.1.0-beta.6] - 2026-12-27
 
 ### Breaking

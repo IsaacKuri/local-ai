@@ -533,7 +533,7 @@ engine or one model wins over it, value by value.
 - **What a profile needs** is its measured VRAM, else an estimate, else the model's minimum. VRAM used by other programs
   is read from the Windows GPU counters on WSL; elsewhere the whole card counts as free and only loads are checked.
 - **What engines do with an amount you set:** xe-serve keeps the VRAM free itself (`--vram-reserve-mb`), Strata too on
-  NVIDIA and AMD (`vram-reserve-mib`; not tested on hardware). llama.cpp shrinks its prompt cache (8 GiB) to a quarter
+  NVIDIA and AMD (`vram-reserve-mib`; not tested on hardware). vLLM takes a smaller share of the card. llama.cpp shrinks its prompt cache (8 GiB) to a quarter
   of the RAM limit when RAM is short.
 
 **Broken replies.** Self-test, unreadable or empty text, and how long a reply may stand still: [When an engine

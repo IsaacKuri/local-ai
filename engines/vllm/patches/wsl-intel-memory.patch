@@ -1,0 +1,31 @@
+--- a/vllm/models/qwen4_exp/xpu/ngram_embedding.py
++++ b/vllm/models/qwen4_exp/xpu/ngram_embedding.py
+@@ -470,7 +470,8 @@
+         )
+         if (
+             issubclass(embedding_cls, Qwen4ExpPLEPinnedHostEmbedding)
+-            and not is_uva_available()
++            # WSL2 (/dev/dxg) says it can share RAM with the card, but refuses a table of this size
++            and (not is_uva_available() or os.path.exists("/dev/dxg"))
+         ):
+             logger.info_once(
+                 "UVA is unavailable; staging the CPU-offloaded PLE rows from host RAM."
+--- a/vllm/platforms/xpu.py
++++ b/vllm/platforms/xpu.py
+@@ -108,7 +108,15 @@
+         )
+ 
+     # Call the underlying C++ implementation
+-    free, total = torch.ops._C_cache_ops.getMemoryInfo(device)
++    try:
++        free, total = torch.ops._C_cache_ops.getMemoryInfo(device)
++    except RuntimeError as err:
++        if "free memory" not in str(err):
++            raise
++        # WSL2 doesn't report free memory: count this process, and an allowance for the Windows desktop
++        total = torch.xpu.get_device_properties(device).total_memory
++        others = int(os.environ.get("VLLM_XPU_OTHER_MEMORY_MB", "1229")) * 2**20
++        free = max(0, total - torch.xpu.memory_reserved(device) - others)
+ 
+     return free, total
+ 

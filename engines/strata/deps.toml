@@ -28,3 +28,12 @@ vendors   = ["intel"]
 archs     = ["*"]
 platforms = ["linux", "wsl"]
 sudo      = true
+
+[[dep]]
+id        = "bubblewrap"
+name      = "bubblewrap (lets Strata find the card)"
+vendors   = ["intel"]
+archs     = ["*"]
+platforms = ["wsl"]
+sudo      = true
+notes     = "WSL doesn't list Intel cards where Strata looks for them."

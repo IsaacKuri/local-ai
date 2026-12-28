@@ -1,0 +1,122 @@
+# engines/vllm/engine.toml — module metadata read by the CLI (contract: engines/README.md)
+
+[engine]
+id          = "vllm"
+name        = "vLLM"
+summary     = "Python engine for safetensors models as published (AWQ, GPTQ, AutoRound, FP8), many requests at once"
+homepage    = "https://github.com/vllm-project/vllm"
+helper      = "helpers/engine.sh"
+deps_helper = "helpers/deps.sh"
+health      = "/health"
+default_port = 18762
+priority    = 3
+default_src = "{data}/engines/vllm/src"
+
+# Live statistics: vLLM's Prometheus names for the dashboard's keys.
+[metrics]
+path = "/metrics"
+live_tokens     = "vllm:generation_tokens_total"
+gen_tokens      = "vllm:generation_tokens_total"
+decode_tokens   = "vllm:request_generation_tokens_sum"
+decode_seconds  = "vllm:request_decode_time_seconds_sum"
+prefill_tokens  = "vllm:request_prefill_kv_computed_tokens_sum"
+prefill_seconds = "vllm:request_prefill_time_seconds_sum"
+prompt_tokens   = "vllm:prompt_tokens_total"
+cached_tokens   = "vllm:prefix_cache_hits_total"
+running         = "vllm:num_requests_running"
+waiting         = "vllm:num_requests_waiting"
+drafted         = "vllm:spec_decode_num_draft_tokens_total"
+accepted        = "vllm:spec_decode_num_accepted_tokens_total"
+
+[provider]                        # how presets appear in ik-local-ai's /v1/models
+context_env     = "CTX"
+context_default = 32768
+slots_env       = "PARALLEL"
+served_model    = true            # it answers only to its own model name
+features        = ["chat", "completions", "responses", "messages", "count_tokens", "tokenize",
+                   "tools", "json_schema", "json_object", "logprobs", "reasoning", "min_p"]
+reasoning_efforts = ["none", "low", "high", "xhigh"]
+
+[build]                           # cli/localai_cli/builds.py
+isolated = true                   # each version in its own folder, sandboxed, load-tested, previous one kept
+disk_gib = 16                     # 11 GB installed for Intel, plus the downloads while it installs
+
+# Changes to the installed Python files (engines/README.md, "Patches")
+[[patch]]
+id        = "wsl-intel-memory"
+name      = "Memory handling for Intel cards on WSL2"
+files     = ["patches/wsl-intel-memory.patch"]
+platforms = ["wsl"]
+vendors   = ["intel"]
+notes     = "WSL2 doesn't report how much memory of an Intel card is free, and can't share a large lookup table (Qwen4) between RAM and the card. vLLM stops at start without this. [ref: m-vllm-b60-wsl]"
+
+[headroom]                        # cli/localai_cli/headroom.py
+vram = "engine"                   # the helper lowers vLLM's share of the card
+
+[fit]                             # memory estimates (Recommended, preset details)
+context_per_slot = false          # one pool that all requests share
+kv_bytes = 2.0
+
+[setup]
+models = "manifests"
+[[setup.param]]
+id = "context"
+label = "Context per request"
+env = "CTX"
+kind = "context"
+affects = "context"
+[[setup.param]]
+id = "slots"
+label = "Parallel requests"
+env = "PARALLEL"
+min = 1
+max = 32
+default = "1"
+affects = "slots"
+help = "They share the context memory; a request waits when it is full."
+[[setup.param]]
+id = "mtp"
+label = "Draft tokens per step (0 = off)"
+env = "MTP"
+min = 0
+max = 4
+default = "0"
+needs = "mtp"
+[[setup.param]]
+id = "vision"
+label = "Vision (image input)"
+env = "VISION"
+kind = "bool"
+default = "1"
+needs = "vision"
+
+[source]
+github      = "vllm-project/vllm"
+prereleases = false
+build_time  = "a few minutes (downloads several GB, nothing is compiled)"
+
+[[support]]
+vendor = "intel"
+archs  = ["bmg-g21", "bmg-g31"]
+status = "experimental"
+notes  = """Qwen4-35B-A3B answers correctly under WSL2 on an Arc Pro B60, but at 0.6 tok/s: Windows gives WSL 18.3 GiB of
+that card and the model needs 19.1. A model that fits runs at full speed [ref: m-vllm-b60-wsl]. Native Linux and other
+Arc cards are not tested by this project."""
+
+[[support]]
+vendor = "nvidia"
+archs  = ["sm_75", "sm_86", "sm_89", "sm_120", "sm_121"]
+status = "experimental"
+notes  = "vLLM's main platform. Not tested by this project yet."
+
+[[support]]
+vendor = "amd"
+archs  = ["gfx1100", "gfx1101", "gfx1200", "gfx1201"]
+status = "experimental"
+notes  = "vLLM's ROCm build, native Linux only. Not tested by this project yet."
+
+[[support]]
+vendor = "*"
+archs  = ["*"]
+status = "unsupported"
+notes  = "vLLM has no build for this GPU."

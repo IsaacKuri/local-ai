@@ -117,9 +117,16 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-def _ask(port: int) -> str | None:
+def _ask(port: int, served_model: bool = False) -> str | None:
     """One short chat. Returns what is wrong with the answer, or None."""
-    body = {"model": "test", "messages": [{"role": "user", "content": "Count from one to ten in words."}],
+    name = "test"
+    if served_model:                        # it answers only to its own model name
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/models", timeout=TEST_REPLY_S) as r:
+                name = json.load(r)["data"][0]["id"]
+        except (OSError, ValueError, LookupError, TypeError) as exc:
+            return f"no model name: {exc}"
+    body = {"model": name, "messages": [{"role": "user", "content": "Count from one to ten in words."}],
             "max_tokens": 64, "stream": False}
     req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", json.dumps(body).encode(),
                                  {"Content-Type": "application/json"})
@@ -175,7 +182,7 @@ def load_test(ctx: Context, eng: Engine, src: Path, job: Job, ram_limit_gib: flo
                 time.sleep(0.5)
             else:
                 loaded = time.time() - t0
-                err = _ask(port)
+                err = _ask(port, eng.served_model)
                 if not err:
                     job.log(f"Load test passed (loaded in {loaded:.0f} s, answered in {time.time() - t0 - loaded:.1f} s)")
         finally:

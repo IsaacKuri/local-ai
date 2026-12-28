@@ -15,9 +15,8 @@ Research as of 2026-12-16: versions and repos were checked then, and items marke
 
 | # | Engine | Vendors it adds | Effort | Why |
 |---|---|---|---|---|
-| 1 | **vLLM** (CUDA, ROCm, XPU) | NVIDIA first; AMD RX 7900/9000 and Arc Pro B60/B70 | medium-high | The path for safetensors, FP8, NVFP4 and AWQ checkpoints; built-in tool parsers and `/metrics`. A separate Python venv per vendor. |
-| 2 | **Embeddings endpoint** via `llama-server --embeddings` / `--rerank` | all llama.cpp backends | low | `/v1/embeddings` and rerank for RAG clients through the provider. TEI (Docker) as an NVIDIA extra. |
-| 3 | **ExLlamaV3 + TabbyAPI** | NVIDIA (Turing+), AMD RDNA (ROCm) | medium | Best quality per GB on consumer cards (EXL3). xe-serve also loads EXL3, so the same checkpoints serve Intel. Server is AGPL. |
+| 1 | **Embeddings endpoint** via `llama-server --embeddings` / `--rerank` | all llama.cpp backends | low | `/v1/embeddings` and rerank for RAG clients through the provider. TEI (Docker) as an NVIDIA extra. |
+| 2 | **ExLlamaV3 + TabbyAPI** | NVIDIA (Turing+), AMD RDNA (ROCm) | medium | Best quality per GB on consumer cards (EXL3). xe-serve also loads EXL3, so the same checkpoints serve Intel. Server is AGPL. |
 
 Considered, not planned: OpenVINO Model Server (Intel-only; maybe later for NPU and
 embeddings), mistral.rs (NVIDIA-only on Linux), SGLang and TensorRT-LLM (datacenter
@@ -105,7 +104,8 @@ settings ([docs/MODEL-SETUP.md](docs/MODEL-SETUP.md)). Still missing:
 - [ ] A check that the installed llama.cpp build knows a GGUF's architecture, before the download.
 - [ ] A tool-call test after the first load that sets `tool_mode = "prompt"` when native calls fail. `tune trial`
       has the test, but doesn't change the model.
-- [ ] Safetensors models for vLLM, once that engine exists.
+- [ ] vLLM: any safetensors model from Hugging Face, checked before the download (architecture, size, tool parser).
+      Today it runs curated manifests only.
 
 ## Testing on other GPUs
 
@@ -114,7 +114,9 @@ These need the hardware. The recipe is in [engines/TESTING-GPUS.md](engines/TEST
 - [ ] **NVIDIA:** llama.cpp runs on an RTX 4090 (WSL2); replace the estimates with measured `vram_gib` and `decode_tps`, then set `verified = true`.
 - [ ] **AMD:** measurements, and validation under WSL.
 - [ ] **Strata:** a first real run on NVIDIA (WSL2 and Linux). AMD under WSL is blocked, because Strata's HIP engines
-      hang without `/dev/kfd`. Intel needs native Linux.
+      hang without `/dev/kfd`. Intel works under WSL2; native Linux is untested.
+- [ ] **vLLM:** a first real run on NVIDIA and AMD, and on an Arc card under native Linux. Under WSL2 it needs a model of
+      up to about 17 GB to show its real speed on an Arc Pro B60.
 
 ## Shared work (no GPU needed)
 

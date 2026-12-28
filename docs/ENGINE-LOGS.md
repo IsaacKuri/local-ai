@@ -21,7 +21,7 @@ ik-local-ai-cli logs <engine> --since "YYYY-MM-DD HH:MM" -n 500 --json   # conte
 ```
 
 Then follow the [triage steps](#triage-steps). Engine ids: `ik-local-ai-cli --list engines`
-(for example `llama-cpp`, `xe-serve`, `strata`).
+(for example `llama-cpp`, `xe-serve`, `strata`, `vllm`).
 
 ## Where the logs are
 

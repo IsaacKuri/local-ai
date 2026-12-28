@@ -71,6 +71,7 @@ def run(argv: list[str]) -> int:
     p.add_argument("--request-timeout", type=float, default=900,
                    help="seconds per test request (raise it for deep needles: a 1M-token prefill takes many minutes)")
     p.add_argument("--allow-busy-gpu", action="store_true", help="run although another engine holds the GPU")
+    p.add_argument("--force", action="store_true", help="also when the engine is experimental on this GPU")
     p = cliutil.cmd(sub, "trials", "past trials")
     p.add_argument("--engine", default="")
     p.add_argument("--preset", default="")
@@ -136,7 +137,7 @@ def _run(a) -> int:
         say = (lambda s: print(s, file=sys.stderr, flush=True)) if a.json else (lambda s: print(s, flush=True))
         r = run_trial(ctx, a.preset, cliutil.kv(a.set), tests, a.prompt_tokens, a.gen_tokens, a.repeat, a.needle_tokens,
                       a.agent, (pp, ep), a.load_timeout, request_timeout=a.request_timeout,
-                      allow_busy_gpu=a.allow_busy_gpu, note=a.note, say=say)
+                      allow_busy_gpu=a.allow_busy_gpu, note=a.note, say=say, force=a.force)
         cliutil.out(a, r, _row(r) + (f"\n  cause: {r['cause']}" if r.get("cause") else "")
              + (f"\n  load {r['load_s']} s" if r.get("load_s") else "") + f"\n  saved: {r['log'][:-4]}.json")
         return 0 if r["status"] == "ok" else 1

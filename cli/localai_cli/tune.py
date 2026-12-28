@@ -245,7 +245,7 @@ def new_id(p: Preset) -> str:
 def run_trial(ctx: Context, preset_id: str, sets: dict[str, str], tests: list[str], prompt_tokens: int = 4096,
               gen_tokens: int = 256, repeat: int = 2, needle_tokens: int = 0, agent: str = "",
               ports: tuple[int, int] = TEST_PORTS, load_timeout: float = 900, request_timeout: float = 900,
-              allow_busy_gpu: bool = False, note: str = "", say=lambda s: None) -> dict:
+              allow_busy_gpu: bool = False, note: str = "", say=lambda s: None, force: bool = False) -> dict:
     found = ctx.find_preset(preset_id)
     if not found:
         raise TrialError(f"unknown preset '{preset_id}' (see: ik-local-ai-cli --list presets)")
@@ -253,7 +253,7 @@ def run_trial(ctx: Context, preset_id: str, sets: dict[str, str], tests: list[st
     trial_p, overrides = ms.apply_overrides(ctx, eng, base, sets)
     from .headless import preflight
     with contextlib.redirect_stdout(sys.stderr):
-        if err := preflight(ctx, eng, base, force=False):
+        if err := preflight(ctx, eng, base, force=force):
             raise TrialError(err)
     pport, eport = ports
     for port in (pport, eport, eport + 1):
@@ -305,7 +305,7 @@ def run_trial(ctx: Context, preset_id: str, sets: dict[str, str], tests: list[st
         rec["vram_source"] = getattr(sampler, "label", type(sampler).__name__)
         threading.Thread(target=_sample_vram, args=(sampler, stop_s, peak), daemon=True).start()
 
-    cmd = [sys.executable, "-m", "localai_cli", "--headless", "--quiet", "--idle", "off", "--exit-on-crash",
+    cmd = [sys.executable, "-m", "localai_cli", "--headless", *(["--force"] if force else []), "--quiet", "--idle", "off", "--exit-on-crash",
            "--preset", base.id]
     for k, v in overrides.items():
         cmd += ["--set", f"{k}={v}"]

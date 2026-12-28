@@ -110,7 +110,7 @@ def test_queue_in_the_ui(ctx, install, monkeypatch):
 
 
 # ---------------------------------------------------------------- dependencies
-@pytest.mark.parametrize("engine", ["llama-cpp", "strata"])
+@pytest.mark.parametrize("engine", ["llama-cpp", "strata", "vllm"])
 def test_nothing_of_nvidia_is_installed_in_wsl(engine):
     gpu = Gpu(**{"id": "g", "vendor": "nvidia", "arch": "sm_89", "pci": "10de:2684", "name": "RTX 4090", "vram_gib": 24})
     specs = [DepSpec(**{"name": d["id"], **d}) for d in tomllib.loads((REPO / f"engines/{engine}/deps.toml").read_text())["dep"]]

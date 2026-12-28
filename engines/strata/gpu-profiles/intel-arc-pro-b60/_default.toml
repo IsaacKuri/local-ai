@@ -1,0 +1,28 @@
+# engines/strata/gpu-profiles/intel-arc-pro-b60/_default.toml — presets for the Intel Arc Pro B60 (24 GB).
+# Titles are built from data; `name` is what the preset is for (format: engines/README.md).
+# Measured under WSL2 [ref: m-strata-b60-wsl]. The draft layer (--mtp on) is off by default in Strata on Intel cards.
+
+[profile]
+default_preset = "strata-qwen4"
+
+[[preset]]
+id          = "strata-qwen4"
+name        = "Agents"
+model       = "qwen4-35b-a3b-compact"
+description = "One request at a time, with the draft layer on. Code is written at about 100 tok/s, other text at 70-80."
+env         = { STRATA_CONTEXT = "131072", STRATA_PARALLEL = "1", STRATA_ARGS = "--mtp on" }
+vram_gib    = 17.3
+decode_tps  = 71
+prefill_tps = 1140
+uses        = ["agents", "coding", "chat", "vision"]
+
+[[preset]]
+id          = "strata-qwen4-256k"
+name        = "Long context"
+model       = "qwen4-35b-a3b-compact"
+description = "The same with Qwen4's full context."
+env         = { STRATA_CONTEXT = "262144", STRATA_PARALLEL = "1", STRATA_ARGS = "--mtp on" }
+vram_gib    = 17.6
+decode_tps  = 73
+prefill_tps = 1070
+uses        = ["agents", "long-context"]

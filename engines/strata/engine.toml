@@ -34,10 +34,10 @@ waiting         = "llamacpp:requests_deferred"
 context_env     = "STRATA_CONTEXT"
 context_default = 32768
 slots_env       = "STRATA_PARALLEL"
-# Verified through the provider with Strata's mock engine (chat, Responses, Anthropic messages,
-# reasoning; Ollama and LM Studio chats on top). Native tool calls are not: the mock never emits
-# them, so the provider handles tools through the prompt until a real model confirms them.
-features        = ["chat", "responses", "messages", "reasoning"]
+# Verified through the provider: chat, Responses, Anthropic messages and reasoning with Strata's mock engine;
+# tools and JSON with Qwen4 [ref: m-strata-b60-wsl]. A model whose manifest doesn't list "tools" gets them
+# through the prompt.
+features        = ["chat", "responses", "messages", "tools", "json_schema", "json_object", "reasoning"]
 reasoning_efforts = ["off", "low", "high", "xhigh"]
 served_model    = true             # Strata answers only to its own model name (e.g. "qwen3.8-flash-next")
 
@@ -104,9 +104,8 @@ Linux. Not yet tested by this project."""
 vendor = "intel"
 archs  = ["bmg-g21", "bmg-g31", "acm-g10", "acm-g11"]
 status = "experimental"
-notes  = """Native Linux only. Under WSL (tested on an Arc Pro B60, Strata 0.2.33 / engine 0.1.83 sycl)
-install, download and the Intel model pack work, but the engine segfaults right after Level Zero's
-zesInit, before it loads the model."""
+notes  = """Qwen4-35B-A3B runs under WSL2 on an Arc Pro B60 (Strata 0.2.44) [ref: m-strata-b60-wsl]. Other models,
+other Arc cards and native Linux are not tested by this project."""
 
 [[support]]
 vendor = "*"

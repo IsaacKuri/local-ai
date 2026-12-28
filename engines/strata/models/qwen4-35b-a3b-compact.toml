@@ -1,0 +1,35 @@
+# Strata downloads, checks and prepares the files itself (method = "helper": engine.sh download).
+# Sizes: the downloaded files [ref: m-strata-b60-wsl].
+
+[model]
+id          = "qwen4-35b-a3b-compact"
+name        = "Qwen4-35B-A3B · Compact (Strata)"
+family      = "Qwen4-35B-A3B"
+arch        = "qwen4moe"
+params      = "35B-A3B"
+quant       = "Compact"
+format      = "strata"
+publisher   = "strata-engine"
+origin      = "https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata"
+capabilities = ["tools", "reasoning"]
+vision      = ["{models}/strata/models/qwen4-35b-a3b/Qwen4-35B-A3B-Vision.strata"]
+description = """Strata's smallest Qwen4. The lookup table is read from disk through Linux's file cache: the engine itself
+used 3 GiB of RAM, with 12 GiB of cache on top that other programs can take back."""
+size_gib    = 41.6
+min_vram_gib = 20           # not tried on smaller cards
+min_ram_gib  = 24
+method      = "helper"
+paths       = ["{models}/strata/models/qwen4-35b-a3b"]
+
+[env]
+STRATA_FAMILY    = "qwen4-35b-a3b"
+STRATA_MODEL     = "Compact"
+STRATA_MODEL_DIR = "{models}/strata/models/qwen4-35b-a3b"
+
+[fit]
+file_gib         = 14.2
+overhead_gib     = 2.8         # with the draft layer
+host_gib         = 3
+kv_kib_per_token = 2.4         # 17.29 GiB at 128K, 17.59 at 256K
+max_context      = 262144
+uses             = ["agents", "coding", "chat", "reasoning", "vision"]

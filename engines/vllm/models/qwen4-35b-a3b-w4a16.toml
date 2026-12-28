@@ -1,0 +1,45 @@
+# Model manifest (format: engines/README.md).
+
+[model]
+id          = "qwen4-35b-a3b-w4a16"
+name        = "Qwen4-35B-A3B · W4A16"
+family      = "Qwen4-35B-A3B"
+arch        = "qwen4moe"
+params      = "35B-A3B"
+quant       = "W4A16"
+bits        = 4
+format      = "safetensors"
+capabilities = ["tools", "reasoning"]     # it reads images too, but that is not tested here
+features     = ["mtp"]
+description = "Qwen4 in 4 bits, made with Intel's AutoRound. The lookup table stays in RAM."
+size_gib    = 39.4
+min_vram_gib = 24
+min_ram_gib  = 32
+needs_patches = ["wsl-intel-memory"]
+
+[[source]]
+repo    = "ultimaterex/Qwen4-35B-A3B-W4A16-AutoRound"
+dest    = "Qwen4-35B-A3B-W4A16-AutoRound"
+include = ["*"]
+exclude = ["scripts/*", "vllm-patch/*", "launch.sh"]
+# Fixed on purpose: --trust-remote-code runs this repository's Python (Qwen4's tokenizer and chat format, which vLLM
+# doesn't have itself). Read the .py files before moving to another revision.
+revision = "4ffea364993cef666baef2e9255edf9dbc5bb695"
+
+[env]
+MODEL_DIR        = "{models}/Qwen4-35B-A3B-W4A16-AutoRound"
+TOOL_PARSER      = "qwen4"
+REASONING_PARSER = "qwen4"
+KV_TYPE          = "nvfp4"
+VISION           = "0"
+EXTRA_ARGS       = "--trust-remote-code --attention-config.indexer_kv_dtype fp8"
+
+# Measured on an Arc Pro B60, text only [ref: m-vllm-b60-wsl]
+[fit]
+gpu_gib          = 19.13
+file_gib         = 19.13
+host_gib         = 19.6
+kv_kib_per_token = 10.4       # with KV_TYPE nvfp4
+max_context      = 262144
+layers           = 40
+uses             = ["agents", "coding", "chat", "reasoning", "parallel"]

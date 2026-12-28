@@ -1,11 +1,15 @@
 """Side-by-side builds: a failure never touches the active build; rollback is instant."""
+import json
 import os
 import shutil
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from types import SimpleNamespace
 
 import pytest
 
-from localai_cli import builds, sandbox, updates
+from localai_cli import builds, headless, sandbox, tune, updates
 
 
 def versions(eng):
@@ -111,3 +115,43 @@ def test_bwrap_is_expected_in_ci():
     """CI installs bubblewrap: the sandbox test above must not be skipped there unnoticed."""
     if os.environ.get("CI"):
         assert shutil.which("bwrap") and sandbox.can_isolate()
+
+
+def test_load_test_uses_the_name_the_engine_answers_to():
+    class Picky(BaseHTTPRequestHandler):
+        def reply(self, code, data):
+            body = json.dumps(data).encode()
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            self.reply(200, {"data": [{"id": "my-model"}]})
+
+        def do_POST(self):
+            name = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["model"]
+            ok = name == "my-model"
+            self.reply(200 if ok else 404, {"choices": [{"message": {"content": "one two three"}}]} if ok else {"error": "unknown model"})
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), Picky)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        assert builds._ask(srv.server_port, served_model=True) is None
+        assert "404" in builds._ask(srv.server_port)
+    finally:
+        srv.shutdown()
+
+
+def test_a_trial_can_be_forced_on_an_experimental_engine(monkeypatch):
+    seen = []
+    monkeypatch.setattr(headless, "preflight", lambda ctx, eng, p, force: seen.append(force) or "stop here")
+    ctx = SimpleNamespace(find_preset=lambda pid: (None, None, None))
+    monkeypatch.setattr(tune.ms, "apply_overrides", lambda *a: (None, {}))
+    for force in (False, True):
+        with pytest.raises(tune.TrialError, match="stop here"):
+            tune.run_trial(ctx, "p", {}, [], force=force)
+    assert seen == [False, True]

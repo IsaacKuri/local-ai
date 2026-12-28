@@ -85,7 +85,17 @@ Then download and start `strata-inkling` (12 GB) from the UI, or `strata-flash` 
 48 GB of RAM) if the machine has the RAM. Good: `/health` answers, chat works through the
 provider in all three dialects, the dashboard shows tok/s from `/metrics/prometheus`.
 
-## 6. Clean up
+## 6. vLLM (NVIDIA on WSL2 or Linux; AMD on native Linux only)
+
+```bash
+ik-local-ai-cli engine install vllm --yes --force    # downloads several GB, compiles nothing
+engines/vllm/helpers/engine.sh check                 # the GPUs PyTorch sees
+```
+
+No preset exists for these cards yet. Write a manifest for a model that fits ([README](README.md#model-manifests)) with
+`MODEL_DIR`, and `TOOL_PARSER` and `REASONING_PARSER` if vLLM has them for the model, then a preset, and run `tune trial`.
+
+## 7. Clean up
 
 ```bash
 ik-local-ai-cli --headless …   # Ctrl+C stops the engine

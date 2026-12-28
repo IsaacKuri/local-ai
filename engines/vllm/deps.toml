@@ -1,0 +1,38 @@
+# engines/vllm/deps.toml — system dependencies, per GPU vendor/arch/platform (format: engines/README.md).
+# Python, PyTorch and the GPU libraries come with vLLM's own environment; only drivers and basic tools are needed.
+
+[[dep]]
+id        = "python-venv"
+name      = "Python environments, git, g++"
+vendors   = ["*"]
+archs     = ["*"]
+platforms = ["wsl", "linux"]
+sudo      = true
+
+[[dep]]
+id        = "intel-gpu-runtime"
+name      = "Intel GPU compute runtime (Level Zero, OpenCL) + render group"
+vendors   = ["intel"]
+archs     = ["*"]
+platforms = ["wsl", "linux"]
+sudo      = true
+
+[[dep]]
+id        = "nvidia-driver"
+name      = "NVIDIA driver"
+vendors   = ["nvidia"]
+archs     = ["*"]
+platforms = ["wsl", "linux"]
+sudo      = true
+notes     = "CUDA itself comes with PyTorch."
+[dep.not_needed]
+wsl = "it is the Windows driver"
+
+[[dep]]
+id        = "amdgpu-kfd"
+name      = "AMD compute device (/dev/kfd) + render group"
+vendors   = ["amd"]
+archs     = ["*"]
+platforms = ["linux"]
+sudo      = true
+notes     = "ROCm itself comes with vLLM's packages."

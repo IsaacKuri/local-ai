@@ -1,0 +1,16 @@
+# engines/vllm/gpu-profiles/intel-arc-pro-b60/_default.toml — presets for the Intel Arc Pro B60 (24 GB).
+# Titles are built from data; `name` is what the preset is for (format: engines/README.md).
+
+[profile]
+default_preset = "vllm-qwen4"
+
+[[preset]]
+id          = "vllm-qwen4"
+name        = "Native Linux"
+model       = "qwen4-35b-a3b-w4a16"
+description = """Under WSL2 this model answers at 0.6 tok/s, because Windows leaves WSL less of the card than it needs:
+use xe-serve or Strata there. On native Linux it should run at full speed (not tested)."""
+env         = { CTX = "65536", PARALLEL = "2", GPU_UTIL = "0.9", BATCH_TOKENS = "2048" }
+vram_gib    = 21.0       # and 2.6 GiB that Windows moved to RAM
+decode_tps  = 0.6        # under WSL2 [ref: m-vllm-b60-wsl]
+uses        = ["agents", "coding", "chat"]

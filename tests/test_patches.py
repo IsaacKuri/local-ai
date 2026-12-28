@@ -160,4 +160,4 @@ def test_shipped_patches_are_consistent():
         assert set(needs) <= set(specs)
         for f in [f for fs in specs.values() for f in fs]:
             paths = [x[6:] for x in open(os.path.join(d, f)) if x.startswith("+++ b/")]
-            assert paths and all(p.startswith("src/") for p in paths), f
+            assert paths and all(p.startswith(("src/", "vllm/")) for p in paths), f
