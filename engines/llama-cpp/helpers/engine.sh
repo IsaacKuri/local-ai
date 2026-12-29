@@ -138,10 +138,7 @@ load_oneapi() {
   # setvars.sh is not -u safe
   set +u; source "$IK_ONEAPI_DIR/setvars.sh" "${sv[@]}" >/dev/null; set -u
   rm -f "$cfg"
-  # Ubuntu's intel-opencl-icd pulls in libze-intel-gpu-legacy1 (Alchemist /
-  # Gen12 driver). Under WSL the Level Zero loader loads it too and sycl-ls /
-  # llama.cpp segfault. Load only the current driver.
-  export ZE_ENABLE_ALT_DRIVERS="${ZE_ENABLE_ALT_DRIVERS:-libze_intel_gpu.so.1}"
+  ik_intel_driver
 }
 
 # Level Zero index of the selected card (multi-GPU / iGPU safe). WSL names
@@ -151,7 +148,7 @@ detect_device() {
   devs="$(sycl-ls --ignore-device-selectors 2>/dev/null | grep 'level_zero:gpu' || true)"
   for pat in "${GPU_PCI:+\[0x${GPU_PCI#*:}\]}" "${GPU_NAME:+${GPU_NAME//[()]/.}}"; do
     [[ -n "$pat" ]] || continue
-    idx="$(grep -iE -- "$pat" <<<"$devs" | sed -n 's/.*\[level_zero:\([0-9]\+\)\].*/\1/p' | head -1)"
+    idx="$(grep -iE -- "$pat" <<<"$devs" | sed -n 's/.*\[level_zero:\([0-9]\+\)\].*/\1/p' | ik_nth)"
     [[ -n "$idx" ]] && break
   done
   [[ -n "$idx" ]] || warn "selected GPU (${GPU_PCI:-?} ${GPU_NAME:-}) not found by sycl-ls; using device 0"

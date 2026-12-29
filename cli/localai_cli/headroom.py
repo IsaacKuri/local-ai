@@ -5,7 +5,10 @@ The amounts are safeguards (safeguards.py): for all models, one engine or one mo
 VRAM  Before a load the preset's need is compared with what is free now. Too little is a question in the UI,
       a warning for loads that programs request, or a refusal (Enforce the limits). The context is never
       reduced silently. A value you set is also handed to the helper as IK_VRAM_RESERVE_MB, for engines
-      that can keep it free themselves (engine.toml `[headroom] vram = "engine"`).
+      that can keep it free themselves (engine.toml `[headroom] vram = "engine"`). An engine that fills the
+      card (`vram = "share"`) gets IK_VRAM_ROOM_MB, what it may take now.
+      WSL2 can't use the last part of a card (`wsl_reserved_gib` in the card header): what goes past it lands in
+      RAM without an error, many times slower.
 RAM   The engine runs in a memory scope (sandbox.py) of what is available now minus the amount: past it
       the engine is stopped, not the machine. Helpers get it as IK_RAM_LIMIT_MB.
 """
@@ -16,6 +19,7 @@ from .config import mem_gib
 
 VRAM_AUTO_GIB = 1.0
 RAM_AUTO_GIB, RAM_AUTO_SHARE = 6.0, 0.2
+BUSY_DESKTOP_GIB = 4.0           # assumed under WSL2 while the counters haven't told what other programs hold
 MIN_LIMIT_GIB = 2.0               # below this a limit would only break the load
 
 
@@ -45,8 +49,22 @@ def ram_limit(value: float | None, avail: float | None = None, total: float | No
     return max(MIN_LIMIT_GIB, avail - keep) if keep and avail else 0.0
 
 
-def engine_env(v: Values, limit_gib: float) -> dict[str, str]:
+def vram_room(ctx, preset, v: Values, vram_used: float | None) -> float:
+    """GiB an engine that fills the card may take now; 0 = unknown. The amount to keep free gives way when the preset
+    itself needs it: a load that is too small for its context would fail."""
+    reserved = ctx.wsl_reserved_gib
+    if vram_used is None:
+        if not reserved:
+            return 0
+        vram_used = BUSY_DESKTOP_GIB
+    most = ctx.vram_gib - reserved - vram_used
+    return max(0.0, most - v.vram, min(vram_need(ctx, preset), most))
+
+
+def engine_env(v: Values, limit_gib: float, room_gib: float = 0) -> dict[str, str]:
     env = {}
+    if room_gib:
+        env["IK_VRAM_ROOM_MB"] = str(int(room_gib * 1024))
     if v.vram_gib is not None:
         env["IK_VRAM_RESERVE_MB"] = str(int(v.vram_gib * 1024))
     if limit_gib:
@@ -86,6 +104,11 @@ def check(ctx, preset, v: Values, vram_used: float | None, avail: float | None =
             now = f"{free:.1f} GiB is free" if vram_used is not None else f"the card has {card:.0f} GiB"
             text = f"{preset.name} needs ~{need:.1f} GiB VRAM and {v.vram:g} GiB should stay free, but {now}"
             return Advice(text, _context_for(eng, preset, f, free - v.vram) if f.vram_gib else 0)
+        usable = free - ctx.wsl_reserved_gib
+        if preset.vram_gib > usable + 0.05:            # measured only: an estimate shouldn't stop a model that runs
+            return Advice(f"{preset.name} needs ~{need:.1f} GiB VRAM, but WSL2 can use only {usable:.1f} GiB of the card now: "
+                          "the rest would go to RAM, which makes it many times slower",
+                          _context_for(eng, preset, f, usable) if f.vram_gib else 0)
     keep = ram_reserve(v.ram_gib, total)
     if keep and avail and f.host_gib + keep > avail:
         needs = f"{preset.name} needs ~{f.host_gib:.1f} GiB host RAM and " if f.host_gib else ""

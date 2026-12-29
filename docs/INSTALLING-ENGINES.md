@@ -124,18 +124,18 @@ The app takes care of the first five. They matter if you run an engine by hand.
 
 - **Crash right at the start.** Ubuntu's package also installs the driver for older cards, and it crashes under WSL2.
   Every engine here is started with `ZE_ENABLE_ALT_DRIVERS=libze_intel_gpu.so.1`, which skips it.
-- **Large models in xe-serve.** WSL2 refuses GPU memory blocks of 4 GiB and more. The patch *Large GPU memory blocks on
-  WSL2* is applied while building. Leave it on; some models need it.
+- **Large models in xe-serve.** WSL2 refuses GPU memory blocks of 4 GiB and more, and large copies from RAM. Two patches,
+  *Large GPU memory blocks* and *Copying from RAM to the GPU*, are applied while building. Leave them on; some models need them.
 - **Strata can't find the card.** WSL2 doesn't list Intel cards where Strata looks. The app shows Strata a description of
   your card, with `bubblewrap`. That is why it is a dependency here.
 - **vLLM stops at the start.** WSL2 doesn't report free GPU memory, and can't share a large table between RAM and the
-  card. The patch *Memory handling for Intel cards on WSL2* solves both.
+  card. The patches *Free GPU memory* and *Large lookup tables in RAM* solve this.
 - **vLLM's first start is slower.** PyTorch's ready-made GPU code gives wrong results under WSL2, so the app has your driver
   compile it again. The driver keeps the result, so this happens once per vLLM version. By hand: `NEOReadDebugKeys=1
   RebuildPrecompiledKernels=1`. Without it, Gemma-4 26B wrote nonsense [ref: m-vllm-b60-wsl].
-- **vLLM is very slow.** WSL2 only got 18.3 GiB of a 24 GB Arc Pro B60. What doesn't fit goes to normal RAM, without an
-  error: Qwen4 fell to 0.6 tokens per second. Choose a model about 7 GB smaller than the card, and keep `GPU_UTIL` at 0.74 or
-  less.
+- **vLLM is very slow.** The model doesn't fit: a 24 GB Arc Pro B60 gives WSL2 22.3 GiB minus what Windows programs use, and
+  the rest goes to normal RAM without an error. Choose a model about 7 GB smaller than the card. If only long prompts are
+  slow, install vLLM again with the patch *Context memory in pieces* on [ref: m-wsl-vram-limit].
 - **No Vulkan.** There is no Intel Vulkan driver in WSL2. llama.cpp uses SYCL there.
 
 ## NVIDIA

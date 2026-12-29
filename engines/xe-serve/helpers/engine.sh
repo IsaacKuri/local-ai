@@ -104,22 +104,15 @@ EXTRA_ARGS="${EXTRA_ARGS:-}"       # anything else, passed through verbatim
 # KV/weight buffers outgrow 1 GiB at long contexts (Qwen3.8-27B at 100K: one 2.37 GiB buffer).
 # Empty = driver default; native Linux reports the real limit.
 MAX_ALLOC_MB="${MAX_ALLOC_MB-$(if is_wsl; then echo 3584; fi)}"
-if [[ -n "$MAX_ALLOC_MB" ]]; then
-  export NEOReadDebugKeys=1 OverrideMaxMemAllocSizeMb="$MAX_ALLOC_MB"
-fi
+ik_intel_debug_key OverrideMaxMemAllocSizeMb "$MAX_ALLOC_MB"
 # WSL2: Windows can refuse the driver's address reservations (dmesg: dxgkio_reserve_gpu_va -75), seen on a PC with an
 # Arc Pro B60 and an integrated GPU. EXL3 models then lost the device after a few words. Intel's workaround, a debug
 # key, reserves in bigger pieces [ref: neo-1032]. Empty = driver default.
 WDDM_CHUNK_MB="${WDDM_CHUNK_MB-$(if is_wsl; then echo 4096; fi)}"
-if [[ -n "$WDDM_CHUNK_MB" ]]; then
-  export NEOReadDebugKeys=1 ForceWddmHugeChunkSizeMB="$WDDM_CHUNK_MB"
-fi
+ik_intel_debug_key ForceWddmHugeChunkSizeMB "$WDDM_CHUNK_MB"
+ik_intel_driver
 
 # ----------------------------------------------------------------- helpers --
-# WSL: Ubuntu's intel-opencl-icd also installs the legacy (Alchemist) Level
-# Zero driver, which crashes the loader under WSL. Load only the current driver.
-export ZE_ENABLE_ALT_DRIVERS="${ZE_ENABLE_ALT_DRIVERS:-libze_intel_gpu.so.1}"
-
 # model_type from config.json: qwen4_moe, gemma4, inkling2_loop, ...
 model_type() {
   python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("model_type",""))' \
@@ -133,7 +126,7 @@ device_index() {
   [[ -n "$DEVICE" ]] && { echo "$DEVICE"; return; }
   [[ -n "$GPU_PCI" ]] || return 0
   "$(find_bin)" --list-devices 2>/dev/null \
-    | sed -n "s/^ *\[\([0-9]\+\)\].*pci=0x${GPU_PCI#*:}\b.*/\1/Ip" | head -1
+    | sed -n "s/^ *\[\([0-9]\+\)\].*pci=0x${GPU_PCI#*:}\b.*/\1/Ip" | ik_nth
 }
 
 find_bin() {
@@ -293,7 +286,7 @@ convert_model() {
   local -a a=("$CONVERT_FROM" "$MODEL_DIR" --texts "$CONVERT_TOOLS/texts" --bits "$CONVERT_BITS")
   [[ -n "$CONVERT_LORA" ]] && a+=(--lora "$CONVERT_LORA")
   [[ -n "$CONVERT_STRENGTH_FROM" ]] && a+=(--strength-from "$CONVERT_STRENGTH_FROM")
-  GPU_PCI="$GPU_PCI" PYTHONWARNINGS=ignore PYOPENCL_NO_CACHE=1 "$CONVERT_TOOLS/venv/bin/python" "$SCRIPT_DIR/exl3.py" "${a[@]}" \
+  GPU_PCI="$GPU_PCI" GPU_NTH="${GPU_NTH:-$(ik_gpu nth)}" PYTHONWARNINGS=ignore PYOPENCL_NO_CACHE=1 "$CONVERT_TOOLS/venv/bin/python" "$SCRIPT_DIR/exl3.py" "${a[@]}" \
     || die "the conversion to EXL3 failed"
 }
 

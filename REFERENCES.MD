@@ -561,9 +561,28 @@ Qwen4-35B-A3B Compact on Strata 0.2.44 (engine q4_lite 0.1.94, SYCL), one Arc Pr
 - Recall right at 96K and 215K tokens. Tool call, JSON schema, arithmetic and an image right.
 - Three requests at once were served one after another: 69 tok/s in total.
 
+### m-wsl-vram-limit
+How much of an Arc Pro B60 (24 GB) a program in WSL2 can use, PyTorch 2.15 (XPU), Windows driver 32.0.101.8976 — 2026-12-28
+- Method: a program fills the card in steps and times a read of each block (on the card 380-393 GiB/s, in RAM 24). Windows'
+  counters are read at the same time. Three runs, blocks of 0.5 GiB.
+- The first block landed in RAM when the whole card had 22.3 GiB in use. Windows programs held 2.0 GiB: 20.0 GiB fit, 20.5 did not
+  (two runs). With a Direct3D program holding 3 GiB more: 17.0 fit, 17.5 did not, as predicted from the first run.
+- Windows itself reports 23.81 GiB for the card and a budget of 23.06 for one program. The sum over processes doesn't help: 4.6 GiB
+  for `dwm` alone while the card had 2.0 in use.
+- Block size, with 15 GiB held: 4 GiB in blocks of 0.25 GiB all on the card; in blocks of 1 GiB a quarter in RAM; of 2 GiB half; one
+  block of 3 GiB completely in RAM; one of 2.5 GiB on the card.
+- vLLM 0.36.0 with Gemma-4 26B W4A16 makes one block for all context. At 76 % of the card (3.34 GiB of context) and at 80 % (4.28) it went
+  to RAM, with 17.8-18.1 GiB in use on the card. Skipping vLLM's own memory test (`--kv-cache-memory-bytes`) changed nothing.
+- With `wsl-cache-pieces` (5 blocks, the largest 0.85 GiB) at 80 %: nothing in RAM, 125,140 tokens of context, a 44.8K-token prompt
+  read in 14.1 s, then 57.4 tok/s. Before: 78 s and 7.8 tok/s at 76 %.
+- vLLM uses about 1.5 GiB more than its share (`--gpu-memory-utilization`): 20.2 GiB at 80 % of the 23.33 it sees.
+- The shipped profile, sized by the app with 0.5 GiB kept free: 78 %, 114,777 tokens, 57-59 tok/s after prompts of 35-45K tokens,
+  72 after a short one; a code hidden in the prompt was found.
+- Not tested: a card without displays, other cards, NVIDIA and AMD.
+
 ### m-vllm-b60-wsl
 Qwen4-35B-A3B W4A16 (AutoRound) on vLLM 0.36.0 (XPU, PyTorch 2.15), one Arc Pro B60, WSL2 — 2026-12-27
-- Needs `ZE_ENABLE_ALT_DRIVERS=libze_intel_gpu.so.1` (else PyTorch crashes) and two changes in `wsl-intel-memory.patch`:
+- Needs `ZE_ENABLE_ALT_DRIVERS=libze_intel_gpu.so.1` (else PyTorch crashes) and two changes in patches (`wsl-free-memory`, `wsl-host-table`):
   the driver can't report free memory, and refuses to share the 19.6 GiB lookup table with the card.
 - Answers are right (facts, arithmetic, Spanish, reasoning, tool call, JSON schema), at 0.6 tok/s. The model takes
   19.13 GiB, 1.02 GiB held 103,158 tokens of context.
@@ -571,7 +590,7 @@ Qwen4-35B-A3B W4A16 (AutoRound) on vLLM 0.36.0 (XPU, PyTorch 2.15), one Arc Pro 
   past that were read at 24 GiB/s, the others at 385, and one attention step of Qwen4 took 57 ms instead of 0.1. Turning
   off the growing KV cache, eager mode, graph mode, synchronous scheduling, bigger driver address chunks: no change. With
   the older Level Zero adapter (`SYCL_UR_USE_LEVEL_ZERO_V2=0`) vLLM didn't start. The Windows desktop held about 4 GiB
-  of reservations at the time; whether the limit moves with that is not tested.
+  of reservations at the time. The 18.3 GiB is not a fixed limit, see [ref: m-wsl-vram-limit].
 - The same model cut to 30 of 40 layers with random weights (14.9 GiB): 256 tokens in 3.7 s, a 6.4K prompt in 2.1-2.3 s.
 - Two smaller models with random weights, text only, 76-77% of the card: Gemma-4 26B-A4B W4A16 (AMD) took 13.96 GiB, left
   72,972 tokens of context, 77 tok/s, a 5.4K prompt at 2,434 tok/s. Gemma-4 12B QAT W4A16 (Google): 8.1 GiB, 144,843

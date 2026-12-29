@@ -210,25 +210,30 @@ class NvidiaSmiSampler(_Sampler):
     (works on native Linux and under WSL, where nvidia-smi is in /usr/lib/wsl/lib)."""
     label = "nvidia-smi"
 
-    def __init__(self, pci: str = "") -> None:
+    def __init__(self, pci: str = "", nth: int = 0) -> None:
         super().__init__()
+        self._nth, self._same = nth, []           # the indexes of the cards of this model, in nvidia-smi's order
         self._want = f"0x{pci.split(':')[-1].lower()}10de" if ":" in pci else ""
         self._smi = shutil.which("nvidia-smi") or ("/usr/lib/wsl/lib/nvidia-smi"
                                                      if Path("/usr/lib/wsl/lib/nvidia-smi").exists() else "")
         self.available = bool(self._smi)
-        self.argv = [self._smi, "--query-gpu=pci.device_id,memory.used,utilization.gpu", "--format=csv,noheader,nounits",
+        self.argv = [self._smi, "--query-gpu=index,pci.device_id,memory.used,utilization.gpu", "--format=csv,noheader,nounits",
                      "-lms", "1000"]
 
     def parse(self, line: str) -> None:
         parts = [p.strip() for p in line.split(",")]
-        if len(parts) < 3 or (self._want and parts[0].lower() != self._want):
+        if len(parts) < 4 or (self._want and parts[1].lower() != self._want):
+            return
+        if parts[0] not in self._same:
+            self._same.append(parts[0])
+        if self._same.index(parts[0]) != self._nth:
             return
         try:
-            self.vram_bytes = float(parts[1]) * 2**20
+            self.vram_bytes = float(parts[2]) * 2**20
         except ValueError:
             return
         try:
-            self.util = float(parts[2])
+            self.util = float(parts[3])
         except ValueError:                  # [N/A]: some cards report only the memory
             self.util = None
         self.updated = time.time()
@@ -238,18 +243,18 @@ class AmdSysfsSampler(_Sampler):
     """VRAM in use and GPU % of the selected AMD card from amdgpu's sysfs files (native Linux)."""
     label = "amdgpu sysfs"
 
-    def __init__(self, pci: str = "", root: str = "/sys/bus/pci/devices") -> None:
+    def __init__(self, pci: str = "", nth: int = 0, root: str = "/sys/bus/pci/devices") -> None:
         super().__init__()
-        self._dev: Path | None = None
+        same = []
         want = pci.split(":")[-1].lower() if ":" in pci else ""
         for d in sorted(Path(root).glob("*")) if Path(root).is_dir() else []:
             try:
                 if (d / "vendor").read_text().strip() == "0x1002" and (d / "mem_info_vram_used").exists() \
                         and (not want or (d / "device").read_text().strip() == f"0x{want}"):
-                    self._dev = d
-                    break
+                    same.append(d)
             except OSError:
                 continue
+        self._dev: Path | None = same[nth if nth < len(same) else 0] if same else None
         self.available = self._dev is not None
 
     def sample(self) -> None:
@@ -271,13 +276,13 @@ class AmdSysfsSampler(_Sampler):
 def gpu_sampler(gpu=None):
     """The best live source for the selected GPU: nvidia-smi (NVIDIA), amdgpu sysfs (AMD, native
     Linux), else Windows' GPU counters (WSL, any vendor)."""
-    vendor, pci = (gpu.vendor, gpu.pci) if gpu else ("", "")
+    vendor, pci, nth = (gpu.vendor, gpu.pci, gpu.nth) if gpu else ("", "", 0)
     if vendor == "nvidia":
-        s = NvidiaSmiSampler(pci)
+        s = NvidiaSmiSampler(pci, nth)
         if s.available:
             return s
     if vendor == "amd" and not is_wsl():
-        s = AmdSysfsSampler(pci)
+        s = AmdSysfsSampler(pci, nth)
         if s.available:
             return s
     return WindowsGpuSampler(pci)

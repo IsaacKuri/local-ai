@@ -29,7 +29,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from . import models as mdl
-from . import patches, sandbox
+from . import headroom, patches, sandbox
 from .diskspace import free_bytes
 from .config import CONFIG_FILE, DATA_DIR, GPUS_FILE, REPO_ROOT, Context, Engine, Preset, helper_argv, platform_label
 from .health import NoiseDetector, reply_texts
@@ -156,6 +156,8 @@ def load_test(ctx: Context, eng: Engine, src: Path, job: Job, ram_limit_gib: flo
         return None
     port = _free_port()
     env = {**ctx.env_for(eng, p), "ENGINE_SRC": str(src), "PORT": str(port)}
+    if eng.headroom_vram == "share":
+        env.update(headroom.engine_env(headroom.Values(), 0, headroom.vram_room(ctx, p, headroom.Values(), None)))
     if eng.context_env:
         env[eng.context_env] = str(TEST_CONTEXT)
     if eng.slots_env:
@@ -211,7 +213,7 @@ def _install_apart(ctx: Context, eng: Engine, ref: str, job: Job, test: bool) ->
 
 
 def _install(ctx: Context, eng: Engine, ref: str, job: Job, test: bool) -> str | None:
-    from . import headroom, safeguards, updates
+    from . import safeguards, updates
     from .idle import Settings
     old = eng.src_dir(ctx.cfg)
     before = updates.installed_version(ctx, eng) or ""
@@ -323,6 +325,20 @@ def rollback(ctx: Context, eng: Engine, log=lambda s: None) -> str | None:
             return None
     except BlockingIOError:
         return f"an install of {eng.name} is running"
+
+
+def follow_gpu(ctx: Context) -> tuple[list[str], list[str]]:
+    """After another GPU was selected: switch back to the kept build that was made for it. Returns the names of the
+    engines that switched and of those that must be installed again."""
+    from . import updates
+    switched, install = [], []
+    for eng in ctx.engines.values():
+        if eng.scaffold or not updates.built_for_other_gpu(ctx, eng):
+            continue
+        old = updates.load_state(eng).previous_state
+        kept = eng.isolated and (old.get("gpu_vendor"), old.get("gpu_arch")) == (ctx.gpu.vendor, ctx.gpu.arch)
+        (switched if kept and not rollback(ctx, eng) else install).append(eng.name)
+    return switched, install
 
 
 def uninstall(ctx: Context, eng: Engine, job: Job) -> int:

@@ -1,5 +1,5 @@
 diff --git a/src/l0_runtime.cpp b/src/l0_runtime.cpp
-index 7b28dcc..df5b434 100644
+index 145da3e..36afbe1 100644
 --- a/src/l0_runtime.cpp
 +++ b/src/l0_runtime.cpp
 @@ -1,6 +1,7 @@
@@ -9,24 +9,8 @@ index 7b28dcc..df5b434 100644
 +#include <unistd.h>
  #include <algorithm>
  #include "l0_runtime.hpp"
- #include "env_num.hpp"
-@@ -390,6 +391,10 @@ L0Runtime::~L0Runtime() {
-         vmem_slab_chunks_ = 1;
-     }
-     for (const auto& ip : imported_host_allocs_) {
-+        if (std::find(imported_as_usm_.begin(), imported_as_usm_.end(), ip.first) != imported_as_usm_.end()) {
-+            if (record(zeMemFree(context_, ip.first)) == ZE_RESULT_SUCCESS) HostPinBudget::process().release(ip.second);
-+            continue;
-+        }
-         bool released = true;
-         if (zex_release_ext_ptr_ && driver_) {
-             ze_result_t r = zex_release_ext_ptr_(driver_, ip.first);
-@@ -405,12 +410,17 @@ L0Runtime::~L0Runtime() {
-         }
-     }
-     imported_host_allocs_.clear();
-+    imported_as_usm_.clear();
-     for (const auto& hp : host_allocs_) {
+ #include "l0_module_path.hpp"
+@@ -491,8 +492,12 @@ L0Runtime::~L0Runtime() {
          if (record(zeMemFree(context_, hp.first)) == ZE_RESULT_SUCCESS) HostPinBudget::process().release(hp.second);
      }
      host_allocs_.clear();
@@ -40,7 +24,7 @@ index 7b28dcc..df5b434 100644
      if (owns_context_ && context_) record(zeContextDestroy(context_));
      if (teardown_confirmed_) *teardown_confirmed_ = ok;
  }
-@@ -653,10 +663,60 @@ inline uint64_t pin_current_available(uint64_t bytes) {
+@@ -769,10 +774,60 @@ inline uint64_t pin_current_available(uint64_t bytes) {
  }
  } // namespace
  
@@ -102,7 +86,7 @@ index 7b28dcc..df5b434 100644
          char buf[256];
          std::snprintf(buf, sizeof(buf),
                        "Single GPU allocation %.2f GiB exceeds device maxMemAllocSize (%.2f GiB) on %s. Reduce --max-seq.",
-@@ -671,11 +731,18 @@ void* L0Runtime::alloc_device_impl(size_t bytes, size_t align, bool uncompressed
+@@ -787,11 +842,18 @@ void* L0Runtime::alloc_device_impl(size_t bytes, size_t align, bool uncompressed
      ddesc.flags = 0;
      ddesc.ordinal = 0;
      void* ptr = nullptr;
@@ -123,7 +107,7 @@ index 7b28dcc..df5b434 100644
          throw;
      }
      alloc_device_bytes_ += bytes;
-@@ -691,7 +758,13 @@ void L0Runtime::free_device(void* ptr, size_t bytes) {
+@@ -807,7 +869,13 @@ void L0Runtime::free_device(void* ptr, size_t bytes) {
      sync(); // nothing queued may still read the allocation
      if (copy_cl_) sync_bcs();
      if (queue_) sync_queue();
@@ -138,49 +122,11 @@ index 7b28dcc..df5b434 100644
      kernel_dispatch_cache_.clear(); // prevent stale pointer-bit reuse across zeMemAlloc/zeMemFree
      device_allocs_.erase(it);
      alloc_device_bytes_ = alloc_device_bytes_ >= alloc_bytes ? alloc_device_bytes_ - alloc_bytes : 0;
-@@ -768,6 +841,21 @@ void* L0Runtime::alloc_imported_host(size_t bytes) {
-     HostPinReservation pin(alloc_bytes);
-     imported_host_allocs_.reserve(imported_host_allocs_.size() + 1);
-     void* ptr = nullptr;
-+    // WSL2 (/dev/dxg) refuses to import more than about 16 MiB at once (0x70000002), and a later import can then report
-+    // success although every copy from that memory fails. Memory the driver allocates itself has neither problem, and
-+    // under WSL2 it is ordinary pages that O_DIRECT and io_uring read into.
-+    static const bool wsl = ::access("/dev/dxg", F_OK) == 0;
-+    if (wsl && alloc_bytes > (16u << 20)) {
-+        ze_host_mem_alloc_desc_t hdesc{}; hdesc.stype = ZE_STRUCTURE_TYPE_HOST_MEM_ALLOC_DESC;
-+        imported_as_usm_.reserve(imported_as_usm_.size() + 1);
-+        if (zeMemAllocHost(context_, &hdesc, alloc_bytes, 4096, &ptr) != ZE_RESULT_SUCCESS || ptr == nullptr) return nullptr;
-+        imported_as_usm_.push_back(ptr);                     // both lists have room: nothing throws here
-+        imported_host_allocs_.push_back({ptr, alloc_bytes});
-+        std::fprintf(stderr, "[L0] WSL2: %.0f MiB of staging memory allocated by the driver instead of imported\n",
-+                     alloc_bytes / 1048576.0);
-+        pin.disarm();
-+        return ptr;
-+    }
-     if (::posix_memalign(&ptr, 4096, alloc_bytes) != 0 || ptr == nullptr) return nullptr;
-     uint8_t* p = static_cast<uint8_t*>(ptr);
-     for (size_t off = 0; off < alloc_bytes; off += 4096) p[off] = 0;
-@@ -794,10 +882,13 @@ void L0Runtime::free_imported_host(void* ptr, size_t bytes) {
-     sync();
-     if (copy_cl_) sync_bcs();
-     if (queue_) sync_queue();
--    ze_check(zex_release_ext_ptr_(driver_, ptr), "zexDriverReleaseImportedPointer");
-+    const auto usm = std::find(imported_as_usm_.begin(), imported_as_usm_.end(), ptr);
-+    if (usm != imported_as_usm_.end()) ze_check(zeMemFree(context_, ptr), "zeMemFree(staging)");
-+    else ze_check(zex_release_ext_ptr_(driver_, ptr), "zexDriverReleaseImportedPointer");
-     kernel_dispatch_cache_.clear(); // prevent stale pointer-bit reuse across imported-host release
-     imported_host_allocs_.erase(it);
--    std::free(ptr);
-+    if (usm != imported_as_usm_.end()) imported_as_usm_.erase(usm);
-+    else std::free(ptr);
-     HostPinBudget::process().release(alloc_bytes);
- }
- 
 diff --git a/src/l0_runtime.hpp b/src/l0_runtime.hpp
-index 9ad6187..7eb9577 100644
+index 5d21d80..99ca0ad 100644
 --- a/src/l0_runtime.hpp
 +++ b/src/l0_runtime.hpp
-@@ -132,11 +132,15 @@ public:
+@@ -134,6 +134,9 @@ public:
      size_t spilling_kernel_count_ = 0;
      bool allow_kernel_spills_ = false;
      std::unordered_map<void*, size_t> device_allocs_;
@@ -190,18 +136,12 @@ index 9ad6187..7eb9577 100644
      std::unordered_map<void*, size_t> host_allocs_;
      ZexImportExtPtrFn  zex_import_ext_ptr_  = nullptr;
      ZexReleaseExtPtrFn zex_release_ext_ptr_ = nullptr;
-     bool               zex_import_probed_   = false;
-     std::vector<std::pair<void*, size_t>> imported_host_allocs_;
-+    std::vector<void*> imported_as_usm_;   // the ones that are zeMemAllocHost memory (see alloc_imported_host)
- 
-     // Hardware-MMU Unified Paged KV pool (Level-Zero virtual memory, 2 MiB chunks, strict 1-to-1 ownership).
-     // Each VirtualRange owns a fixed GPU virtual address [va_base, va_base + reserved_bytes) so recorded
-@@ -512,6 +516,8 @@ private:
+@@ -521,6 +524,8 @@ private:
      void register_kernel_props(ze_kernel_handle_t k, const std::string& name, bool optional_kernel);
      void validate_kernel_dispatch(ze_kernel_handle_t k) const;
      void* alloc_device_impl(size_t bytes, size_t align, bool uncompressed);
 +    void* alloc_device_mapped(size_t bytes);
 +    ze_result_t free_device_mapped(void* va, MappedAlloc& m);
      void* alloc_host_impl(size_t bytes, size_t align, uint32_t flags);
+     template <class Poll, class Wait> ze_result_t host_wait(Poll&& poll, Wait&& wait); // poll() / wait(timeout_ns)
      template <class Wait> ze_result_t host_wait(Wait&& wait); // wait(timeout_ns) -> ze_result_t
-     void drain_before_imm_append() {

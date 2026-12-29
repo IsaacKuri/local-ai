@@ -15,6 +15,8 @@ pci_ids       = ["8086:e20b"]        # vendor:device, lower-case hex; exact matc
 vram_gib      = 12
 bandwidth_gbs = 456
 verified      = false                # true only after presets were measured on the card
+# wsl_reserved_gib = 1.7              # part of vram_gib that WSL2 can't use even when the card is empty; leave it out
+#                                     # until it is measured (docs/WSL2.md)
 
 # Optional: environment every engine gets on this card (driver quirks only;
 # engine tuning belongs in presets).

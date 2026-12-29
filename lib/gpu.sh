@@ -9,16 +9,9 @@
 GPU_DB_DIR="${GPU_DB_DIR:-$REPO_ROOT/gpu-db}"
 
 # gpu_detect -> lines "vendor_id<TAB>device_id<TAB>name<TAB>source"  (ids lower-case hex, no 0x)
-_powershell() {
-  command -v powershell.exe 2>/dev/null && return
-  # appendWindowsPath=false (wsl.conf) hides Windows tools from PATH
-  local p=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
-  [[ -x "$p" ]] && echo "$p"
-}
-
 gpu_detect() {
   local line ven dev name ps
-  ps="$(_powershell || true)"
+  ps="$(ik_powershell || true)"
   if is_wsl && [[ -n "$ps" ]]; then
     # WSL has no PCI tree for the GPU; ask Windows.
     "$ps" -NoProfile -NonInteractive -Command \
@@ -49,7 +42,7 @@ _vendor_name() { case "$1" in 8086) echo intel ;; 10de) echo nvidia ;; 1002) ech
 #   AMD:    sysfs mem_info_vram_total (native Linux, amdgpu)
 gpu_vram_detect() {
   local ven="$1" dev="$2" ps bytes="" line d
-  ps="$(_powershell || true)"
+  ps="$(ik_powershell || true)"
   if is_wsl && [[ -n "$ps" ]]; then
     bytes="$("$ps" -NoProfile -NonInteractive -Command \
       "Get-ItemProperty -Path 'HKLM:\\SYSTEM\\ControlSet001\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0*' -ErrorAction SilentlyContinue | ForEach-Object { \$_.MatchingDeviceId + '|' + \$_.'HardwareInformation.qwMemorySize' }" 2>/dev/null \
@@ -95,13 +88,17 @@ gpu_resolve() {
   [[ "$G_ARCH" == unknown ]] && case "$G_VENDOR" in
     nvidia)
       if command -v nvidia-smi >/dev/null; then
-        IFS=', ' read -r cc mem < <(nvidia-smi --query-gpu=compute_cap,memory.total --format=csv,noheader,nounits 2>/dev/null | head -1) || true
+        # this card's line: a PC can have several
+        IFS=', ' read -r _ cc mem < <(nvidia-smi --query-gpu=pci.device_id,compute_cap,memory.total --format=csv,noheader,nounits 2>/dev/null \
+          | grep -i "^0x${dev}${ven}" | sed -n 1p) || true
         [[ -n "$cc" ]] && G_ARCH="sm_${cc/./}"
         [[ -n "$mem" ]] && G_VRAM=$(( mem / 1024 ))
       fi ;;
     amd)
       if command -v rocminfo >/dev/null; then
-        G_ARCH="$(rocminfo 2>/dev/null | grep -oE 'gfx[0-9a-f]+' | grep -v gfx000 | head -1 || true)"; G_ARCH="${G_ARCH:-unknown}"
+        # this card's agent: its name comes before its chip id, e.g. 29772(0x744c)
+        G_ARCH="$(rocminfo 2>/dev/null | awk -v d="(0x${dev})" '/^ *Name: +gfx/ { n = $2 } /Chip ID:/ && index(tolower($0), d) && n && !f { print n; f = 1 }' || true)"
+        G_ARCH="${G_ARCH:-unknown}"
       fi ;;
   esac
   [[ "$G_ARCH" != unknown && "$G_FAMILY" != unknown ]] && { [[ "$G_VRAM" == 0 ]] && G_VRAM="$(gpu_vram_detect "$ven" "$dev")" && G_VRAM="${G_VRAM:-0}"; return 0; }
@@ -118,7 +115,7 @@ gpu_archs() { awk -F'\t' -v v="$1" '!/^#/ && $1==v {print $2 "\t" $4}' "$GPU_DB_
 _toml_str() { local s="${1//\\/\\\\}"; printf '"%s"' "${s//\"/\\\"}"; }
 
 # gpu_write_registry <selected-id>  using the arrays REG_ID REG_VENDOR REG_PCI REG_NAME
-#   REG_ARCH REG_FAMILY REG_KIND REG_VRAM REG_PROFILE REG_DETECTED (same index = same GPU)
+#   REG_NTH REG_ARCH REG_FAMILY REG_KIND REG_VRAM REG_PROFILE REG_DETECTED (same index = same GPU)
 gpu_write_registry() {
   local sel="$1" i tmp
   mkdir -p "$IK_CONFIG_DIR"
@@ -134,6 +131,7 @@ gpu_write_registry() {
       echo "id       = $(_toml_str "${REG_ID[i]}")"
       echo "vendor   = $(_toml_str "${REG_VENDOR[i]}")"
       echo "pci      = $(_toml_str "${REG_PCI[i]}")"
+      (( ${REG_NTH[i]:-0} )) && echo "nth      = ${REG_NTH[i]}      # which of the cards with this PCI id"
       echo "name     = $(_toml_str "${REG_NAME[i]}")"
       echo "arch     = $(_toml_str "${REG_ARCH[i]}")"
       echo "family   = $(_toml_str "${REG_FAMILY[i]}")"

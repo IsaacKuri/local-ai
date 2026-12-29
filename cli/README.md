@@ -602,9 +602,11 @@ The activity log is `~/.local/share/ik-local-ai/activity.log`. Its columns are t
 
 ## Known issues
 
-- **vLLM on Intel cards under WSL2 is very slow with large models.** Windows gives WSL only part of the card: 18.3 of 24 GiB
-  on an Arc Pro B60. Gemma-4 26B fits and writes 60 tokens per second; Qwen4 doesn't, and writes 0.6. Use xe-serve or
-  Strata for Qwen4 [ref: m-vllm-b60-wsl].
+- **vLLM on Intel cards under WSL2 is very slow with models that don't fit.** An Arc Pro B60 (24 GB) gives WSL 22.3 GiB minus
+  what Windows programs use. Gemma-4 26B fits and writes 57-60 tokens per second; Qwen4 doesn't, and writes 0.6. Use xe-serve
+  or Strata for Qwen4 [ref: m-wsl-vram-limit].
+- **One graphics card at a time.** A PC can have several, also of different brands, but models are not split over them
+  ([details](../docs/WSL2.md#several-graphics-cards)).
 
 ## Versions of the CLI
 

@@ -43,15 +43,33 @@ disk_gib = 16                     # 11 GB installed for Intel, plus the download
 
 # Changes to the installed Python files (engines/README.md, "Patches")
 [[patch]]
-id        = "wsl-intel-memory"
-name      = "Memory handling for Intel cards on WSL2"
-files     = ["patches/wsl-intel-memory.patch"]
+id        = "wsl-free-memory"
+replaces  = ["wsl-intel-memory"]
+name      = "Free GPU memory on WSL2"
+files     = ["patches/wsl-free-memory.patch"]
 platforms = ["wsl"]
 vendors   = ["intel"]
-notes     = "WSL2 doesn't report how much memory of an Intel card is free, and can't share a large lookup table (Qwen4) between RAM and the card. vLLM stops at start without this. [ref: m-vllm-b60-wsl]"
+notes     = "WSL2 doesn't report how much memory of an Intel card is free, and vLLM stops at start. [ref: m-vllm-b60-wsl]"
+
+[[patch]]
+id        = "wsl-host-table"
+replaces  = ["wsl-intel-memory"]
+name      = "Large lookup tables in RAM on WSL2"
+files     = ["patches/wsl-host-table.patch"]
+platforms = ["wsl"]
+vendors   = ["intel"]
+notes     = "WSL2 can't share Qwen4's lookup table (19.6 GiB) between RAM and an Intel card. This keeps it in ordinary RAM. [ref: m-vllm-b60-wsl]"
+
+[[patch]]
+id        = "wsl-cache-pieces"
+name      = "Context memory in pieces on WSL2"
+files     = ["patches/wsl-cache-pieces.patch"]
+platforms = ["wsl"]
+vendors   = ["intel"]
+notes     = "vLLM asks for the memory of all context at once. WSL2 moves such a block to RAM when no single gap on the card holds it, and long prompts become many times slower. [ref: m-wsl-vram-limit]"
 
 [headroom]                        # cli/localai_cli/headroom.py
-vram = "engine"                   # the helper lowers vLLM's share of the card
+vram = "share"                    # the helper sizes vLLM's share of the card to what is free
 
 [fit]                             # memory estimates (Recommended, preset details)
 context_per_slot = false          # one pool that all requests share
@@ -99,8 +117,8 @@ build_time  = "a few minutes (downloads several GB, nothing is compiled)"
 vendor = "intel"
 archs  = ["bmg-g21", "bmg-g31"]
 status = "experimental"
-notes  = """Tested on an Arc Pro B60 under WSL2: Gemma-4 26B writes 60 tok/s. Qwen4-35B-A3B only 0.6, because Windows gives
-WSL 18.3 GiB of that card and the model needs 19.1 [ref: m-vllm-b60-wsl]. Native Linux and other Arc cards are not tested
+notes  = """Tested on an Arc Pro B60 under WSL2: Gemma-4 26B writes 60 tok/s. Qwen4-35B-A3B only 0.6, because it
+needs more of that card than Windows leaves [ref: m-wsl-vram-limit]. Native Linux and other Arc cards are not tested
 by this project."""
 
 [[support]]

@@ -184,7 +184,10 @@ class EnginesMixin:
                     self.notify("Stop the model before switching GPU", severity="warning")
                     return
                 self.ctx.select_gpu(r[2:])
-                self.notify(f"GPU: {self.ctx.gpu.label}")
+                switched, install = builds.follow_gpu(self.ctx)
+                self.notify(f"GPU: {self.ctx.gpu.label}" + (f". Switched to the kept build of {', '.join(switched)}" if switched else ""))
+                if install:
+                    self.notify(f"Built for another GPU, install again: {', '.join(install)}", severity="warning", timeout=15)
                 self.reload_context()
         self.push_screen(PickScreen("GPU", items, lambda r: Text(
             "Runs ./install.sh gpus in this terminal." if r == "detect" else "Models run on this GPU, with the profiles made for it."),
@@ -348,7 +351,7 @@ class EnginesMixin:
         row("Models", f"{sum(1 for s in info.models.values() if s.present)} of {len(eng.models)} downloaded")
         now = sg.effective(self.settings, self.ctx, eng.id)
         row("Keeps free", " · ".join(f"{n} {sg.BY_KEY[k].show(now[k][0])}" for k, n in (("vram_free_gib", "VRAM"), ("ram_free_gib", "RAM")))
-            + ("; it keeps the VRAM free itself" if eng.headroom_vram == "engine" else ""))
+            + ("; it keeps the VRAM free itself" if eng.headroom_vram != "check" else ""))
         row("Folder", str(eng.src_dir(self.ctx.cfg)), "dim")
         if info.other_gpu:
             t.append(f"⚠ {info.other_gpu}\n", style="yellow")

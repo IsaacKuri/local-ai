@@ -17,7 +17,7 @@ stay in VRAM, the rest in host RAM."""
 size_gib     = 37.8
 min_vram_gib = 20
 min_ram_gib  = 40
-needs_patches = ["wsl-large-memory"]   # under WSL2 it does not load without it
+needs_patches = ["wsl-large-blocks", "wsl-staging-memory"]   # under WSL2 it does not load without it
 
 [[source]]
 repo     = "turboderp/NemoChonk-Nano-95B-A7B-Preview-exl3"

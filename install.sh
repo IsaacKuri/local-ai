@@ -56,7 +56,7 @@ step_preflight() {
 step_gpus() {
   step "2/8  GPUs"
   local -a det=() labels=() defaults=()
-  local line v d n s i
+  local line v d n s i nth
   log "Detecting GPUs…"
   mapfile -t det < <(gpu_detect)
   if (( ${#det[@]} == 0 )); then
@@ -72,7 +72,7 @@ step_gpus() {
   done
   menu_multi "Which GPUs should ik-local-ai-cli use?" "${defaults[*]}" "${labels[@]}"
   (( ${#MENU_RESULTS[@]} )) || die "select at least one GPU (Space toggles)"
-  REG_ID=(); REG_VENDOR=(); REG_PCI=(); REG_NAME=(); REG_ARCH=(); REG_FAMILY=(); REG_KIND=(); REG_VRAM=(); REG_PROFILE=(); REG_DETECTED=()
+  REG_ID=(); REG_VENDOR=(); REG_PCI=(); REG_NTH=(); REG_NAME=(); REG_ARCH=(); REG_FAMILY=(); REG_KIND=(); REG_VRAM=(); REG_PROFILE=(); REG_DETECTED=()
   local k=0
   for i in "${MENU_RESULTS[@]}"; do
     IFS=$'\t' read -r v d n s <<<"${det[i]}"
@@ -82,7 +82,9 @@ step_gpus() {
       G_ARCH="$PICKED_ARCH"
       G_FAMILY="$(awk -F'\t' -v ve="$G_VENDOR" -v a="$G_ARCH" '!/^#/ && $1==ve && $2==a {print $3; exit}' "$GPU_DB_DIR/archs.tsv")"
     fi
-    REG_ID+=("gpu$k"); REG_VENDOR+=("$G_VENDOR"); REG_PCI+=("$v:$d"); REG_NAME+=("$G_LABEL")
+    REG_ID+=("gpu$k"); REG_VENDOR+=("$G_VENDOR"); REG_PCI+=("$v:$d")
+    nth=0; for (( s = 0; s < i; s++ )); do if [[ "${det[s]}" == "$v"$'\t'"$d"$'\t'* ]]; then nth=$((nth + 1)); fi; done
+    REG_NTH+=("$nth"); REG_NAME+=("$G_LABEL$( (( nth == 0 )) || echo " #$((nth + 1))")")
     REG_ARCH+=("$G_ARCH"); REG_FAMILY+=("${G_FAMILY:-unknown}"); REG_KIND+=("$G_KIND"); REG_VRAM+=("${G_VRAM:-0}")
     REG_PROFILE+=("$G_PROFILE"); REG_DETECTED+=(true)
     k=$((k + 1))
@@ -120,7 +122,7 @@ _gpu_manual() {
   ask_text "GPU name" "My $vendor GPU"; local name="$MENU_TEXT"
   _confirm_arch "$name" "$vendor" unknown 0
   ask_text "VRAM in GiB" "16"; local vram="$MENU_TEXT"
-  REG_ID=(gpu0); REG_VENDOR=("$vendor"); REG_PCI=(""); REG_NAME=("$name"); REG_ARCH=("$PICKED_ARCH")
+  REG_ID=(gpu0); REG_VENDOR=("$vendor"); REG_PCI=(""); REG_NTH=(0); REG_NAME=("$name"); REG_ARCH=("$PICKED_ARCH")
   REG_FAMILY=("$(awk -F'\t' -v ve="$vendor" -v a="$PICKED_ARCH" '!/^#/ && $1==ve && $2==a {print $3; exit}' "$GPU_DB_DIR/archs.tsv")")
   REG_KIND=(discrete); REG_VRAM=("$vram"); REG_PROFILE=(""); REG_DETECTED=(false)
   gpu_write_registry gpu0

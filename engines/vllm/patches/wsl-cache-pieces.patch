@@ -1,0 +1,80 @@
+--- a/vllm/v1/worker/utils.py
++++ b/vllm/v1/worker/utils.py
+@@ -1,6 +1,7 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ import math
++import os
+ from collections import defaultdict
+ from collections.abc import Callable, Iterable, Mapping, Sequence
+ from dataclasses import dataclass, field, replace
+@@ -618,6 +619,12 @@
+     # Create the wvSplitKrc workspaces before the backing allocation and any capture.
+     if current_platform.is_rocm():
+         warmup_rocm_skinny_gemm_workspaces(device)
++    if allocate is None and os.path.exists("/dev/dxg"):
++        pieces = _allocate_kv_cache_in_pieces(
++            kv_cache_config, device, layout, kernel_block_sizes
++        )
++        if pieces is not None:
++            return pieces
+     if allocate is not None:
+         buf = allocate(raw_size)
+     else:
+@@ -639,6 +646,56 @@
+             kernel_block_size=layer_kernel_block_size(group_id, kernel_block_sizes),
+         )
+         kv_caches.update(zip(tensor.layers, views))
++    return kv_caches
++
++
++def _allocate_kv_cache_in_pieces(
++    kv_cache_config: KVCacheConfig,
++    device: torch.device,
++    layout: KVCacheLayout,
++    kernel_block_sizes: list[int] | None,
++) -> dict[str, torch.Tensor] | None:
++    """The same views over several allocations: one for every stretch of layers
++    that shares no byte with another. WSL2 moves a whole allocation to RAM when no
++    single gap in the card's memory holds it, however much is free in total."""
++    if layout not in (KVCacheLayout.LBNHC, KVCacheLayout.LBHNC):
++        return None  # a layer's bytes don't lie next to each other
++    spans = []
++    for tensor in kv_cache_config.kv_cache_tensors:
++        group_id, spec = layer_spec_for_tensor(kv_cache_config, tensor)
++        if not spec.has_layer_views:
++            return None
++        num_blocks = kv_cache_config.num_blocks_of(tensor)
++        for i, name in enumerate(tensor.layers):
++            start = tensor.offset + i * tensor.layer_stride
++            end = min(start + num_blocks * tensor.block_stride, tensor.size)
++            spans.append((start, end, name, tensor, group_id, spec, num_blocks))
++    spans.sort(key=lambda span: span[:2])
++    pieces: list[list] = []  # [start, end, spans]
++    for span in spans:
++        if pieces and span[0] < pieces[-1][1]:
++            pieces[-1][1] = max(pieces[-1][1], span[1])
++            pieces[-1][2].append(span)
++        else:
++            pieces.append([span[0], span[1], [span]])
++
++    kv_caches: dict[str, torch.Tensor] = {}
++    for start, end, members in pieces:
++        buf = _allocate_kv_cache_buffer(end - start, device)
++        for first, _, name, tensor, group_id, spec, num_blocks in members:
++            kv_caches[name] = create_kv_cache_views(
++                buf,
++                spec,
++                num_blocks,
++                layout,
++                replace(tensor, size=end - start, layers=[name], offset=first - start),
++                kernel_block_size=layer_kernel_block_size(group_id, kernel_block_sizes),
++            )[0]
++    logger.info(
++        "WSL2: KV cache in %d allocations, the largest of %s GiB",
++        len(pieces),
++        format_gib(max(end - start for start, end, _ in pieces)),
++    )
+     return kv_caches
+ 
+ 

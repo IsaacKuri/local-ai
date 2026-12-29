@@ -409,7 +409,7 @@ def test_vram_of_the_selected_card():
         s.parse(line)
         assert s.vram_bytes == gib << 30 and s.updated, pci
     n = NvidiaSmiSampler()
-    n.parse("0x1, 1000, [N/A]")
+    n.parse("0, 0x1, 1000, [N/A]")
     assert n.vram_bytes == 1000 << 20 and n.util is None and n.updated
 
 

@@ -16,6 +16,7 @@ description = "Google's Gemma-4 26B in 4 bits, made by AMD with LLM Compressor."
 size_gib    = 14.6
 min_vram_gib = 20
 min_ram_gib  = 16
+needs_patches = ["wsl-free-memory", "wsl-cache-pieces"]
 
 [[source]]
 repo    = "amd/gemma-4-26B-A4B-it-w4a16-llmcompressor"

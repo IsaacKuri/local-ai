@@ -127,10 +127,14 @@ def pick_gpu():
     if not torch.xpu.is_available():
         raise SystemExit("PyTorch finds no Intel GPU here")
     want = os.environ.get("GPU_PCI", "").rpartition(":")[2]
+    found = []
     for i in range(torch.xpu.device_count()):
         p = torch.xpu.get_device_properties(i)
         if want and (int(want, 16) == getattr(p, "device_id", -1) or want.lower() in p.name.lower()):
-            GPU = f"xpu:{i}"
+            found.append(f"xpu:{i}")
+    if found:                              # several cards of this model: GPU_NTH says which
+        nth = int(os.environ.get("GPU_NTH") or 0)
+        GPU = found[nth if nth < len(found) else 0]
     say(f"status using {torch.xpu.get_device_name(GPU)}")
 
 

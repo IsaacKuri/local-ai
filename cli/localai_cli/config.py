@@ -107,6 +107,7 @@ class Gpu:
     name: str
     arch: str = "unknown"
     pci: str = ""
+    nth: int = 0                  # which of several cards with the same PCI id
     family: str = ""
     kind: str = "discrete"
     vram_gib: float = 0
@@ -225,6 +226,7 @@ class DepCheck:
 class PatchSpec(DepSpec):
     """A source patch for engine builds (engine.toml [[patch]], patches.py)."""
     files: list[str] = field(default_factory=list)   # relative to the module; variants for other versions follow, newest first
+    replaces: list[str] = field(default_factory=list)   # older ids: a build that has one of them has this patch too
 
 
 @dataclass
@@ -416,6 +418,7 @@ class Card:
     vram_gib: float = 0
     bandwidth_gbs: float = 0
     verified: bool = False
+    wsl_reserved_gib: float = 0           # part of vram_gib that WSL2 can't use even on an empty card
     env: dict[str, str] = field(default_factory=dict)
 
 
@@ -546,7 +549,8 @@ class Engine:
     build_disk_gib: float = 2.0           # free disk space a build needs
     patches: list[PatchSpec] = field(default_factory=list)   # [[patch]]: source patches per platform and GPU (patches.py)
     build_activate: bool = False          # the helper has `activate` (things outside the build that follow it)
-    headroom_vram: str = "check"          # engine: keeps IK_VRAM_RESERVE_MB free itself; check: only checked before a load
+    headroom_vram: str = "check"          # engine: keeps IK_VRAM_RESERVE_MB free itself; check: only checked before a load;
+                                          # share: fills the card, up to IK_VRAM_ROOM_MB
 
     @property
     def takes_repos(self) -> bool:
@@ -829,7 +833,8 @@ class Context:
                "LOG_DIR": str(engine.log_dir), "PYTHONUNBUFFERED": "1",
                "IK_ACTIVITY_BY_CLI": "1"}   # the CLI logs the job itself; the helper's own line would repeat it
         if self.gpu:
-            env.update(GPU_VENDOR=self.gpu.vendor, GPU_ARCH=self.gpu.arch, GPU_PCI=self.gpu.pci, GPU_NAME=self.gpu.name,
+            env.update(GPU_VENDOR=self.gpu.vendor, GPU_ARCH=self.gpu.arch, GPU_PCI=self.gpu.pci, GPU_NTH=str(self.gpu.nth),
+                       GPU_NAME=self.gpu.name,
                        GPU_VRAM_GIB=f"{self.gpu.vram_gib:g}")
             prof = engine.profile_for(self.gpu)
             if prof:
@@ -865,6 +870,14 @@ class Context:
                 if p:
                     return eng, prof, p
         return None
+
+    @property
+    def wsl_reserved_gib(self) -> float:
+        """GiB of the selected card that a program in WSL2 can't get, from the card header; 0 elsewhere."""
+        if not self.gpu or not self.gpu.pci or platform_id() != "wsl":
+            return 0
+        cards = (prof.card for eng in self.engines.values() if (prof := eng.profile_for(self.gpu)))
+        return next((c.wsl_reserved_gib for c in cards if self.gpu.pci.lower() in c.pci_ids), 0)
 
     @property
     def vram_gib(self) -> float:

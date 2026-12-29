@@ -52,12 +52,22 @@ activate = true                   # ~/.local/bin/xe-serve follows the active bui
 
 # Source patches per platform and GPU (engines/README.md, "Patches"); on unless the user turns them off
 [[patch]]
-id        = "wsl-large-memory"
+id        = "wsl-large-blocks"
+replaces  = ["wsl-large-memory"]
 name      = "Large GPU memory blocks on WSL2"
-files     = ["patches/wsl-large-memory.patch"]
+files     = ["patches/wsl-large-blocks.patch"]
 platforms = ["wsl"]
 vendors   = ["intel"]
-notes     = "WSL2 refuses GPU memory blocks of 4 GiB or more and sharing more than about 16 MiB of ordinary memory at once. This builds large blocks from small ones. [ref: m-xe-b60-deepseek]"
+notes     = "WSL2 refuses GPU memory blocks of 4 GiB or more. This builds them from pieces of 1 GiB. [ref: m-xe-b60-deepseek]"
+
+[[patch]]
+id        = "wsl-staging-memory"
+replaces  = ["wsl-large-memory"]
+name      = "Copying from RAM to the GPU on WSL2"
+files     = ["patches/wsl-staging-memory.patch"]
+platforms = ["wsl"]
+vendors   = ["intel"]
+notes     = "WSL2 refuses to share more than about 16 MiB of ordinary memory with the card at once. This lets the driver allocate that memory. [ref: m-xe-b60-deepseek]"
 
 [headroom]                        # cli/localai_cli/headroom.py
 vram = "engine"                    # --vram-reserve-mb keeps the headroom free

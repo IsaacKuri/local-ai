@@ -8,3 +8,4 @@ pci_ids       = ["8086:e211"]
 vram_gib      = 24
 bandwidth_gbs = 456
 verified      = true
+wsl_reserved_gib = 1.7           # [ref: m-wsl-vram-limit]

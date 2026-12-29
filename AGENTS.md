@@ -86,7 +86,7 @@ This repository is public. Follow these rules for every change:
 
 - If the core needs to know something about a card, engine or model, add a field
   to the data files and read it. Never add a special case for one of them.
-- Shared shell code goes in `lib/` (`common.sh`, `deps.sh`, `gpu.sh`, `tui.sh`);
+- Shared shell code goes in `lib/` (`common.sh`, `deps.sh`, `gpu.sh`, `tui.sh`, `wsl.sh`);
   shared Python goes in `cli/localai_cli/`.
 - Keep `_default.toml` presets curated, and never commit user files: presets and
   models users add live in `~/.config/ik-local-ai/{profiles,models,cards}/` (the

@@ -60,11 +60,10 @@ feed_for() { [[ "$1" == latest ]] && echo "$RELEASES/latest/download" || echo "$
 need_terminal() { [[ -x "$STRATA_BIN" ]] || die "Strata is not installed (ik-local-ai-cli -> Engine settings -> Strata -> Install)"; }
 
 # Strata looks for Intel cards in /sys/class/drm, which doesn't describe them under WSL. Show it a folder that does
-# (only Strata sees it). ZE_ENABLE_ALT_DRIVERS: Ubuntu's package also brings the driver for older cards, which crashes
-# every Level Zero program under WSL [ref: m-strata-b60-wsl].
+# (only Strata sees it) [ref: m-strata-b60-wsl].
 strata() {
   if [[ "$GPU_VENDOR" != intel || "$STRATA_MOCK" == 1 ]]; then "$STRATA_BIN" "$@"; return; fi
-  export ZE_ENABLE_ALT_DRIVERS="${ZE_ENABLE_ALT_DRIVERS:-libze_intel_gpu.so.1}"
+  ik_intel_driver
   if ! is_wsl; then "$STRATA_BIN" "$@"; return; fi
   command -v bwrap >/dev/null || die "Strata needs bubblewrap to find an Intel card under WSL (Engine settings -> Strata -> Dependencies)"
   local card="$STRATA_HOME/wsl-card"

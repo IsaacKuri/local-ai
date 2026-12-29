@@ -128,7 +128,8 @@ pkgs_missing() {
   done
 }
 
-is_wsl() { grep -qi microsoft /proc/version 2>/dev/null; }
+# shellcheck source=wsl.sh
+source "$(dirname "${BASH_SOURCE[0]}")/wsl.sh"
 
 # ik_gpu <field>  field (vendor, arch, pci, name, ...) of the selected GPU in
 # gpus.toml. The CLI exports GPU_VENDOR/GPU_ARCH/GPU_PCI; this is the fallback
@@ -243,7 +244,7 @@ ik_start() {
   server_running && die "already running on port $PORT (./engine.sh status / stop)"
   while IFS= read -r v; do
     vars+="export ${v%%=*}=$(printf '%q' "${v#*=}"); "       # %q: values may hold spaces and quotes
-  done < <(env | grep -E "^($1|PORT|HOST|MODELS_DIR|GPU_VENDOR|GPU_ARCH|GPU_PCI|GPU_NAME)=")
+  done < <(env | grep -E "^($1|PORT|HOST|MODELS_DIR|GPU_VENDOR|GPU_ARCH|GPU_PCI|GPU_NTH|GPU_NAME)=")
   mkdir -p "$LOG_DIR"
   tmux new-session -d -s "$SESSION" \
     "$vars IK_ENGINE_LOGGED=1 \"$SCRIPT_DIR/engine.sh\" serve 2>&1 | tee \"$LOG_DIR/server.log\" | $(ik_engine_log_cmd server)"
@@ -301,7 +302,13 @@ storage_report() {
 
 # Runtime device index of the selected card (GPU_PCI = vendor:device), for engines that pick
 # devices by index. Each prints nothing when it can't tell, so the runtime's default is used.
+# Cards of the same model share GPU_PCI; GPU_NTH (0, 1, ...) says which of them is meant.
 #
+# ik_nth  the line of stdin for GPU_NTH, or the first one when there are fewer
+ik_nth() {
+  awk -v n="${GPU_NTH:-$(ik_gpu nth)}" 'NR == 1 || NR == n + 1 { l = $0 } END { if (NR) print l }'
+}
+
 # CUDA: the selected card's index: nvidia-smi lists cards in PCI bus order, the same order as
 # CUDA with CUDA_DEVICE_ORDER=PCI_BUS_ID. pci.device_id is 0x<device><vendor>.
 ik_cuda_index() {
@@ -310,8 +317,8 @@ ik_cuda_index() {
   [[ -n "$dev" && "$pci" == *:* ]] || return 0
   command -v nvidia-smi >/dev/null || return 0
   while IFS=', ' read -r i d; do
-    [[ "${d,,}" == "0x${dev,,}"* ]] && { echo "$i"; return 0; }
-  done < <(nvidia-smi --query-gpu=index,pci.device_id --format=csv,noheader 2>/dev/null)
+    if [[ "${d,,}" == "0x${dev,,}"* ]]; then echo "$i"; fi
+  done < <(nvidia-smi --query-gpu=index,pci.device_id --format=csv,noheader 2>/dev/null) | ik_nth
   true
 }
 
@@ -325,9 +332,9 @@ ik_hip_index() {
   for n in $(find /sys/class/kfd/kfd/topology/nodes -mindepth 1 -maxdepth 1 -printf "%f\n" | sort -n); do
     [[ "$(cat "/sys/class/kfd/kfd/topology/nodes/$n/gpu_id" 2>/dev/null || echo 0)" != 0 ]] || continue
     if awk -v w="$want" '$1 == "device_id" && $2 == w { f = 1 } END { exit !f }' \
-         "/sys/class/kfd/kfd/topology/nodes/$n/properties" 2>/dev/null; then echo "$i"; return 0; fi
+         "/sys/class/kfd/kfd/topology/nodes/$n/properties" 2>/dev/null; then echo "$i"; fi
     i=$((i + 1))
-  done
+  done | ik_nth
   true
 }
 
@@ -338,7 +345,7 @@ ik_vk_index() {
   [[ -n "$dev" ]] && command -v vulkaninfo >/dev/null || return 0
   vulkaninfo --summary 2>/dev/null | awk -v d="0x${dev,,}" '
     /^GPU[0-9]+:/ { g = substr($1, 4); sub(":", "", g) }
-    tolower($0) ~ "deviceid *= *" d { print g; exit }'
+    tolower($0) ~ "deviceid *= *" d { print g }' | ik_nth
   true
 }
 

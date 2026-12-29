@@ -17,7 +17,7 @@
 # Settings (presets and model manifests set them; all can be overridden from the environment):
 #   MODEL_DIR                      model folder (config.json + safetensors)
 #   CTX=32768  PARALLEL=1          context per request, requests served at once
-#   GPU_UTIL=0.9                   share of the card's memory vLLM takes; what the model leaves over holds the context
+#   GPU_UTIL=0.9                   most of the card vLLM may take; what the model leaves over holds the context
 #   KV_TYPE                        KV cache format (--kv-cache-dtype); empty = the model's own
 #   BATCH_TOKENS                   most prompt tokens read in one step; smaller = less memory, slower prompts
 #   MTP=0                          draft tokens per step of the model's own draft layer, 0 = off
@@ -51,6 +51,7 @@ MODEL_DIR="${MODEL_DIR:-}"
 CTX="${CTX:-32768}"
 PARALLEL="${PARALLEL:-1}"
 GPU_UTIL="${GPU_UTIL:-0.9}"
+OUTSIDE_SHARE_GIB=1
 KV_TYPE="${KV_TYPE:-}"
 BATCH_TOKENS="${BATCH_TOKENS:-}"
 MTP="${MTP:-0}"
@@ -70,13 +71,10 @@ runtime_env() {
     nvidia) export CUDA_DEVICE_ORDER=PCI_BUS_ID; idx="$(ik_cuda_index)"
             [[ -n "$idx" ]] && export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-$idx}" ;;
     amd)    idx="$(ik_hip_index)"; [[ -n "$idx" ]] && export HIP_VISIBLE_DEVICES="${HIP_VISIBLE_DEVICES:-$idx}" ;;
-    intel)  # Ubuntu's package also brings the driver for older cards, which crashes Level Zero programs under WSL
-            export ZE_ENABLE_ALT_DRIVERS="${ZE_ENABLE_ALT_DRIVERS:-libze_intel_gpu.so.1}"
+    intel)  ik_intel_driver
             # PyTorch's ready-made GPU code gives wrong results under WSL, so the driver compiles it again. It keeps the
             # result in ~/.cache/neo_compiler_cache: only the first start is slower [ref: m-vllm-b60-wsl]
-            if is_wsl; then
-              export NEOReadDebugKeys=1 RebuildPrecompiledKernels="${RebuildPrecompiledKernels:-1}"
-            fi
+            if is_wsl; then ik_intel_debug_key RebuildPrecompiledKernels 1; fi
             if [[ -z "${ZE_AFFINITY_MASK:-}" ]]; then
               idx="$(xpu_index)"; [[ -n "$idx" ]] && export ZE_AFFINITY_MASK="$idx"
             fi ;;
@@ -86,13 +84,12 @@ runtime_env() {
 # Level Zero index of the selected Intel card (a PC can have an integrated GPU next to it)
 xpu_index() {
   [[ -n "$GPU_PCI" ]] || return 0
-  "$VENV/bin/python" - "${GPU_PCI#*:}" 2>/dev/null <<'PY' || true
+  "$VENV/bin/python" - "${GPU_PCI#*:}" 2>/dev/null <<'PY' | ik_nth || true
 import sys
 import torch
 for i in range(torch.xpu.device_count()):
     if torch.xpu.get_device_properties(i).device_id == int(sys.argv[1], 16):
         print(i)
-        break
 PY
 }
 
@@ -169,10 +166,13 @@ if not gpu.device_count():
 PY
 }
 
-# GPU_UTIL, lowered so that the VRAM set in Safeguards stays free
+# GPU_UTIL, lowered to what is free on the card now (IK_VRAM_ROOM_MB, from the CLI) and to what Safeguards keeps free.
+# vLLM takes this share whatever other programs hold, and OUTSIDE_SHARE_GIB more for the work itself. Under WSL2 the
+# part that doesn't fit would silently go to RAM [ref: m-wsl-vram-limit].
 gpu_share() {
-  awk -v u="$GPU_UTIL" -v mb="${IK_VRAM_RESERVE_MB:-0}" -v total="${GPU_VRAM_GIB:-0}" 'BEGIN {
+  awk -v u="$GPU_UTIL" -v mb="${IK_VRAM_RESERVE_MB:-0}" -v room="${IK_VRAM_ROOM_MB:-0}" -v total="${GPU_VRAM_GIB:-0}" -v extra="$OUTSIDE_SHARE_GIB" 'BEGIN {
     if (mb > 0 && total > 0 && 1 - mb / 1024 / total < u) u = 1 - mb / 1024 / total
+    if (room > 0 && total > 0 && (room / 1024 - extra) / total < u) u = (room / 1024 - extra) / total
     printf "%.3f\n", u < 0.05 ? 0.05 : u }'
 }
 

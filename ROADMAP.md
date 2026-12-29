@@ -6,6 +6,7 @@ Planned work. When an item ships it moves to `CHANGELOG.md`.
 - [Model database: candidates](#model-database-candidates)
 - [Hugging Face models: what is left](#hugging-face-models-what-is-left)
 - [Testing on other GPUs](#testing-on-other-gpus)
+- [Several cards](#several-cards)
 - [Shared work (no GPU needed)](#shared-work-no-gpu-needed)
 
 Research as of 2026-12-16: versions and repos were checked then, and items marked
@@ -116,6 +117,13 @@ These need the hardware. The recipe is in [engines/TESTING-GPUS.md](engines/TEST
 - [ ] **Strata:** a first real run on NVIDIA (WSL2 and Linux). AMD under WSL is blocked, because Strata's HIP engines
       hang without `/dev/kfd`. Intel works under WSL2; native Linux is untested.
 - [ ] **vLLM:** a first real run on NVIDIA and AMD, and on an Arc card under native Linux.
+
+## Several cards
+
+- [ ] Run one model per card at the same time. Today the app uses the selected card only.
+- [ ] Split a model over two cards of one make: llama.cpp (`--split-mode`) and vLLM (`--tensor-parallel-size`) can.
+- [ ] Keep a build per card, not only the active one and the one before it.
+- [ ] Under WSL2, build xe-serve's large blocks from pieces smaller than 1 GiB [ref: m-wsl-vram-limit].
 
 ## Shared work (no GPU needed)
 

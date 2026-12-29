@@ -15,7 +15,7 @@ description = "Qwen4 in 4 bits, made with Intel's AutoRound. The lookup table st
 size_gib    = 39.4
 min_vram_gib = 24
 min_ram_gib  = 32
-needs_patches = ["wsl-intel-memory"]
+needs_patches = ["wsl-free-memory", "wsl-host-table", "wsl-cache-pieces"]
 
 [[source]]
 repo    = "ultimaterex/Qwen4-35B-A3B-W4A16-AutoRound"

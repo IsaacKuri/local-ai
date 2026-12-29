@@ -125,7 +125,7 @@ wsl --manage Ubuntu --compact
 
 ## 4. Intel runtime settings
 
-The engine helpers set these. They are listed so you can recognise them in logs and bug reports.
+The engine helpers set these, the shared ones through `lib/wsl.sh`. They are listed so you can recognise them in logs and bug reports.
 
 ### xe-serve
 
@@ -134,7 +134,8 @@ The engine helpers set these. They are listed so you can recognise them in logs 
 | `ZE_ENABLE_ALT_DRIVERS` | `libze_intel_gpu.so.1` | Loads only the current driver, see below |
 | `MAX_ALLOC_MB` | `3584` | The driver reports 1 GiB as the largest single buffer; larger ones work and are needed for long contexts |
 | `WDDM_CHUNK_MB` | `4096` | Intel's workaround for refused address reservations, which made EXL3 models lose the GPU [ref: neo-1032]. Empty turns it off |
-| `wsl-large-memory` | patch, applied when building | Builds GPU memory blocks of 4 GiB or more from small ones. DeepSeek-V4.1-Flash and Mistral 5 Nano need it [ref: m-xe-b60-deepseek] |
+| `wsl-large-blocks` | patch, applied when building | Builds GPU memory blocks of 4 GiB or more from small ones. DeepSeek-V4.1-Flash and Mistral 5 Nano need it [ref: m-xe-b60-deepseek] |
+| `wsl-staging-memory` | patch, applied when building | Lets the driver allocate the memory for copies from RAM. The same models need it |
 
 ### llama.cpp (SYCL)
 

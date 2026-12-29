@@ -260,9 +260,10 @@ class ServerManager:
         return s.vram_bytes / 2**30
 
     def vram_pending(self, preset: Preset) -> bool:
-        """The limits of `preset` need to know what other programs hold on the GPU, and the next sample will tell."""
+        """This load needs to know what other programs hold on the GPU, and the next sample will tell."""
         lim, s = self.limits(preset), self.sampler
-        return bool(lim.enforce and lim.room.vram and s and s.available and self.vram_in_use() is None)
+        asks = (lim.enforce and lim.room.vram) or self.engines[preset.engine].headroom_vram == "share"
+        return bool(asks and s and s.available and self.vram_in_use() is None)
 
     def await_vram(self, preset: Preset, timeout: float = 10) -> None:
         """Blocks until that is known. Without it, a load right after another engine ended would be checked as if
@@ -273,6 +274,10 @@ class ServerManager:
 
     def limits(self, preset: Preset | None) -> safeguards.Limits:
         return safeguards.limits(Settings.load(), self.ctx, preset)
+
+    def memory_env(self, preset: Preset, room: headroom.Values, limit: float) -> dict[str, str]:
+        fills = self.engines[preset.engine].headroom_vram == "share"
+        return headroom.engine_env(room, limit, headroom.vram_room(self.ctx, preset, room, self.vram_in_use()) if fills else 0)
 
     def advise(self, preset: Preset) -> headroom.Advice | None:
         """What loading `preset` now would leave too little of (headroom.py), or None."""
@@ -360,7 +365,7 @@ class ServerManager:
         limit = headroom.ram_limit(room.ram_gib)
         scope = sandbox.memory_scope(limit)
         limit = limit if scope else 0.0
-        env = {**self.ctx.env_for(engine, preset), **headroom.engine_env(room, limit), "PORT": str(backend)}
+        env = {**self.ctx.env_for(engine, preset), **self.memory_env(preset, room, limit), "PORT": str(backend)}
         reloads = self.state.reloads + 1 if reload else 0
         elog = enginelog.for_dir(engine.log_dir)
         if advice := self.advise(preset):

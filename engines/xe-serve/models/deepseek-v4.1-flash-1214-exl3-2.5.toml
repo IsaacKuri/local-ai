@@ -17,7 +17,7 @@ and RAM, the others and the Engram memory table are read from an NVMe SSD while 
 size_gib     = 360
 min_vram_gib = 24
 min_ram_gib  = 40
-needs_patches = ["wsl-large-memory"]   # under WSL2 it does not load, or hangs, without it
+needs_patches = ["wsl-large-blocks", "wsl-staging-memory"]   # under WSL2 it does not load, or hangs, without it
 
 [[source]]
 repo     = "Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-2xRTX-PRO-6000"   # 2.5 bpw, mul1, with the DSpark drafter
