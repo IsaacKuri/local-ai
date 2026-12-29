@@ -17,6 +17,8 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
 ## [Unreleased]
 
+## [0.1.0-beta.8] - 2026-12-29
+
 ### Breaking
 - **vLLM on Intel cards under WSL2 must be installed again** (Engine settings → vLLM → Versions). Until then its models don't
   start.
@@ -506,7 +508,8 @@ First public beta.
 - `REFERENCES.MD` (dated sources and measurements), `CITATION.cff`, `AGENTS.md`
   standards.
 
-[Unreleased]: https://github.com/IsaacKuri/local-ai/compare/v0.1.0-beta.7...HEAD
+[Unreleased]: https://github.com/IsaacKuri/local-ai/compare/v0.1.0-beta.8...HEAD
+[0.1.0-beta.8]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.8
 [0.1.0-beta.7]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.7
 [0.1.0-beta.6]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.6
 [0.1.0-beta.5]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.5
