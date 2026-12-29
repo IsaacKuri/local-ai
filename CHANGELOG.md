@@ -17,6 +17,14 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
 ## [Unreleased]
 
+### Breaking
+- **vLLM on Intel cards under WSL2 must be installed again** (Engine settings → vLLM → Versions). Until then its models don't
+  start.
+
+### Highlights
+- **vLLM keeps long prompts fast on Intel cards under WSL2.** A new patch keeps the context memory on the card: on an Arc Pro
+  B60, Gemma-4 26B now holds about 115K tokens instead of 70K.
+
 ### Added
 - A guide to the limits of WSL2: GPU memory, wrong or slow answers, and what the app does about each (`docs/WSL2.md`).
 - Templates for issues and pull requests. Both require the graphics card and the driver version.
@@ -24,8 +32,6 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
   back to the engine build kept for it, or names the engines to install again.
 
 ### Changed
-- **vLLM on Intel cards under WSL2 must be installed again** (Engine settings → vLLM → Versions). A new patch keeps the context
-  memory on the card: Gemma-4 26B now holds about 115K tokens instead of 70K, and long prompts stay fast.
 - vLLM takes what is free on the card at each start, instead of a fixed share.
 - Under WSL2, the check before a load knows how much of an Arc Pro B60 can really be used.
 - The WSL2 patches are split into one file per problem. xe-serve doesn't need a rebuild.
