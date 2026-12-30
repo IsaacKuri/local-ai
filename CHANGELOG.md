@@ -17,6 +17,8 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
 ## [Unreleased]
 
+## [0.1.0-beta.9] - 2026-12-29
+
 ### Highlights
 - **Official benchmark.** The same tests for every model: tokens per second, prefill, whether all tests passed, context and
   tokens per watt. Run it under *Benchmarks* or with `bench official`, and publish the result as an issue or a pull request.
@@ -527,7 +529,8 @@ First public beta.
 - `REFERENCES.MD` (dated sources and measurements), `CITATION.cff`, `AGENTS.md`
   standards.
 
-[Unreleased]: https://github.com/IsaacKuri/local-ai/compare/v0.1.0-beta.8...HEAD
+[Unreleased]: https://github.com/IsaacKuri/local-ai/compare/v0.1.0-beta.9...HEAD
+[0.1.0-beta.9]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.9
 [0.1.0-beta.8]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.8
 [0.1.0-beta.7]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.7
 [0.1.0-beta.6]: https://github.com/IsaacKuri/local-ai/releases/tag/v0.1.0-beta.6
