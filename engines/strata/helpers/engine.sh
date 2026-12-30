@@ -65,6 +65,9 @@ strata() {
   if [[ "$GPU_VENDOR" != intel || "$STRATA_MOCK" == 1 ]]; then "$STRATA_BIN" "$@"; return; fi
   ik_intel_driver
   if ! is_wsl; then "$STRATA_BIN" "$@"; return; fi
+  # Strata's ready-made GPU code loses the card under WSL after a few prompts, so the driver compiles it again and keeps
+  # the result: only the first start is slower [ref: m-strata-b60-crash]
+  ik_intel_debug_key RebuildPrecompiledKernels 1
   command -v bwrap >/dev/null || die "Strata needs bubblewrap to find an Intel card under WSL (Engine settings -> Strata -> Dependencies)"
   local card="$STRATA_HOME/wsl-card"
   local driver=xe; [[ "$GPU_ARCH" == acm-* ]] && driver=i915

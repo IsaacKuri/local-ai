@@ -1,0 +1,65 @@
+{
+ "format": "ik-local-ai-benchmark/1",
+ "id": "20261229-intel-arc-pro-b60-strata-qwen4-35b-a3b-173423",
+ "date": "2026-12-29",
+ "app_version": "0.1.0-beta.8",
+ "cards": [
+  {
+   "name": "Intel Arc Pro B60",
+   "vram_gib": 24.0,
+   "pci": "8086:e211",
+   "driver": "32.0.101.8976"
+  }
+ ],
+ "system": {
+  "platform": "WSL2",
+  "cpu": "Intel Core Ultra 7 270K Plus",
+  "ram_gib": 51
+ },
+ "engine": {
+  "id": "strata",
+  "version": "v0.2.44"
+ },
+ "model": {
+  "name": "Qwen4-35B-A3B",
+  "quantization": "Compact",
+  "source": "https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata"
+ },
+ "profile": {
+  "title": "Qwen4-35B-A3B · 128K · Compact · 1 slot",
+  "kind": "curated",
+  "settings": {
+   "context": "131072",
+   "slots": "1"
+  }
+ },
+ "context": 131072,
+ "slots": 1,
+ "decode_tps": 71.2,
+ "prefill_tps": 3732.0,
+ "ttft_s": 1.03,
+ "vram_gib": 20.0,
+ "load_s": 23.1,
+ "tests": {
+  "passed": 6,
+  "total": 6,
+  "all_passed": true,
+  "failed": [],
+  "skipped": []
+ },
+ "power": {
+  "measured": [
+   "gpu",
+   "cpu"
+  ],
+  "seconds": 43.0,
+  "gpu_w": 66.5,
+  "cpu_w": 65.9,
+  "total_w": 132.4,
+  "tokens_per_watt": 0.539,
+  "tokens_per_watt_gpu": 1.074,
+  "idle_w": 60.2,
+  "gpu_scope": "chip"
+ },
+ "kwh": 0.00199
+}

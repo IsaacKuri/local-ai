@@ -1,0 +1,64 @@
+{
+ "format": "ik-local-ai-benchmark/1",
+ "id": "20261229-intel-arc-pro-b60-xe-serve-mistral-5-nano-133100",
+ "date": "2026-12-29",
+ "app_version": "0.1.0-beta.8",
+ "cards": [
+  {
+   "name": "Intel Arc Pro B60",
+   "vram_gib": 24.0,
+   "pci": "8086:e211",
+   "driver": "32.0.101.8976"
+  }
+ ],
+ "system": {
+  "platform": "WSL2",
+  "cpu": "Intel Core Ultra 7 270K Plus",
+  "ram_gib": 51
+ },
+ "engine": {
+  "id": "xe-serve",
+  "version": "v0.19.0"
+ },
+ "model": {
+  "name": "Mistral-5-Nano",
+  "quantization": "EXL3 3.12",
+  "source": "https://huggingface.co/turboderp/NemoChonk-Nano-95B-A7B-Preview-exl3"
+ },
+ "profile": {
+  "title": "Mistral-5-Nano · 128K · EXL3 3.12 · 1 slot",
+  "kind": "curated",
+  "settings": {
+   "context": "131072"
+  }
+ },
+ "context": 131072,
+ "slots": 1,
+ "decode_tps": 42.2,
+ "prefill_tps": 1717.8,
+ "ttft_s": 2.16,
+ "vram_gib": 15.2,
+ "load_s": 57.4,
+ "tests": {
+  "passed": 6,
+  "total": 6,
+  "all_passed": true,
+  "failed": [],
+  "skipped": []
+ },
+ "power": {
+  "measured": [
+   "gpu",
+   "cpu"
+  ],
+  "seconds": 73.9,
+  "gpu_w": 63.3,
+  "cpu_w": 69.0,
+  "total_w": 132.4,
+  "tokens_per_watt": 0.314,
+  "tokens_per_watt_gpu": 0.655,
+  "idle_w": 58.2,
+  "gpu_scope": "chip"
+ },
+ "kwh": 0.00348
+}

@@ -48,7 +48,7 @@ def _row(r: dict) -> str:
     ch = " ".join(f"{k}={v}" for k, v in r.get("overrides", {}).items()) or "(as saved)"
     s = r.get("score", {})
     return (f"{r['id']:<46} {r['status']:<11} dec {r.get('decode_tps') or '-':>6}  pre {r.get('prefill_tps') or '-':>7}  "
-            f"vram {r.get('vram_gib') or '-':>5}  tests {s.get('passed', 0)}/{s.get('total', 0)}  {ch}")
+            f"tok/W {(r.get('power') or {}).get('tokens_per_watt') or '-':>5}  vram {r.get('vram_gib') or '-':>5}  tests {s.get('passed', 0)}/{s.get('total', 0)}  {ch}")
 
 
 def run(argv: list[str]) -> int:

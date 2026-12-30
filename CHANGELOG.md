@@ -17,6 +17,25 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
 ## [Unreleased]
 
+### Highlights
+- **Official benchmark.** The same tests for every model: tokens per second, prefill, whether all tests passed, context and
+  tokens per watt. Run it under *Benchmarks* or with `bench official`, and publish the result as an issue or a pull request.
+  Nothing is sent without you. The results are in `benchmarks/README.md`.
+- **Power and energy.** The dashboard and the benchmark page show watts and tokens per watt over time, and the kWh of each session.
+  On Intel Battlemage cards the driver reports only the GPU chip, without its memory.
+
+### Added
+- `bench energy`: kWh and tokens per watt of your sessions. `tune trials` shows tokens per watt too.
+- On a small terminal, `g` switches the dashboard to the power graphs.
+
+### Fixed
+- **Strata no longer crashes on Intel cards under WSL2.** It lost the card after a few new prompts ("prefill: no error"). The driver
+  now compiles Strata's GPU code itself. The first prompts after the update take about 25 seconds longer, once.
+- **xe-serve 0.20.0 and 0.20.1 can be installed under WSL2.** The build stopped with "the optimization 'wsl-large-blocks' doesn't fit
+  this version yet".
+- After switching to another graphics card, the dashboard went on showing the memory and load of the old one.
+- Yellow lines in the dashboard's graphs were drawn in blue.
+
 ## [0.1.0-beta.8] - 2026-12-29
 
 ### Breaking

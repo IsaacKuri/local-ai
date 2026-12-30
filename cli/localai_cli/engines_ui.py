@@ -184,6 +184,8 @@ class EnginesMixin:
                     self.notify("Stop the model before switching GPU", severity="warning")
                     return
                 self.ctx.select_gpu(r[2:])
+                self.stats.follow_gpu(self.ctx.gpu)
+                self.manager.sampler = self.stats.gpu
                 switched, install = builds.follow_gpu(self.ctx)
                 self.notify(f"GPU: {self.ctx.gpu.label}" + (f". Switched to the kept build of {', '.join(switched)}" if switched else ""))
                 if install:

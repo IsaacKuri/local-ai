@@ -1,0 +1,66 @@
+{
+ "format": "ik-local-ai-benchmark/1",
+ "id": "20261229-intel-arc-pro-b60-xe-serve-qwen4-35b-a3b-133836",
+ "date": "2026-12-29",
+ "app_version": "0.1.0-beta.8",
+ "cards": [
+  {
+   "name": "Intel Arc Pro B60",
+   "vram_gib": 24.0,
+   "pci": "8086:e211",
+   "driver": "32.0.101.8976"
+  }
+ ],
+ "system": {
+  "platform": "WSL2",
+  "cpu": "Intel Core Ultra 7 270K Plus",
+  "ram_gib": 51
+ },
+ "engine": {
+  "id": "xe-serve",
+  "version": "v0.19.0"
+ },
+ "model": {
+  "name": "Qwen4-35B-A3B",
+  "quantization": "XeBit4.3",
+  "source": "https://huggingface.co/SergiioB/Qwen4-35B-A3B-XeBit4.3"
+ },
+ "profile": {
+  "title": "Qwen4-35B-A3B · 128K · XeBit4.3+INT8 · 1 slot",
+  "kind": "curated",
+  "settings": {
+   "context": "131072",
+   "slots": "1",
+   "mtp": "2"
+  }
+ },
+ "context": 131072,
+ "slots": 1,
+ "decode_tps": 105.9,
+ "prefill_tps": 5865.8,
+ "ttft_s": 0.65,
+ "vram_gib": 18.6,
+ "load_s": 15.0,
+ "tests": {
+  "passed": 6,
+  "total": 6,
+  "all_passed": true,
+  "failed": [],
+  "skipped": []
+ },
+ "power": {
+  "measured": [
+   "gpu",
+   "cpu"
+  ],
+  "seconds": 28.7,
+  "gpu_w": 64.3,
+  "cpu_w": 60.5,
+  "total_w": 124.8,
+  "tokens_per_watt": 0.856,
+  "tokens_per_watt_gpu": 1.66,
+  "idle_w": 76.3,
+  "gpu_scope": "chip"
+ },
+ "kwh": 0.00124
+}

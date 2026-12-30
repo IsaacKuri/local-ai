@@ -12,6 +12,7 @@ Engine output is mirrored to stdout (--quiet to silence it).
 """
 from __future__ import annotations
 
+import os
 import signal
 import sys
 import threading
@@ -29,6 +30,7 @@ from .controller import Controller, MainThreadQueue
 from .entries import catalog, pick_default
 from .provider import make_router
 from .server import ServerManager, port_pid
+from .power import PowerMeter, Sessions, session_text
 from .stats import gpu_sampler, scrape
 
 
@@ -129,6 +131,14 @@ def run(args) -> int:
     if limits or is_wsl():                # under WSL the self-test needs the GPU counters (selftest.py)
         mgr.sampler = gpu_sampler(ctx.gpu)
         mgr.sampler.start()
+    # energy per session, as in the UI. A trial measures itself (tune.py)
+    sessions = None
+    if not os.environ.get("IK_TRIAL"):
+        if not mgr.sampler:
+            mgr.sampler = gpu_sampler(ctx.gpu)
+            mgr.sampler.start()
+        sessions = Sessions(PowerMeter(ctx.gpu, mgr.sampler))
+        sessions.meter.start()
     if limits:
         now = safeguards.effective(settings, ctx, safeguards.scope_of(preset))
         say(f"safeguards: {safeguards.summary({k: v for k, (v, _) in now.items() if safeguards.BY_KEY[k].group == safeguards.MEMORY})}")
@@ -240,6 +250,13 @@ def run(args) -> int:
                 m = scrape(st) or {}
                 if m.get("running") or m.get("waiting"):
                     mgr.touch()
+                if sessions:
+                    sessions.update(st, bool(m.get("running")), int(m.get("gen_tokens", 0)), int(m.get("prompt_tokens", 0)))
+            elif sessions and st.phase != "ready":
+                before = sessions.now
+                sessions.update(st, False)
+                if before and sessions.last is before and before["joules"]:
+                    say(f"energy of this session: {session_text(before)}")
             if router:
                 router.memory_moved()
             if router and (router.inflight or router.waiting):
@@ -264,6 +281,11 @@ def run(args) -> int:
         if router:
             router.stop()
         mgr.shutdown()
+        if sessions:
+            sessions.close()
+            sessions.meter.stop()
+            if sessions.last and sessions.last["joules"]:
+                say(f"energy of this session: {session_text(sessions.last)}")
         if mgr.sampler:
             mgr.sampler.stop()
         say("stopped")

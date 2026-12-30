@@ -1,37 +1,23 @@
 diff --git a/src/l0_runtime.cpp b/src/l0_runtime.cpp
-index 145da3e..8c3c7e7 100644
+index 145da3e..2edfe45 100644
 --- a/src/l0_runtime.cpp
 +++ b/src/l0_runtime.cpp
-@@ -1,6 +1,7 @@
- // SPDX-License-Identifier: Apache-2.0
- // Copyright 2026 xe-serve contributors
- 
+@@ -11,2 +11,3 @@
+ #include <cstdlib>
 +#include <unistd.h>
- #include <algorithm>
- #include "l0_runtime.hpp"
- #include "l0_module_path.hpp"
-@@ -472,6 +473,10 @@ L0Runtime::~L0Runtime() {
-         vmem_slab_chunks_ = 1;
-     }
+ #include <cstring>
+@@ -474,2 +475,6 @@ L0Runtime::~L0Runtime() {
      for (const auto& ip : imported_host_allocs_) {
 +        if (std::find(imported_as_usm_.begin(), imported_as_usm_.end(), ip.first) != imported_as_usm_.end()) {
 +            if (record(zeMemFree(context_, ip.first)) == ZE_RESULT_SUCCESS) HostPinBudget::process().release(ip.second);
 +            continue;
 +        }
          bool released = true;
-         if (zex_release_ext_ptr_ && driver_) {
-             ze_result_t r = zex_release_ext_ptr_(driver_, ip.first);
-@@ -487,6 +492,7 @@ L0Runtime::~L0Runtime() {
-         }
-     }
+@@ -489,2 +494,3 @@ L0Runtime::~L0Runtime() {
      imported_host_allocs_.clear();
 +    imported_as_usm_.clear();
      for (const auto& hp : host_allocs_) {
-         if (record(zeMemFree(context_, hp.first)) == ZE_RESULT_SUCCESS) HostPinBudget::process().release(hp.second);
-     }
-@@ -888,6 +894,21 @@ void* L0Runtime::alloc_imported_host(size_t bytes) {
-     HostPinReservation pin(alloc_bytes);
-     imported_host_allocs_.reserve(imported_host_allocs_.size() + 1);
+@@ -890,2 +896,17 @@ void* L0Runtime::alloc_imported_host(size_t bytes) {
      void* ptr = nullptr;
 +    // WSL2 (/dev/dxg) refuses to import more than about 16 MiB at once (0x70000002), and a later import can then report
 +    // success although every copy from that memory fails. Memory the driver allocates itself has neither problem, and
@@ -49,33 +35,23 @@ index 145da3e..8c3c7e7 100644
 +        return ptr;
 +    }
      if (::posix_memalign(&ptr, 4096, alloc_bytes) != 0 || ptr == nullptr) return nullptr;
-     uint8_t* p = static_cast<uint8_t*>(ptr);
-     for (size_t off = 0; off < alloc_bytes; off += 4096) p[off] = 0;
-@@ -914,10 +935,13 @@ void L0Runtime::free_imported_host(void* ptr, size_t bytes) {
-     sync();
-     if (copy_cl_) sync_bcs();
+@@ -916,3 +937,10 @@ void L0Runtime::free_imported_host(void* ptr, size_t bytes) {
      if (queue_) sync_queue();
 -    ze_check(zex_release_ext_ptr_(driver_, ptr), "zexDriverReleaseImportedPointer");
 +    const auto usm = std::find(imported_as_usm_.begin(), imported_as_usm_.end(), ptr);
-+    if (usm != imported_as_usm_.end()) ze_check(zeMemFree(context_, ptr), "zeMemFree(staging)");
-+    else ze_check(zex_release_ext_ptr_(driver_, ptr), "zexDriverReleaseImportedPointer");
++    if (usm != imported_as_usm_.end()) {
++        ze_check(zeMemFree(context_, ptr), "zeMemFree(staging)");
++        imported_as_usm_.erase(usm);
++        ptr = nullptr; // already freed: the free() below then does nothing
++    } else {
++        ze_check(zex_release_ext_ptr_(driver_, ptr), "zexDriverReleaseImportedPointer");
++    }
      kernel_dispatch_cache_.clear(); // prevent stale pointer-bit reuse across imported-host release
-     imported_host_allocs_.erase(it);
--    std::free(ptr);
-+    if (usm != imported_as_usm_.end()) imported_as_usm_.erase(usm);
-+    else std::free(ptr);
-     HostPinBudget::process().release(alloc_bytes);
- }
- 
 diff --git a/src/l0_runtime.hpp b/src/l0_runtime.hpp
 index 5d21d80..0624a36 100644
 --- a/src/l0_runtime.hpp
 +++ b/src/l0_runtime.hpp
-@@ -139,6 +139,7 @@ public:
-     ZexReleaseExtPtrFn zex_release_ext_ptr_ = nullptr;
-     bool               zex_import_probed_   = false;
+@@ -141,2 +141,3 @@ public:
      std::vector<std::pair<void*, size_t>> imported_host_allocs_;
 +    std::vector<void*> imported_as_usm_;   // the ones that are zeMemAllocHost memory (see alloc_imported_host)
  
-     // Hardware-MMU Unified Paged KV pool (Level-Zero virtual memory, 2 MiB chunks, strict 1-to-1 ownership).
-     // Each VirtualRange owns a fixed GPU virtual address [va_base, va_base + reserved_bytes) so recorded

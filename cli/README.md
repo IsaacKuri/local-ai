@@ -9,7 +9,7 @@ The manual of the terminal UI, the command line and the model provider. To insta
 - [Recommended](#recommended): which models fit this machine
 - [Customizing profiles](#customizing-profiles)
 - [Auto-unload when idle](#auto-unload-when-idle)
-- [Benchmarks](#benchmarks): [memory speed](#memory-speed), [memory map](#memory-map), [model benchmarks](#model-benchmarks)
+- [Benchmarks](#benchmarks): [official benchmark](#official-benchmark), [power and energy](#power-and-energy), [memory speed](#memory-speed), [memory map](#memory-map), [model benchmarks](#model-benchmarks)
 
 **Connect apps**
 - [Model provider](#model-provider): OpenAI, Anthropic, Ollama and LM Studio APIs
@@ -74,7 +74,8 @@ Each has `--help`, and nearly all take `--json` for scripts and agents.
 | `engine list\|status\|deps\|versions\|install\|rollback` | Engines. `install` only shows the plan until you add `--yes` |
 | `model guide\|engines\|list\|search\|files\|add\|check\|download\|originals\|params\|preset\|remove\|catalog` | [Model setup](../docs/MODEL-SETUP.md) |
 | `profile list\|show\|memory\|set\|copy\|save\|reset` | [Profiles](#customizing-profiles) and the [memory map](#memory-map) |
-| `bench memory\|scores` | [Memory speed](#memory-speed) and the [leaderboard](#model-benchmarks) |
+| `bench official\|results\|publish` | The [official benchmark](#official-benchmark), and sharing its results |
+| `bench memory\|scores\|energy` | [Memory speed](#memory-speed), the [leaderboard](#model-benchmarks) and [energy per session](#power-and-energy) |
 | `tune guide\|knobs\|trial\|trials\|show\|save\|list\|remove` | [Measured tuning](../docs/AI-TUNING.md), saved as *AI-tuned* profiles |
 | `provider status\|key\|lan\|local-key` | [API keys and LAN access](#api-keys-and-lan-access-network--keys) |
 | `settings safeguards` | [Safeguards](#safeguards), for all models, one engine or one model |
@@ -91,6 +92,7 @@ Each has `--help`, and nearly all take `--json` for scripts and agents.
 | `Enter` / `→` | Open the highlighted view, or run the highlighted action |
 | `Esc` / `←` | Back |
 | `PgUp` / `PgDn` | Scroll a long text in a dialog |
+| `g` | Dashboard on a small terminal: the other graphs |
 | `l` | Logs, full screen: `←/→` another log, `f` follow, `e` errors only, `c` clear |
 | `r` | Refresh the view |
 | `q` / `Ctrl+C` | Quit. Stops the server the UI started, and running jobs |
@@ -108,8 +110,10 @@ In the order of the menu.
   drawn back into the seconds it took.
 - *Memory* (VRAM, host RAM, the server's own) and *GPU utilisation*. On WSL they come from Windows'
   performance counters.
+- *Power* of the graphics card and the processor, and *Tokens per watt* ([what they mean](#power-and-energy)). On a small
+  terminal they are on a second page: `g`.
 
-Below them are the last request, averages and totals. **TTFT**, the time to the first token, is the
+Below them are the last request, averages, totals and the energy of this session. **TTFT**, the time to the first token, is the
 engine's own number. It matched what a client measures within 0.05 s, but leaves out waiting for a free
 slot.
 
@@ -178,7 +182,8 @@ and import. Then comes a row per engine; **Enter** opens its actions:
 
 ### Tools
 
-**Benchmarks** measures memory speed and opens the benchmark page: [below](#benchmarks).
+**Benchmarks** runs the official benchmark and shares its results, opens the benchmark page, and measures memory speed:
+[below](#benchmarks).
 
 **Logs** opens full screen: [below](#logs).
 
@@ -260,6 +265,56 @@ its VRAM (about 19 GiB for the Agents profile) and host RAM.
 
 ## Benchmarks
 
+### Official benchmark
+
+The same tests with the same settings for every model, so results from different computers can be compared. *Benchmarks →
+Official benchmark* asks for a profile. Or:
+
+```bash
+ik-local-ai-cli bench official xe-single     # run it: about 2 to 10 minutes
+ik-local-ai-cli bench results                # your results
+ik-local-ai-cli bench publish <id>           # the filled-in form on GitHub; --pr writes the file for a pull request
+```
+
+- **It measures** tokens per second, prefill, whether all tests passed, the context size and tokens per watt.
+  [How, and all published results](../benchmarks/README.md).
+- **It loads the model itself,** on its own ports. Stop running models first and don't use the computer meanwhile.
+- **Nothing is sent by the app.** *Publish a result* shows everything that is shared, then opens a form on GitHub that you
+  submit yourself. Paths and free-form engine arguments are left out.
+- Results are saved in `~/.local/share/ik-local-ai/bench/official/`.
+
+### Power and energy
+
+| Where | What |
+|---|---|
+| Dashboard | Watts and tokens per watt over the last 3 minutes, and the kWh of this session |
+| Benchmark page, *Run* and *Results* | Watts over the time of a run, energy and tokens per watt of each prompt |
+| Benchmark page, *Energy* | kWh and tokens per watt per day, per profile and per session |
+| `bench energy`, `tune trials` | The same as text |
+
+- **Tokens per watt** = tokens per second ÷ watts, the same as tokens per joule. Higher is better.
+- **A session** lasts from loading a model until it is unloaded. Its energy is in **kWh** (watts × time) and includes the time the
+  model waited. Tokens per watt count only the time it worked. Sessions of the UI and of `--headless` are saved in
+  `~/.local/share/ik-local-ai/energy/sessions.jsonl`.
+- **What counts:** the graphics card and the processor, also what other programs use of them. RAM modules, disks and the power
+  supply's losses don't, so the wall socket shows more.
+
+What a computer reports:
+
+| | WSL2 | Native Linux |
+|---|---|---|
+| **NVIDIA** | Whole card, from `nvidia-smi` | The same |
+| **Intel** | GPU chip only, from the Windows driver | From the kernel driver, whole card if it has that |
+| **AMD** | Not available | From the kernel driver |
+| **Processor** | Windows' *Energy Meter* counters | RAPL, which usually only root may read |
+
+- **GPU chip only** means without the card's memory: Intel's driver returns 0 for the rest on Battlemage cards
+  [ref: igcl-card-energy]. These numbers look better than they are, so don't compare them with those of a whole card.
+- Tested on an Arc Pro B60 under WSL2 [ref: m-power-b60-wsl]. The other sources are written after their documentation and tested with
+  simulated readings only.
+- To read RAPL without root, change the permissions of `/sys/class/powercap/intel-rapl:*/energy_uj` yourself. They are
+  closed on purpose: other programs could learn something about your computer from exact power readings.
+
 ### Memory speed
 
 Benchmarks → *Measure memory speed* (or `ik-local-ai-cli bench memory`, `--show` for the last result, `--json`) reads
@@ -309,6 +364,8 @@ in a browser* opens it (on WSL it opens in Windows). It tests models through the
 | Proofs | – | you | *Correct* / *Flawed* per reply, or A/B between two models |
 | Visual | – | you, A/B | SVG drawings and an HTML canvas animation, rendered side by side |
 | Speed | – | measured | TTFT, prefill and decode tok/s, with an 8K and a 32K-token prompt |
+
+Every category also shows [energy and tokens per watt](#power-and-energy).
 
 - **Leaderboard:** one row per profile, ranked by either score, with search, an engine filter and *only the best
   profile of each model*. Charts save as PNG or SVG, the table as CSV. `ik-local-ai-cli bench scores [--json]` prints it.

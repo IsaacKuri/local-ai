@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .config import is_wsl, mem_gib
+from .power import PowerMeter, Sessions, Track
 from .server import _bind_to_parent
 
 HISTORY = 180  # samples kept per series (1 per second -> 3 minutes)
@@ -80,6 +81,10 @@ class Snapshot:
     vram_total_gib: float | None = None
     vram_source: str = ""
     gpu_util: float | None = None
+    gpu_w: float | None = None            # power now
+    cpu_w: float | None = None
+    power_w: float | None = None          # both together
+    tokens_per_watt: float | None = None  # while it writes
     ram_used_gib: float = 0.0
     ram_total_gib: float = 0.0
     server_rss_gib: float = 0.0
@@ -99,6 +104,9 @@ class Series:
     ram: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
     rss: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
     gpu: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
+    gpu_w: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
+    cpu_w: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
+    tokens_per_watt: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
     events: deque = field(default_factory=lambda: deque(maxlen=2000))   # RequestEvent
 
 
@@ -206,18 +214,19 @@ while ($true) {
 
 
 class NvidiaSmiSampler(_Sampler):
-    """VRAM in use and GPU % of the selected NVIDIA card from one long-lived `nvidia-smi -lms`
+    """VRAM in use, GPU % and power of the selected NVIDIA card from one long-lived `nvidia-smi -lms`
     (works on native Linux and under WSL, where nvidia-smi is in /usr/lib/wsl/lib)."""
     label = "nvidia-smi"
 
     def __init__(self, pci: str = "", nth: int = 0) -> None:
         super().__init__()
+        self.power = Track()
         self._nth, self._same = nth, []           # the indexes of the cards of this model, in nvidia-smi's order
         self._want = f"0x{pci.split(':')[-1].lower()}10de" if ":" in pci else ""
         self._smi = shutil.which("nvidia-smi") or ("/usr/lib/wsl/lib/nvidia-smi"
                                                      if Path("/usr/lib/wsl/lib/nvidia-smi").exists() else "")
         self.available = bool(self._smi)
-        self.argv = [self._smi, "--query-gpu=index,pci.device_id,memory.used,utilization.gpu", "--format=csv,noheader,nounits",
+        self.argv = [self._smi, "--query-gpu=index,pci.device_id,memory.used,utilization.gpu,power.draw", "--format=csv,noheader,nounits",
                      "-lms", "1000"]
 
     def parse(self, line: str) -> None:
@@ -236,6 +245,10 @@ class NvidiaSmiSampler(_Sampler):
             self.util = float(parts[3])
         except ValueError:                  # [N/A]: some cards report only the memory
             self.util = None
+        try:
+            self.power.watts_now(float(parts[4]))
+        except (IndexError, ValueError):
+            pass
         self.updated = time.time()
 
 
@@ -316,6 +329,8 @@ class StatsCollector:
         self.snap = Snapshot()
         self.series = Series()
         self.gpu = gpu_sampler(gpu)
+        self.power = PowerMeter(gpu, self.gpu)
+        self.sessions = Sessions(self.power)
         self._prev: dict[str, float] | None = None
         self._prev_t = 0.0
         self._prev_cpu: tuple[float, float] | None = None
@@ -325,11 +340,27 @@ class StatsCollector:
 
     def start(self) -> None:
         self.gpu.start()
+        self.power.start()
         threading.Thread(target=self._loop, daemon=True).start()
 
     def stop(self) -> None:
         self._stop.set()
+        self.sessions.close()
         self.gpu.stop()
+        self.power.stop()
+
+    def follow_gpu(self, gpu) -> None:
+        """Another card was selected: read that one."""
+        self.sessions.close()
+        self.gpu.stop()
+        self.power.stop()
+        self.gpu = gpu_sampler(gpu)
+        self.power = PowerMeter(gpu, self.gpu)
+        self.sessions = Sessions(self.power)
+        for old in (self.series.vram, self.series.gpu, self.series.gpu_w, self.series.cpu_w, self.series.tokens_per_watt):
+            old.clear()
+        self.gpu.start()
+        self.power.start()
 
     def reset_rates(self) -> None:
         self._prev = None
@@ -463,6 +494,11 @@ class StatsCollector:
             s.gpu_util = self.gpu.util
             s.vram_source = self.gpu.label
         s.vram_total_gib = self.vram_total_gib or None
+        # ---- power
+        s.gpu_w, s.cpu_w, s.power_w = self.power.gpu_w, self.power.cpu_w, self.power.total_w
+        if s.power_w and s.gen_tps > 0:
+            s.tokens_per_watt = s.gen_tps / s.power_w
+        self.sessions.update(st, s.activity != "idle", s.total_generated, s.total_prompt)
         self.snap = s
         se = self.series
         se.gen_tps.append(s.gen_tps)
@@ -477,3 +513,9 @@ class StatsCollector:
         se.rss.append(s.server_rss_gib)
         if s.gpu_util is not None:
             se.gpu.append(s.gpu_util)
+        if s.gpu_w is not None:
+            se.gpu_w.append(s.gpu_w)
+        if s.cpu_w is not None:
+            se.cpu_w.append(s.cpu_w)
+        if s.power_w:
+            se.tokens_per_watt.append(s.tokens_per_watt or 0.0)

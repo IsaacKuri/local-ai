@@ -30,11 +30,13 @@ IDLE_CLOSE_S = 30 * 60
 
 
 class BenchServer:
-    def __init__(self, provider_url: str, store: Path, on_event=lambda msg: None, memory=lambda engine, preset, context: None) -> None:
+    def __init__(self, provider_url: str, store: Path, on_event=lambda msg: None, memory=lambda engine, preset, context: None,
+                 meter=None, sessions=lambda: []) -> None:
         self.provider_url = provider_url
         self.memory = memory                 # (engine id, preset id, context) -> memory map as a dict, or None
+        self.sessions = sessions             # -> the energy of past sessions, newest first
         self.on_event = on_event
-        self.runner = Runner(provider_url, store, on_event=on_event)
+        self.runner = Runner(provider_url, store, on_event=on_event, meter=meter)
         self.httpd: ThreadingHTTPServer | None = None
         self.port = 0
         self.last_request = time.time()
@@ -170,6 +172,8 @@ class _Handler(BaseHTTPRequestHandler):
             if u.path == "/api/memory":
                 m = b.memory(q.get("engine", ""), q.get("preset", ""), int(q.get("context") or 0))
                 return self._send(200, m) if m else self._send(404, {"error": "no memory data for this profile"})
+            if u.path == "/api/sessions":
+                return self._send(200, {"sessions": b.sessions()})
             if u.path == "/api/votes":
                 return self._send(200, {"votes": b.runner.votes()})
         except Exception as exc:

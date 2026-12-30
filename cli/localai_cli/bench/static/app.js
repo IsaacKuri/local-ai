@@ -68,6 +68,7 @@ document.querySelectorAll("nav button").forEach(b => b.addEventListener("click",
   if (b.dataset.tab === "board") loadBoard();
   if (b.dataset.tab === "memory") listMemory();
   if (b.dataset.tab === "results") loadRuns();
+  if (b.dataset.tab === "energy") loadEnergy();
   if (b.dataset.tab === "compare") prepareCompare();
 }));
 
@@ -169,9 +170,17 @@ function itemCells(it) {
   return [el("td", {}, about(it.model).name), el("td", {}, p.title || it.prompt), el("td", {}, it.status),
           el("td", {}, verdict), el("td", { class: "num" }, fmt(it.ttft, 2, " s")),
           el("td", { class: "num" }, fmt(it.prefill_tps, 0)), el("td", { class: "num" }, fmt(it.decode_tps, 1)),
+          el("td", { class: "num" }, fmt(it.tokens_per_watt, 2)), el("td", { class: "num" }, wh(it.joules)),
           el("td", { class: "num" }, it.completion_tokens ?? "—"), el("td", { class: "num" }, fmt(it.seconds, 0, " s"))];
 }
-const HEAD = ["Model", "Prompt", "Status", "Result", "TTFT", "Prefill tok/s", "Decode tok/s", "Out tok", "Time"];
+const HEAD = ["Model", "Prompt", "Status", "Result", "TTFT", "Prefill tok/s", "Decode tok/s", "Tok/W", "Energy", "Out tok", "Time"];
+function wh(joules) { return joules == null ? "—" : joules < 360000 ? (joules / 3600).toFixed(2) + " Wh" : (joules / 3.6e6).toFixed(3) + " kWh"; }
+// watts during a run, with the energy it used
+function runPower(run) {
+  if ((run.power || []).length < 2) return null;
+  return chartCard(powerChart(run.power, `Power during run ${run.id}`, `${wh(run.joules)} in total, with loading · ${run.models.map(m => about(m).name).join(", ").slice(0, 90)}`,
+                              run.gpu_scope === "card" ? "Card" : "GPU chip"), "power-" + run.id);
+}
 function headRow() { return el("tr", {}, HEAD.map((h, i) => el("th", { class: i >= 4 ? "num" : "" }, h))); }
 
 function renderProgress(run) {
@@ -182,6 +191,8 @@ function renderProgress(run) {
                 Object.entries(run.loads || {}).map(([m, l]) =>
                   el("span", { class: "muted" }, ` · ${about(m).name} loaded in ${l.seconds} s${l.error ? " (" + l.error + ")" : ""}`))));
   box.append(el("table", {}, headRow(), run.items.map(it => el("tr", {}, itemCells(it)))));
+  const power = runPower(run);
+  if (power) box.append(power);
 }
 
 // ----------------------------------------------------------- leaderboard --
@@ -206,12 +217,12 @@ function scoreCell(s) {
 function boardTable(rows, ranked) {
   const right = s => s ? Math.round(s.accuracy * 100) + "%" : "—", time = s => fmt(s?.seconds, 0, " s");
   let place = 0;
-  return table(["Model", ...SUITES.flatMap(s => [s.label + " score", "Right", "Time"]), "Decode tok/s", "Prefill tok/s", "First token"], rows.map(r => {
+  return table(["Model", ...SUITES.flatMap(s => [s.label + " score", "Right", "Time"]), "Decode tok/s", "Tok/W", "Prefill tok/s", "First token"], rows.map(r => {
     const m = about(r.model), s = ranked && r[ranked];
     const rank = s && s.done === s.total ? `${++place}. ` : "";
     return [el("div", { title: r.model }, el("b", {}, rank + m.base), el("div", { class: "muted" }, [m.name === m.base ? "" : profileName(m), m.engine_name, r.settings].filter(Boolean).join(" · "))),
             ...SUITES.flatMap(x => [scoreCell(r[x.id]), right(r[x.id]), time(r[x.id])]),
-            fmt(r.decode_tps, 1), fmt(r.prefill_tps, 0), fmt(r.ttft, 2, " s")];
+            fmt(r.decode_tps, 1), fmt(r.tokens_per_watt, 2), fmt(r.prefill_tps, 0), fmt(r.ttft, 2, " s")];
   }));
 }
 function renderBoard() {
@@ -235,10 +246,10 @@ function renderBoard() {
 for (const id of ["board-search", "board-engine", "board-suite", "board-best"]) $(id).addEventListener("input", renderBoard);
 $("board-csv").addEventListener("click", () => saveCsv("leaderboard-" + new Date().toISOString().slice(0, 10), [
   ["id", "model", "profile", "engine", "quantization", "settings", ...SUITES.flatMap(s => ["score", "accuracy", "seconds", "done", "total"].map(k => `${s.id}_${k}`)),
-   "decode_tps", "prefill_tps", "ttft_s"],
+   "decode_tps", "tokens_per_watt", "prefill_tps", "ttft_s"],
   ...boardRows().map(r => { const m = about(r.model);
     return [r.model, m.base, m.name, m.engine, m.quantization, r.settings, ...SUITES.flatMap(s => ["score", "accuracy", "seconds", "done", "total"].map(k => r[s.id]?.[k])),
-            r.decode_tps, r.prefill_tps, r.ttft]; })]));
+            r.decode_tps, r.tokens_per_watt, r.prefill_tps, r.ttft]; })]));
 
 // ---------------------------------------------------------------- memory --
 function listMemory() {
@@ -291,7 +302,8 @@ async function showRun(id) {
   try { [run, { rows }] = await Promise.all([api("/api/run?id=" + query), api("/api/leaderboard?run=" + query)]); } catch (e) { return; }
   document.querySelectorAll("#runs tr").forEach(tr => tr.classList.toggle("on", tr.dataset.run === id));
   clear($("summary")).append(boardTable(rows),
-    el("p", { class: "muted" }, "Times are measured from the stream; prefill = prompt tokens ÷ time to the first token. Loading the model isn't counted."));
+    el("p", { class: "muted" }, "Times are measured from the stream; prefill = prompt tokens ÷ time to the first token. Loading the model isn't counted. " +
+      "Tok/W = tokens per second ÷ watts of the graphics card and processor while the model wrote. Some drivers report only the GPU chip, not its memory."), runPower(run) || "");
   const box = clear($("items"));
   run.items.forEach((it, idx) => {
     const p = state.prompts[it.prompt] || {};
@@ -323,6 +335,26 @@ async function showRun(id) {
                   el("table", {}, headRow(), el("tr", {}, cells)), details));
   });
   filterItems();
+}
+
+// ----------------------------------------------------------------- energy --
+async function loadEnergy() {
+  let rows;
+  try { rows = (await api("/api/sessions")).sessions; } catch (e) { serverGone(); return; }
+  const box = clear($("energy"));
+  if (!rows.length) { box.append(el("p", { class: "muted" }, "No sessions yet. One is saved when a model is unloaded.")); return; }
+  const day = s => new Date(s.started * 1000).toISOString().slice(0, 10), sum = (list, key) => list.reduce((n, s) => n + (s[key] || 0), 0);
+  const perWatt = list => { const j = sum(list.filter(s => s.tokens), "busy_j"); return j ? sum(list, "tokens") / j : null; };
+  const days = [...groupBy(rows, day)].reverse().slice(-60);
+  box.append(chartCard(columnChart(days.map(([name, list]) => ({ name: name.slice(5), value: sum(list, "kwh") })), "Energy per day",
+                                   `kWh · ${sum(rows, "kwh").toFixed(3)} kWh in ${rows.length} sessions`, "kWh"), "energy-per-day"));
+  if (days.length > 1) box.append(chartCard(columnChart(days.map(([name, list]) => ({ name: name.slice(5), value: perWatt(list) || 0 })), "Tokens per watt per day",
+                                                        "while the models worked", "tok/W"), "tokens-per-watt-per-day"));
+  box.append(el("h2", {}, "By profile"), table(["Profile", "Sessions", "Hours", "kWh", "Tokens", "Tok/W"], [...groupBy(rows, s => s.title)]
+    .sort((a, b) => sum(b[1], "kwh") - sum(a[1], "kwh")).map(([title, list]) => [title, list.length, (sum(list, "seconds") / 3600).toFixed(1), sum(list, "kwh").toFixed(4),
+                                                                         sum(list, "tokens").toLocaleString(), fmt(perWatt(list), 2)])),
+    el("h2", {}, "Sessions"), table(["Started", "Profile", "Hours", "kWh", "Tokens", "Tok/W"], rows.slice(0, 200).map(s => [new Date(s.started * 1000).toLocaleString(),
+      s.title + (s.running ? " (running)" : ""), (s.seconds / 3600).toFixed(2), s.kwh.toFixed(4), s.tokens.toLocaleString(), fmt(s.tokens_per_watt, 2)]), 2));
 }
 
 // ---------------------------------------------------------------- compare --

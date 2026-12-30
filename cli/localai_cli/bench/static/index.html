@@ -63,6 +63,7 @@
   <button data-tab="run">Run</button>
   <button data-tab="results">Results</button>
   <button data-tab="compare">Compare A / B</button>
+  <button data-tab="energy">Energy</button>
   <button data-tab="memory">Memory</button>
   <button data-tab="prompts">Prompts</button>
 </nav>
@@ -127,6 +128,15 @@
     <div class="card"><h2>Items</h2>
       <div class="row"><input type="search" id="items-search" placeholder="Search model, prompt or result…"></div>
       <div id="items"></div></div>
+  </section>
+
+  <section id="tab-energy">
+    <div class="card">
+      <p class="muted">A session lasts from loading a model until it is unloaded. kWh counts all of it, Tok/W only the time the model worked.
+        Measured are the graphics card and the processor, not the whole computer. Some drivers
+        report only the GPU chip, without its memory.</p>
+      <div id="energy"></div>
+    </div>
   </section>
 
   <section id="tab-memory">

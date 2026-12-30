@@ -49,12 +49,13 @@ def test_vllm_leaves_the_reserved_memory_free():
 def test_strata_sees_the_intel_card_in_wsl(tmp_path):
     exe = tmp_path / "terminal/current/bin/strata"
     exe.parent.mkdir(parents=True)
-    exe.write_text("#!/bin/sh\ncat /sys/class/drm/card0/device/vendor /sys/class/drm/card0/device/device\necho $ZE_ENABLE_ALT_DRIVERS\n")
+    exe.write_text("#!/bin/sh\ncat /sys/class/drm/card0/device/vendor /sys/class/drm/card0/device/device\necho $ZE_ENABLE_ALT_DRIVERS $NEOReadDebugKeys $RebuildPrecompiledKernels\n")
     exe.chmod(0o755)
     env = {**os.environ, "STRATA_HOME": str(tmp_path), "LOG_DIR": str(tmp_path / "logs"), "GPU_VENDOR": "intel", "GPU_ARCH": "bmg-g21",
            "GPU_PCI": "8086:e211", "IK_ACTIVITY_BY_CLI": "1"}
     r = subprocess.run([REPO / "engines/strata/helpers/engine.sh", "plan"], env=env, capture_output=True, text=True, timeout=30)
-    assert r.stdout.split()[-3:] == ["0x8086", "0xe211", "libze_intel_gpu.so.1"], r.stdout + r.stderr
+    # the last two: without them Strata loses the card after a few prompts [ref: m-strata-b60-crash]
+    assert r.stdout.split()[-5:] == ["0x8086", "0xe211", "libze_intel_gpu.so.1", "1", "1"], r.stdout + r.stderr
 
 
 def test_ram_limit_reaches_llama_cpp():

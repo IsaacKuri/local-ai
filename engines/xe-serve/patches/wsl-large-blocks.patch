@@ -1,32 +1,20 @@
 diff --git a/src/l0_runtime.cpp b/src/l0_runtime.cpp
-index 145da3e..36afbe1 100644
+index 145da3e..2586bdb 100644
 --- a/src/l0_runtime.cpp
 +++ b/src/l0_runtime.cpp
-@@ -1,6 +1,7 @@
- // SPDX-License-Identifier: Apache-2.0
- // Copyright 2026 xe-serve contributors
- 
+@@ -10,2 +10,3 @@
+ #include "spin_wait.hpp"
 +#include <unistd.h>
- #include <algorithm>
- #include "l0_runtime.hpp"
- #include "l0_module_path.hpp"
-@@ -491,8 +492,12 @@ L0Runtime::~L0Runtime() {
-         if (record(zeMemFree(context_, hp.first)) == ZE_RESULT_SUCCESS) HostPinBudget::process().release(hp.second);
+ #include <cstdlib>
+@@ -492,2 +493,7 @@ L0Runtime::~L0Runtime() {
      }
-     host_allocs_.clear();
--    for (const auto& dp : device_allocs_) record(zeMemFree(context_, dp.first));
-+    for (const auto& dp : device_allocs_) {
-+        auto mit = device_mapped_.find(dp.first);
-+        record(mit != device_mapped_.end() ? free_device_mapped(dp.first, mit->second) : zeMemFree(context_, dp.first));
++    for (auto& dm : device_mapped_) {
++        record(free_device_mapped(dm.first, dm.second));
++        device_allocs_.erase(dm.first);
 +    }
-     device_allocs_.clear();
 +    device_mapped_.clear();
-     if (owns_context_ && context_) record(zeContextDestroy(context_));
-     if (teardown_confirmed_) *teardown_confirmed_ = ok;
- }
-@@ -769,10 +774,60 @@ inline uint64_t pin_current_available(uint64_t bytes) {
- }
- } // namespace
+     host_allocs_.clear();
+@@ -771,2 +777,50 @@ inline uint64_t pin_current_available(uint64_t bytes) {
  
 +// WSL2 fails any single allocation of 4 GiB or more with 0x70000003, however much VRAM is free. Physical blocks of
 +// 1 GiB mapped next to each other give the same contiguous range.
@@ -77,24 +65,20 @@ index 145da3e..36afbe1 100644
 +}
 +
  void* L0Runtime::alloc_device_impl(size_t bytes, size_t align, bool uncompressed) {
-     if (bytes == 0) bytes = 64;
+@@ -774,3 +828,5 @@ void* L0Runtime::alloc_device_impl(size_t bytes, size_t align, bool uncompressed
      check_vram_budget(bytes, vram_capped_ ? "simulated --vram-cap" : "device allocation");
 -    if (max_alloc_bytes_ > 0 && bytes > max_alloc_bytes_) {
 +    static const bool wsl = ::access("/dev/dxg", F_OK) == 0;
 +    const bool mapped = wsl && bytes > (3584ull << 20);
 +    if (!mapped && max_alloc_bytes_ > 0 && bytes > max_alloc_bytes_) {
          char buf[256];
-         std::snprintf(buf, sizeof(buf),
-                       "Single GPU allocation %.2f GiB exceeds device maxMemAllocSize (%.2f GiB) on %s. Reduce --max-seq.",
-@@ -787,11 +842,18 @@ void* L0Runtime::alloc_device_impl(size_t bytes, size_t align, bool uncompressed
-     ddesc.flags = 0;
-     ddesc.ordinal = 0;
+@@ -789,3 +845,4 @@ void* L0Runtime::alloc_device_impl(size_t bytes, size_t align, bool uncompressed
      void* ptr = nullptr;
 -    ze_check(zeMemAllocDevice(context_, &ddesc, bytes, align, device_, &ptr), "zeMemAllocDevice");
 +    if (mapped) ptr = alloc_device_mapped(bytes);
 +    else ze_check(zeMemAllocDevice(context_, &ddesc, bytes, align, device_, &ptr), "zeMemAllocDevice");
      try {
-         device_allocs_.emplace(ptr, bytes);
+@@ -793,3 +850,9 @@ void* L0Runtime::alloc_device_impl(size_t bytes, size_t align, bool uncompressed
      } catch (...) {
 -        (void)zeMemFree(context_, ptr);
 +        if (mapped) {
@@ -105,11 +89,7 @@ index 145da3e..36afbe1 100644
 +            (void)zeMemFree(context_, ptr);
 +        }
          throw;
-     }
-     alloc_device_bytes_ += bytes;
-@@ -807,7 +869,13 @@ void L0Runtime::free_device(void* ptr, size_t bytes) {
-     sync(); // nothing queued may still read the allocation
-     if (copy_cl_) sync_bcs();
+@@ -809,3 +872,9 @@ void L0Runtime::free_device(void* ptr, size_t bytes) {
      if (queue_) sync_queue();
 -    ze_check(zeMemFree(context_, ptr), "zeMemFree");
 +    if (auto mit = device_mapped_.find(ptr); mit != device_mapped_.end()) {
@@ -120,28 +100,18 @@ index 145da3e..36afbe1 100644
 +        ze_check(zeMemFree(context_, ptr), "zeMemFree");
 +    }
      kernel_dispatch_cache_.clear(); // prevent stale pointer-bit reuse across zeMemAlloc/zeMemFree
-     device_allocs_.erase(it);
-     alloc_device_bytes_ = alloc_device_bytes_ >= alloc_bytes ? alloc_device_bytes_ - alloc_bytes : 0;
 diff --git a/src/l0_runtime.hpp b/src/l0_runtime.hpp
 index 5d21d80..99ca0ad 100644
 --- a/src/l0_runtime.hpp
 +++ b/src/l0_runtime.hpp
-@@ -134,6 +134,9 @@ public:
-     size_t spilling_kernel_count_ = 0;
-     bool allow_kernel_spills_ = false;
+@@ -136,2 +136,5 @@ public:
      std::unordered_map<void*, size_t> device_allocs_;
 +    // WSL2: allocations too large for one block, as an address range over several (alloc_device_mapped)
 +    struct MappedAlloc { size_t reserved = 0; std::vector<std::pair<ze_physical_mem_handle_t, size_t>> blocks; };
 +    std::unordered_map<void*, MappedAlloc> device_mapped_;
      std::unordered_map<void*, size_t> host_allocs_;
-     ZexImportExtPtrFn  zex_import_ext_ptr_  = nullptr;
-     ZexReleaseExtPtrFn zex_release_ext_ptr_ = nullptr;
-@@ -521,6 +524,8 @@ private:
-     void register_kernel_props(ze_kernel_handle_t k, const std::string& name, bool optional_kernel);
-     void validate_kernel_dispatch(ze_kernel_handle_t k) const;
+@@ -523,2 +526,4 @@ private:
      void* alloc_device_impl(size_t bytes, size_t align, bool uncompressed);
 +    void* alloc_device_mapped(size_t bytes);
 +    ze_result_t free_device_mapped(void* va, MappedAlloc& m);
      void* alloc_host_impl(size_t bytes, size_t align, uint32_t flags);
-     template <class Poll, class Wait> ze_result_t host_wait(Poll&& poll, Wait&& wait); // poll() / wait(timeout_ns)
-     template <class Wait> ze_result_t host_wait(Wait&& wait); // wait(timeout_ns) -> ze_result_t

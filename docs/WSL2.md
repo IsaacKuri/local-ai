@@ -160,7 +160,9 @@ Ubuntu's Intel driver (26.05), some of that code calculates wrongly, and only fo
 compared with the CPU, 35 were right [ref: m-vllm-b60-wsl].
 
 - **Fix:** `RebuildPrecompiledKernels=1` makes the driver compile the code itself. Then 52 operations were right, and the
-  last one only differs by the same rounding as on the CPU. The app sets this for vLLM. The first start takes longer.
+  last one only differs by the same rounding as on the CPU. The app sets this for vLLM and Strata. The first use takes longer.
+- **Strata crashed instead.** It lost the card after a few new prompts, in 5 of 5 starts. With this setting it didn't crash
+  [ref: m-strata-b60-crash].
 - **What pointed to it:** the same routine, compiled on this PC, was right.
 - **Not known:** why the ready-made code fails, and whether native Linux has the same problem.
 
@@ -243,7 +245,7 @@ On an Intel card, besides the driver setting that all of them need:
 |---|---|---|
 | **xe-serve** | Larger blocks, address workaround, two patches for large models | The fastest here for Qwen4 and Gemma-4 26B |
 | **llama.cpp** | None. It is compiled here, for this driver | Runs without a patch |
-| **Strata** | A description of the card | Qwen4 at 71-73 tok/s |
+| **Strata** | A description of the card, recompiled GPU code | Qwen4 at 71-73 tok/s |
 | **vLLM** | Three patches, recompiled GPU code, a share of the card that follows what is free | Gemma-4 26B at 57-60 tok/s with 115K tokens of context, Qwen4 too slow to use |
 
 llama.cpp needed the least. It is compiled on your PC, and doesn't use PyTorch.

@@ -54,6 +54,7 @@ class MainScreen(Screen):
         Binding("right", "focus_content", "Enter view", show=False),
         Binding("left", "focus_nav", "Menu", show=False),
         Binding("l", "app.open_logs", "Logs"),
+        Binding("g", "graphs", "Other graphs"),
         Binding("r", "refresh_view", "Refresh", show=False),
         Binding("q", "app.quit_app", "Quit"),
     ]
@@ -97,6 +98,7 @@ class MainScreen(Screen):
             self.query_one("#content", ContentSwitcher).current = key
             if self.view:
                 self.view.opened()
+            self.refresh_bindings()
             self.app.tick()
 
     @on(ListView.Selected, "#nav")
@@ -125,6 +127,15 @@ class MainScreen(Screen):
         nav.index = [c.id for c in nav.children].index(f"nav-{key}")
         self.query_one("#content", ContentSwitcher).current = key
         self.call_after_refresh(self.action_focus_content)
+
+    def action_graphs(self) -> None:
+        self.view.next_page()
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if action == "graphs":                  # only where the dashboard can't show all graphs at once
+            v = self.view if self.is_mounted else None
+            return isinstance(v, DashboardView) and not v.fits_all
+        return True
 
     def action_refresh_view(self) -> None:
         self.view.rescan()
@@ -220,6 +231,8 @@ class LocalAIApp(ProfilesMixin, MemoryMixin, RecommendMixin, SetupMixin, Downloa
         """Main thread: load a preset because a provider request asked for it."""
         if self._mem_stage:
             return "the memory speed test is running; try again in a few seconds"
+        if self._official is not None:
+            return "the official benchmark is running; try again when it is done"
         advice = self.manager.advise(p)
         err = self.manager.start(p)
         if advice and not err:
@@ -252,6 +265,8 @@ class LocalAIApp(ProfilesMixin, MemoryMixin, RecommendMixin, SetupMixin, Downloa
         if self.router:
             self.router.stop()
         self.jobs.cancel_all()
+        if self._official_proc:
+            self._official_proc.terminate()
         self.manager.shutdown()
         self.stats.stop()
 
@@ -431,6 +446,9 @@ class LocalAIApp(ProfilesMixin, MemoryMixin, RecommendMixin, SetupMixin, Downloa
             return
         if self._mem_stage:
             self.notify("The memory speed test is running; start the model in a few seconds", severity="warning")
+            return
+        if self._official is not None:
+            self.notify("The official benchmark is running (Benchmarks)", severity="warning")
             return
         eng = self.ctx.engines[p.engine]
         if err := self.preflight(eng, p):

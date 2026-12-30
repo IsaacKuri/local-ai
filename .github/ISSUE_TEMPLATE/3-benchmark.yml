@@ -1,0 +1,82 @@
+name: Publish a benchmark result
+description: The result of the official benchmark on your computer
+title: "Benchmark: "
+labels: [benchmark]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The app fills this in: **Benchmarks → Publish a result**, or `ik-local-ai-cli bench publish <id>`.
+        How to run the benchmark: [benchmarks/README.md](https://github.com/IsaacKuri/local-ai/blob/main/benchmarks/README.md)
+  - type: input
+    id: card
+    attributes:
+      label: Graphics card
+      description: All cards that were used, with their memory.
+      placeholder: Intel Arc Pro B60 24 GB
+    validations:
+      required: true
+  - type: input
+    id: driver
+    attributes:
+      label: Driver version
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: WSL2 or native Linux, processor, RAM
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      description: With its quantization
+    validations:
+      required: true
+  - type: input
+    id: engine
+    attributes:
+      label: Engine and version
+    validations:
+      required: true
+  - type: input
+    id: context
+    attributes:
+      label: Context size
+    validations:
+      required: true
+  - type: input
+    id: decode
+    attributes:
+      label: Writing, tokens per second
+    validations:
+      required: true
+  - type: input
+    id: prefill
+    attributes:
+      label: Prefill, tokens per second
+    validations:
+      required: true
+  - type: input
+    id: tests
+    attributes:
+      label: Tests passed
+      placeholder: ✓ 6/6
+    validations:
+      required: true
+  - type: input
+    id: watt
+    attributes:
+      label: Tokens per watt
+      description: Leave it empty if your computer doesn't report power.
+  - type: textarea
+    id: result
+    attributes:
+      label: Result file
+      description: "The whole file: `ik-local-ai-cli bench results <id> --json`"
+      render: json
+    validations:
+      required: true

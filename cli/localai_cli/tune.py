@@ -30,11 +30,14 @@ from pathlib import Path
 from . import activity, enginelog
 from . import modelsetup as ms
 from .config import AI_TUNED, CLI_DIR, DATA_DIR, Context, Preset, slug
+from .power import KWH, Energy, PowerMeter, tokens_per_watt
 
 TRIALS_DIR = DATA_DIR / "tuning" / "trials"
 TESTS = ("speed", "needle", "tools", "json", "math", "vision")
 DEFAULT_TESTS = TESTS
+IDLE_S = 5                             # how long the power without the model is measured
 TEST_PORTS = (28741, 28742)            # provider, engine (the engine itself listens on engine+1)
+MIN_POWER_S = 2.0                      # shorter replies hold too few power readings
 CHARS_PER_TOKEN = 3.6                  # filler sizing only; the reports use the engine's own token counts
 
 
@@ -67,6 +70,7 @@ def _stream(url: str, body: dict, timeout: float) -> dict:
     body = dict(body, stream=True, stream_options={"include_usage": True})
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
     t0 = time.perf_counter()
+    clock = time.time() - t0            # the power readings use the time of day
     first = last = 0.0
     pieces, usage, timings, text = 0, {}, {}, []
     try:
@@ -97,7 +101,7 @@ def _stream(url: str, body: dict, timeout: float) -> dict:
         raise TrialError(f"HTTP {exc.code}: {exc.read().decode(errors='replace')[:300]}") from None
     end = time.perf_counter()
     return {"ttft": (first - t0) if first else None, "gen_s": (last - first) if first else None, "total_s": end - t0,
-            "pieces": pieces, "usage": usage, "timings": timings, "text": "".join(text)}
+            "wrote": (clock + first, clock + last) if first else None, "pieces": pieces, "usage": usage, "timings": timings, "text": "".join(text)}
 
 
 def _filler(tokens: int, seed: str) -> str:
@@ -134,8 +138,8 @@ def _content(d: dict) -> str:
 
 
 # ------------------------------------------------------------------- tests ---
-def _test_speed(url, model, prompt_tokens, gen_tokens, repeat, timeout) -> dict:
-    runs = []
+def _test_speed(url, model, prompt_tokens, gen_tokens, repeat, timeout, meter=None) -> dict:
+    runs, used, wrote = [], None, 0
     for _ in range(max(1, repeat)):
         nonce = secrets.token_hex(4)          # a new prefix every run: no prompt cache hits
         prompt = (f"[{nonce}] Background notes follow.\n{_filler(prompt_tokens, nonce)}\n\n"
@@ -151,6 +155,10 @@ def _test_speed(url, model, prompt_tokens, gen_tokens, repeat, timeout) -> dict:
                "engine_prefill_tps": round(tm["prompt_per_second"], 1) if tm.get("prompt_per_second") else None,
                "engine_decode_tps": round(tm["predicted_per_second"], 1) if tm.get("predicted_per_second") else None}
         runs.append(run)
+        if meter and r["wrote"] and r["gen_s"] >= MIN_POWER_S:
+            meter.settle(r["wrote"][1])
+            if e := meter.energy(*r["wrote"]):
+                used, wrote = used + e if used else e, wrote + ctok - 1
 
     def med(key):
         vals = [x[key] for x in runs if x.get(key)]
@@ -159,7 +167,17 @@ def _test_speed(url, model, prompt_tokens, gen_tokens, repeat, timeout) -> dict:
     prefill = med("engine_prefill_tps") or med("client_prefill_tps")
     return {"name": "speed", "ok": bool(decode), "decode_tps": decode, "prefill_tps": prefill,
             "ttft_s": med("ttft_s"), "source": "engine timings" if med("engine_decode_tps") else "client clock",
-            "runs": runs, "detail": f"decode {decode} tok/s, prefill {prefill} tok/s at ~{runs[-1]['prompt_tokens']} tokens"}
+            "power": power_summary(wrote, used), "runs": runs, "detail": f"decode {decode} tok/s, prefill {prefill} tok/s at ~{runs[-1]['prompt_tokens']} tokens"}
+
+
+def power_summary(tokens: int, e: Energy | None) -> dict | None:
+    """Watts and tokens per watt while the model wrote; None when it wasn't measured or was too short."""
+    if not e:
+        return None
+    return {"measured": [n for n, v in (("gpu", e.gpu), ("cpu", e.cpu)) if v is not None], "seconds": round(e.seconds, 1),
+            "gpu_w": None if e.gpu is None else round(e.gpu / e.seconds, 1), "cpu_w": None if e.cpu is None else round(e.cpu / e.seconds, 1),
+            "total_w": round(e.watts, 1), "tokens_per_watt": round(tokens_per_watt(tokens, e) or 0, 3),
+            "tokens_per_watt_gpu": round(tokens / e.gpu, 3) if e.gpu else None}
 
 
 def _test_needle(url, model, tokens, timeout) -> dict:
@@ -301,6 +319,14 @@ def run_trial(ctx: Context, preset_id: str, sets: dict[str, str], tests: list[st
     except Exception:  # no telemetry is a missing number, not a failed trial
         sampler = None
     baseline = getattr(sampler, "vram_bytes", None) if sampler else None
+    meter = PowerMeter(ctx.gpu, sampler)
+    meter.start()
+    end = time.time() + 6
+    while not meter.available and time.time() < end:
+        time.sleep(0.1)
+    if meter.available:
+        time.sleep(IDLE_S + 3)    # the start of this program is over by then:               # what the machine uses without the model
+    idle = meter.energy(time.time() - IDLE_S, time.time())
     if sampler:
         rec["vram_source"] = getattr(sampler, "label", type(sampler).__name__)
         threading.Thread(target=_sample_vram, args=(sampler, stop_s, peak), daemon=True).start()
@@ -310,7 +336,7 @@ def run_trial(ctx: Context, preset_id: str, sets: dict[str, str], tests: list[st
     for k, v in overrides.items():
         cmd += ["--set", f"{k}={v}"]
     env = {**os.environ, "IK_PROVIDER_PORT": str(pport), "PORT": str(eport), "PYTHONUNBUFFERED": "1",
-           "IK_LAN": "0", "IK_REQUIRE_KEY_LOCAL": "0"}        # the trial's own provider: test ports, no LAN, no key
+           "IK_TRIAL": "1", "IK_LAN": "0", "IK_REQUIRE_KEY_LOCAL": "0"}        # the trial's own provider: test ports, no LAN, no key
     say(f"trial {tid}: starting {trial_p.name}" + (f" with {overrides}" if overrides else ""))
     t0 = time.time()
     with open(log_path, "w") as logf:
@@ -348,12 +374,13 @@ def run_trial(ctx: Context, preset_id: str, sets: dict[str, str], tests: list[st
             with contextlib.suppress(TrialError, OSError):
                 _post(chat, {"model": model_key, "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 8},
                       request_timeout)                                   # warm-up (kernel compiles, caches)
-            runners = {"speed": lambda: _test_speed(chat, model_key, prompt_tokens, gen_tokens, repeat, request_timeout),
+            runners = {"speed": lambda: _test_speed(chat, model_key, prompt_tokens, gen_tokens, repeat, request_timeout, meter),
                        "needle": lambda: _test_needle(chat, model_key, needle_tokens or prompt_tokens, request_timeout),
                        "tools": lambda: _test_tools(chat, model_key, request_timeout),
                        "json": lambda: _test_json(chat, model_key, request_timeout),
                        "math": lambda: _test_math(chat, model_key, request_timeout),
                        "vision": lambda: _test_vision(chat, model_key, request_timeout)}
+            began = time.time()
             for t in tests:
                 ts = time.time()
                 try:
@@ -369,6 +396,10 @@ def run_trial(ctx: Context, preset_id: str, sets: dict[str, str], tests: list[st
                     break
             if rec["status"] == "running":
                 rec["status"] = "ok"
+            meter.settle(time.time())
+            used = meter.energy(began, time.time())
+            rec["kwh"] = round(used.total / KWH, 5) if used else None
+            rec["power_series"] = meter.series(began, time.time())
     finally:
         if proc.poll() is None:
             with contextlib.suppress(OSError):
@@ -380,6 +411,7 @@ def run_trial(ctx: Context, preset_id: str, sets: dict[str, str], tests: list[st
                     os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait(10)
         stop_s.set()
+        meter.stop()
         if sampler:
             with contextlib.suppress(Exception):
                 sampler.stop()
@@ -398,6 +430,9 @@ def run_trial(ctx: Context, preset_id: str, sets: dict[str, str], tests: list[st
             enginelog.last_error(log_path.read_text(errors="replace").splitlines()[-200:]) or rec["status"]
     sp = next((t for t in rec["tests"] if t["name"] == "speed"), {})
     rec["decode_tps"], rec["prefill_tps"] = sp.get("decode_tps"), sp.get("prefill_tps")
+    rec["power"] = {**sp["power"], "idle_w": round(idle.watts, 1) if idle else None} if sp.get("power") else None
+    if rec["power"] and "gpu" in rec["power"]["measured"]:
+        rec["power"]["gpu_scope"] = meter.gpu_scope
     ran = rec["tests"]
     rec["score"] = {"passed": sum(1 for t in ran if t["ok"]), "failed": sum(1 for t in ran if not t["ok"]),
                     "total": len(ran)}

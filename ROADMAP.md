@@ -7,6 +7,7 @@ Planned work. When an item ships it moves to `CHANGELOG.md`.
 - [Hugging Face models: what is left](#hugging-face-models-what-is-left)
 - [Testing on other GPUs](#testing-on-other-gpus)
 - [Several cards](#several-cards)
+- [Power and energy](#power-and-energy)
 - [Shared work (no GPU needed)](#shared-work-no-gpu-needed)
 
 Research as of 2026-12-16: versions and repos were checked then, and items marked
@@ -124,6 +125,12 @@ These need the hardware. The recipe is in [engines/TESTING-GPUS.md](engines/TEST
 - [ ] Split a model over two cards of one make: llama.cpp (`--split-mode`) and vLLM (`--tensor-parallel-size`) can.
 - [ ] Keep a build per card, not only the active one and the one before it.
 - [ ] Under WSL2, build xe-serve's large blocks from pieces smaller than 1 GiB [ref: m-wsl-vram-limit].
+
+## Power and energy
+
+- [ ] Test the readings on NVIDIA, on AMD, and on native Linux.
+- [ ] Read the whole card on Intel Battlemage once the driver reports it [ref: igcl-card-energy].
+- [ ] AMD cards under WSL2.
 
 ## Shared work (no GPU needed)
 

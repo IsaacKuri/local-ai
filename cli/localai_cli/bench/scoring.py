@@ -92,6 +92,7 @@ def leaderboard(runs: list[dict], prompts: dict[str, dict], canonical=lambda mod
                 "results": sum(map(len, tried.values()))} if tried else None
         items = [i for x in by_prompt.values() for i in x if i.get("status") == "done"]
         row["decode_tps"] = _median([i.get("decode_tps") for i in items])
+        row["tokens_per_watt"] = _median([i.get("tokens_per_watt") for i in items])
         row["ttft"] = _median([i.get("ttft") for i in items if (i.get("prompt_tokens") or 0) < 1000])
         row["prefill_tps"] = _median([i.get("prefill_tps") for i in items if (i.get("prompt_tokens") or 0) > 1000])
         if any(row[s] for s in SUITES) or row["decode_tps"]:

@@ -9,6 +9,7 @@ from textual.containers import Grid, Vertical
 from textual.widgets import Static
 from textual_plotext import PlotextPlot
 
+from .power import session_text
 from .stats import HISTORY
 from .views import View
 
@@ -18,6 +19,10 @@ PHASE_STYLE = {
     "external": ("● running (outside GUI)", "cyan"), "crashed": ("✖ exited with error", "red"),
     "unloaded": ("◌ unloaded (idle)", "cyan"),
 }
+
+PLOTS = ("gen", "prefill", "mem", "gpu", "power", "watt")
+POWER_PLOTS = ("power", "watt")
+YELLOW = (230, 180, 80)      # plotext draws its "yellow" in blue
 
 
 def fmt_uptime(t0: float) -> str:
@@ -30,16 +35,38 @@ def fmt_uptime(t0: float) -> str:
 class DashboardView(View, Vertical):
     DEFAULT_CSS = """
     #dash-status { height: auto; padding: 0 1; border-bottom: solid $primary-darken-3; }
-    #plots { grid-size: 2 2; grid-gutter: 0 1; height: 1fr; }
+    #plots { grid-size: 2 3; grid-gutter: 0 1; height: 1fr; }
     #dash-counters { height: auto; padding: 0 1; border-top: solid $primary-darken-3; }
     """
 
     def compose(self) -> ComposeResult:
         yield Static(id="dash-status")
         with Grid(id="plots"):
-            for name in ("gen", "prefill", "mem", "gpu"):
+            for name in PLOTS:
                 yield PlotextPlot(id=f"plot-{name}")
         yield Static(id="dash-counters")
+
+    power_page = False                    # a small terminal shows the power graphs on a page of their own
+
+    @property
+    def fits_all(self) -> bool:
+        return self.size.width >= 120 and self.size.height >= 26 or self.size.height >= 45
+
+    def on_resize(self) -> None:
+        self.place_graphs()
+
+    def place_graphs(self) -> None:
+        for name in PLOTS:
+            self.query_one(f"#plot-{name}").display = self.fits_all or (name in POWER_PLOTS) == self.power_page
+        grid = self.query_one("#plots", Grid).styles
+        grid.grid_size_columns = 3 if self.fits_all and self.size.width >= 120 else 2
+        grid.grid_size_rows = 3 if self.fits_all and self.size.width < 120 else 1 if self.power_page and not self.fits_all else 2
+        self.screen.refresh_bindings()
+
+    def next_page(self) -> None:
+        self.power_page = not self.power_page
+        self.place_graphs()
+        self.sync()
 
     def sync(self) -> None:
         app = self.app
@@ -97,6 +124,14 @@ class DashboardView(View, Vertical):
             gpu_plot.plt.title("GPU utilisation  % — n/a (needs nvidia-smi, amdgpu sysfs or WSL counters)")
             self._plot("plot-gpu", lines=[], ymax=100)
 
+        # 5) power, 6) tokens per watt
+        gpu_name = app.stats.power.gpu_name
+        names = [n for n, v in ((gpu_name, snap.gpu_w), ("processor", snap.cpu_w)) if v is not None]
+        self._fit_title("plot-power", f"Power  W  ({' and '.join(names)})" if names else "Power  W — not reported by this machine", "Power W")
+        self._plot("plot-power", lines=[(list(se.cpu_w), "processor", "cyan"), (list(se.gpu_w), gpu_name, "yellow")])
+        self._fit_title("plot-watt", "Tokens per watt  (generation tok/s ÷ " + (" + ".join(names) or "power") + ")", "Tokens per watt")
+        self._plot("plot-watt", lines=[(list(se.tokens_per_watt), "tok/W", "green")], ymax=max([*se.tokens_per_watt, 0.1]) * 1.15)
+
         # ---- counters
         def f(v, fmt, unit=""):
             return (format(v, fmt) + unit) if v is not None else "—"
@@ -126,7 +161,21 @@ class DashboardView(View, Vertical):
             "\n", ("3 min ", "bold"), f"{snap.window_requests} req · TTFT {f(snap.avg_ttft, '.2f', ' s')}"
             f" · prefill {f(snap.avg_prefill_tps, ',.0f', ' tok/s')} · decode {f(snap.avg_decode_tps, ',.1f', ' tok/s')}",
             "   ", ("Totals ", "bold"), f"{snap.total_requests:,} req · {snap.total_generated:,} gen · "
-            f"{snap.total_prompt:,} prompt tok · cache {snap.cached_ratio * 100:.0f}% · MTP {acc} · failed {snap.failed}"))
+            f"{snap.total_prompt:,} prompt tok · cache {snap.cached_ratio * 100:.0f}% · MTP {acc} · failed {snap.failed}",
+            "\n", ("Power ", "bold"), self._power_text(snap, gpu_name), "   ", ("Session ", "bold"), self._session_text(app.stats.sessions)))
+
+    @staticmethod
+    def _power_text(snap, gpu_name: str) -> str:
+        if snap.power_w is None:
+            return "not reported by this machine"
+        parts = " + ".join(f"{n} {v:.0f}" for n, v in ((gpu_name, snap.gpu_w), ("CPU", snap.cpu_w)) if v is not None)
+        return f"{parts} W" + (f" · {snap.tokens_per_watt:.2f} tok/W" if snap.tokens_per_watt else "")
+
+    @staticmethod
+    def _session_text(sessions) -> str:
+        if s := sessions.now:
+            return session_text(s)
+        return f"— (last: {session_text(sessions.last)})" if sessions.last else "—"
 
     def _fit_title(self, pid: str, long: str, short: str) -> None:
         """plotext drops a title wider than the plot, so pick one that fits."""
@@ -137,16 +186,18 @@ class DashboardView(View, Vertical):
         """lines: [(ys, label, colour)] one value per second, newest last.
         points: [(xs, ys, label, colour)] events at x = seconds ago."""
         w = self.query_one(f"#{pid}", PlotextPlot)
+        if not w.display:
+            return
         plt = w.plt
         plt.clear_data()
         has_data = False
         for ys, lab, col in lines:
             if ys:
-                plt.plot(list(range(-len(ys) + 1, 1)), list(ys), label=lab, color=col, marker="braille")
+                plt.plot(list(range(-len(ys) + 1, 1)), list(ys), label=lab, color=YELLOW if col == "yellow" else col, marker="braille")
                 has_data = True
         for xs, ys, lab, col in points:
             if xs:
-                plt.scatter(xs, ys, label=lab, color=col, marker="●")
+                plt.scatter(xs, ys, label=lab, color=YELLOW if col == "yellow" else col, marker="●")
                 has_data = True
         if not has_data:
             plt.plot([0], [0], color="gray")

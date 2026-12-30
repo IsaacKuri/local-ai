@@ -60,6 +60,35 @@ function scatterChart(points, title, subtitle, color) {
                           label(left + plotW + 24, top + 8 + i * 19, `${i + 1}  ${cut(p.name, 46)}`, { "font-size": 11.5 })]));
 }
 
+// points: [[time in seconds, GPU watts, processor watts]]; a part that isn't measured is null
+const PARTS = [["", "#e6a23c", 1], ["Processor", "#4fb3ff", 2]];
+function powerChart(points, title, subtitle, gpu) {
+  const width = 900, height = 300, left = 60, right = 20, top = 84, bottom = 44, w = width - left - right, h = height - top - bottom;
+  const from = points[0][0], span = Math.max(1, points.at(-1)[0] - from), most = Math.max(10, ...points.flatMap(p => [p[1] || 0, p[2] || 0])) * 1.1;
+  const x = t => left + w * (t - from) / span, y = v => top + h * (1 - v / most);
+  const line = i => points.filter(p => p[i] != null).map((p, n) => `${n ? "L" : "M"}${x(p[0]).toFixed(1)} ${y(p[i]).toFixed(1)}`).join("");
+  const parts = PARTS.filter(([, , i]) => points.some(p => p[i] != null)), ticks = [0, .25, .5, .75, 1];
+  const time = s => span < 300 ? Math.round(s) + " s" : (s / 60).toFixed(span < 1200 ? 1 : 0) + " min";
+  return frame(width, height, title, subtitle, legend(left, 70, parts.map(([name, color]) => [name || gpu, color])),
+    ticks.map(t => [svg("line", { x1: left, x2: left + w, y1: y(most * t), y2: y(most * t), stroke: CHART.grid }),
+                    label(left - 8, y(most * t) + 4, Math.round(most * t) + " W", { "text-anchor": "end", fill: CHART.muted }),
+                    label(left + w * t, height - 18, time(span * t), { "text-anchor": "middle", fill: CHART.muted })]),
+    parts.map(([, color, i]) => svg("path", { d: line(i), fill: "none", stroke: color, "stroke-width": 1.8 })));
+}
+
+// columns: [{ name, value }]
+function columnChart(columns, title, subtitle, unit) {
+  const width = 900, height = 260, left = 60, top = 70, w = width - left - 20, h = height - top - 40, step = w / columns.length;
+  const most = Math.max(...columns.map(c => c.value)) || 1, every = Math.ceil(columns.length / 12);
+  return frame(width, height, title, subtitle,
+    [0, .5, 1].map(t => [svg("line", { x1: left, x2: left + w, y1: top + h * (1 - t), y2: top + h * (1 - t), stroke: CHART.grid }),
+                         label(left - 8, top + h * (1 - t) + 4, (most * t).toPrecision(2), { "text-anchor": "end", fill: CHART.muted })]),
+    columns.map((c, i) => { const tall = h * c.value / most;
+      return [svg("rect", { x: left + i * step + 1, y: top + h - tall, width: Math.max(1, Math.min(60, step - 3)), height: tall, fill: CHART.single, rx: 2 },
+                  svg("title", {}, `${c.name}: ${c.value.toPrecision(3)} ${unit}`)),
+              i % every ? null : label(left + i * step + 1, height - 20, c.name, { fill: CHART.muted, "font-size": 11 })]; }));
+}
+
 // m: a memory map (memmap.py). One bar per place, then the layers, then the context lengths.
 function memoryChart(m) {
   const width = 900, left = 20, w = width - 40, out = [];

@@ -157,6 +157,8 @@ notes     = "What it is for, in one or two sentences."
   row in the install dialog (`engine install --without ID` / `--with ID`); the choice is remembered.
 - `install` calls `ik_apply_patches <checkout> <engine-id>` right after the checkout. If the lines around a change
   moved, it is merged. **A patch that doesn't fit fails the build**, and the active version stays.
+- Make diffs with one line of context (`git diff -U1`), next to lines upstream rarely changes. An unrelated line added beside
+  the change then doesn't break the patch. Check it on the oldest and newest version you support, and load a model with it.
 - Applied ids are recorded in the build (`.ik-patches`). When the active build lacks one, Engine settings offers
   to rebuild.
 - A model that can't run without a patch lists it in its manifest: `needs_patches = ["wsl-large-blocks"]`. It is

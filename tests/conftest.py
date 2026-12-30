@@ -43,8 +43,9 @@ def home(monkeypatch):
     (cfg / "provider-keys.json").write_text('{"secret": true}')
     (BASE / "models/fake-model").mkdir(parents=True)
     (BASE / "models/fake-model/model.bin").write_bytes(b"x" * (1 << 20))
-    from localai_cli import diskspace
+    from localai_cli import diskspace, power
     monkeypatch.setattr(diskspace, "host_disk", lambda: None)      # the tests' disk isn't the machine's
+    monkeypatch.setattr(power.PowerMeter, "start", lambda self: None)       # nor is its power
     return BASE
 
 

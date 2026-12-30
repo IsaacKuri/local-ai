@@ -1,0 +1,67 @@
+{
+ "format": "ik-local-ai-benchmark/1",
+ "id": "20261229-intel-arc-pro-b60-vllm-gemma-4-26b-a4b-133628",
+ "date": "2026-12-29",
+ "app_version": "0.1.0-beta.8",
+ "cards": [
+  {
+   "name": "Intel Arc Pro B60",
+   "vram_gib": 24.0,
+   "pci": "8086:e211",
+   "driver": "32.0.101.8976"
+  }
+ ],
+ "system": {
+  "platform": "WSL2",
+  "cpu": "Intel Core Ultra 7 270K Plus",
+  "ram_gib": 51
+ },
+ "engine": {
+  "id": "vllm",
+  "version": "v0.36.0"
+ },
+ "model": {
+  "name": "Gemma-4-26B-A4B",
+  "quantization": "W4A16",
+  "source": "https://huggingface.co/amd/gemma-4-26B-A4B-it-w4a16-llmcompressor"
+ },
+ "profile": {
+  "title": "Gemma-4-26B-A4B · 64K · W4A16 · 4 slots",
+  "kind": "curated",
+  "settings": {
+   "context": "65536",
+   "slots": "4"
+  }
+ },
+ "context": 65536,
+ "slots": 4,
+ "decode_tps": 66.3,
+ "prefill_tps": 4899.3,
+ "ttft_s": 0.68,
+ "vram_gib": 20.14,
+ "load_s": 57.1,
+ "tests": {
+  "passed": 5,
+  "total": 5,
+  "all_passed": true,
+  "failed": [],
+  "skipped": [
+   "vision"
+  ]
+ },
+ "power": {
+  "measured": [
+   "gpu",
+   "cpu"
+  ],
+  "seconds": 46.3,
+  "gpu_w": 61.3,
+  "cpu_w": 57.2,
+  "total_w": 118.4,
+  "tokens_per_watt": 0.559,
+  "tokens_per_watt_gpu": 1.081,
+  "idle_w": 60.4,
+  "gpu_scope": "chip"
+ },
+ "kwh": 0.0019
+}

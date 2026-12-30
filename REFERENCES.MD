@@ -442,6 +442,9 @@ Mistral 5 Nano 95B-A7B EXL3 3.12 bpw on xe-serve 0.19.0 (with the WSL2 patch), o
   against tests, 2 rounds, default sampling: Nano 40/40 in 979 s (42.7K tokens), Qwen4 38/40 in 371 s (57.3K tokens). Too
   few and too easy to rank them.
 - Without the WSL2 patch it doesn't load: "Single GPU allocation 7.65 GiB exceeds device maxMemAllocSize (3.50 GiB)".
+- xe-serve 0.20.1 with both WSL2 patches, official benchmark, one run each, 2026-12-29 (0.19.0 in brackets): this model 38.7 tok/s
+  (42.2), prefill 1,850 (1,718), 6/6 tests; Qwen4 XeBit4.3 105.7 (105.9), prefill 5,996 (5,866), 6/6; Gemma-4 26B 66.9 (70.8), prefill
+  2,232 (2,343), 5/5. The patches apply to 0.17.1, 0.18.0, 0.19.0, 0.20.0 and 0.20.1.
 
 ### m-xe-b60-deepseek
 DeepSeek-V4.1-Flash 1214 EXL3 2.5 bpw + FP8 Engram table, xe-serve 0.18.0 with patches/wsl-large-memory.patch, Arc Pro B60 24 GB, 64 GB RAM (52 GB for WSL2), PCIe NVMe — 2026-12-22
@@ -561,6 +564,20 @@ Qwen4-35B-A3B Compact on Strata 0.2.44 (engine q4_lite 0.1.94, SYCL), one Arc Pr
 - Recall right at 96K and 215K tokens. Tool call, JSON schema, arithmetic and an image right.
 - Three requests at once were served one after another: 69 tok/s in total.
 
+### igcl-card-energy
+Intel graphics control library, issue 138: "vramEnergyCounter and totalCardEnergyCounter are broken on Arc B580 and always
+return 0" — https://github.com/intel/drivers.gpu.control-library/issues/138 (open, read 2026-12-29)
+- The structures and functions: `include/igcl_api.h` in the same repository.
+
+### m-power-b60-wsl
+Reading power from inside WSL2, Arc Pro B60 and Core Ultra 7 270K Plus, Windows driver 32.0.101.8976 — 2026-12-29
+- Processor: the `Energy` counter of Windows' *Energy Meter* (`RAPL_Package0_PKG`). Over 8.5 s our meter gave 35.9 W, Windows' own
+  `Power` counter 35.2 W. No administrator rights are needed.
+- Graphics card: `ctlPowerTelemetryGet` of ControlLib.dll. `gpuEnergyCounter` works; the counters for the memory and the whole card
+  return 0, as in [ref: igcl-card-energy], and there are no power domains.
+- So it is the chip only. PyTorch, 8 s each: arithmetic 67 W, reading 4 GiB of its memory over and over 49 W, at rest 19-20 W. The memory's own
+  power doesn't show up.
+
 ### m-wsl-vram-limit
 How much of an Arc Pro B60 (24 GB) a program in WSL2 can use, PyTorch 2.15 (XPU), Windows driver 32.0.101.8976 — 2026-12-28
 - Method: a program fills the card in steps and times a read of each block (on the card 380-393 GiB/s, in RAM 24). Windows'
@@ -579,6 +596,27 @@ How much of an Arc Pro B60 (24 GB) a program in WSL2 can use, PyTorch 2.15 (XPU)
 - The shipped profile, sized by the app with 0.5 GiB kept free: 78 %, 114,777 tokens, 57-59 tok/s after prompts of 35-45K tokens,
   72 after a short one; a code hidden in the prompt was found.
 - Not tested: a card without displays, other cards, NVIDIA and AMD.
+
+### m-strata-b60-crash
+Strata 0.2.44 (engine q4_lite 0.1.94) losing the card, Qwen4-35B-A3B Compact, one Arc Pro B60, WSL2, Intel driver 26.05 — 2026-12-29
+- Error: `UR_RESULT_ERROR_DEVICE_LOST`, then `prefill: no error`, while reading a new prompt. Test: different 3K-token prompts with
+  16-token replies, up to 25 per start, each row on fresh starts.
+
+  | Setting | Starts that crashed | Prompts before it |
+  |---|---|---|
+  | None | 5 of 5 | 7, 17, 0, 2, 0 |
+  | `NEOReadDebugKeys=1 RebuildPrecompiledKernels=1` | 0 of 5 | – |
+  | `STRATA_Q4S_XMX=0` (about 5 times slower) | 0 of 5 | – |
+
+- With the first fix also 40 such prompts in one start, 12 replies of 1,024 tokens, and 8 prompts of 30K tokens. Same speed. With an empty
+  compiler cache the first 12 prompts took 39 s instead of 13.
+- Strata's package holds GPU code compiled ahead of time (`BUILD.json`: "AOT bmg-g31,bmg-g21"), and the setting makes the driver compile
+  it again, as for PyTorch [ref: m-vllm-b60-wsl]. Why the ready-made code fails is not known.
+- One start without the setting survived 12 prompts, so a single good run proves nothing. Still crashed: 32K and 64K context, prompt chunks
+  of 1,024 and 2,048, draft layer off, vision off, `STRATA_PREFILL_MMQ=0`, `STRATA_Q4S_I8_XMX=0`, `STRATA_COPY_ENGINE=0`,
+  `STRATA_PRIVATE_MTP_Q8_SOA=0`, `STRATA_SYCL_VMM=0`, `EnableRecoverablePageFaults=0`, `ForceWddmHugeChunkSizeMB=4096`.
+- The same error on an Arc Pro B70 with native Linux and engine 0.1.97: https://github.com/Niko1221/Strata/issues/12321 (open, read
+  2026-12-29). Whether this setting helps there is not known.
 
 ### m-vllm-b60-wsl
 Qwen4-35B-A3B W4A16 (AutoRound) on vLLM 0.36.0 (XPU, PyTorch 2.15), one Arc Pro B60, WSL2 — 2026-12-27

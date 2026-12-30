@@ -28,6 +28,7 @@ DEFAULT_MAX_TOKENS = {"math": 16384, "time": 16384, "proof": 16384, "visual": 16
 ITEM_TIMEOUT_S = 1800            # one generation; long-thinking models can need many minutes
 ANSWER_RULE = ("Think it through, then end your reply with one final line of the form "
                "\"ANSWER: <answer>\" and nothing after it.")
+MIN_POWER_S = 2.0                # shorter replies hold too few power readings
 TOKENS_PER_LOG_LINE = 74         # measured: 177 lines of this log = 13,125 tokens (Qwen4), 13,646 (Gemma-4)
 
 
@@ -166,7 +167,7 @@ def stream_chat(base: str, body: dict, cancel: threading.Event, timeout: float =
     finally:
         conn.close()
     end = time.time()
-    out = {"content": "".join(content), "reasoning": "".join(reasoning), "usage": usage, "finish": finish,
+    out = {"at": (t0, first, end), "content": "".join(content), "reasoning": "".join(reasoning), "usage": usage, "finish": finish,
            "tool_calls": [{**c, "id": c["id"] or f"call_{i}"} for i, c in calls.items()], "seconds": end - t0, "ttft": (first - t0) if first else None, "error": err}
     ct, pt = usage.get("completion_tokens") or 0, usage.get("prompt_tokens") or 0
     if first and ct > 1 and end > first:
@@ -189,7 +190,8 @@ def together(turns: list[dict]) -> dict:
 
 # ---------------------------------------------------------------------- runs --
 class Runner:
-    def __init__(self, provider_url: str, store: Path, on_event=lambda msg: None) -> None:
+    def __init__(self, provider_url: str, store: Path, on_event=lambda msg: None, meter=None) -> None:
+        self.meter = meter                            # power.PowerMeter, or None: no energy in the results
         self.base = provider_url.rstrip("/")          # http://127.0.0.1:18740/v1
         self.store = store
         (store / "runs").mkdir(parents=True, exist_ok=True)
@@ -275,6 +277,27 @@ class Runner:
         self._save(run)
         self.on_event(f"Benchmark run {run['id']} {run['state']}")
 
+    def _energy(self, run: dict, turns: list[dict]) -> dict:
+        """Energy of an item, and tokens per watt while it wrote. Adds the time since the last item to the run's power graph."""
+        turns = [t for t in turns if t.get("at")]
+        if not self.meter or not turns:
+            return {}
+        start, end = turns[0]["at"][0], turns[-1]["at"][2]
+        self.meter.settle(end)
+        wrote = [(((t.get("usage") or {}).get("completion_tokens") or 0) - 1, self.meter.energy(t["at"][1], t["at"][2])) for t in turns
+                 if t["at"][1] and t["at"][2] - t["at"][1] >= MIN_POWER_S]
+        wrote = [(n, e.total) for n, e in wrote if n > 0 and e and e.total]
+        whole = self.meter.energy(start, end)
+        with self._lock:
+            points = run.setdefault("power", [])
+            points += self.meter.series(points[-1][0] if points else run["started"], end)
+            total = self.meter.energy(run["started"], end)
+            run["gpu_scope"] = self.meter.gpu_scope
+            if total:
+                run["joules"] = round(total.total, 1)
+        return {"joules": round(whole.total, 1) if whole else None,
+                "tokens_per_watt": round(sum(n for n, _ in wrote) / sum(j for _, j in wrote), 4) if wrote else None}
+
     def _one(self, run: dict, it: dict, opts: dict, setups: dict[str, str]) -> None:
         p = self.prompts[it["prompt"]]
         text = p["prompt"]
@@ -300,14 +323,16 @@ class Runner:
             left = lambda: end - time.time()
             did = agentic.attempt(p, body, lambda b: stream_chat(self.base, b, self._cancel, max(1, left())), left)
             r = {**together(did["turns"]), "content": did["content"], "error": did["error"]}
+            energy = self._energy(run, did["turns"])
         else:
             r = stream_chat(self.base, body, self._cancel)
+            energy = self._energy(run, [r])
         upd = dict(status="error" if r.get("error") and not r.get("content") else "done", error=r.get("error"),
                   seconds=round(r["seconds"], 2), ttft=r.get("ttft"), decode_tps=r.get("decode_tps"),
                   prefill_tps=r.get("prefill_tps"), finish=r.get("finish"),
                   prompt_tokens=(r.get("usage") or {}).get("prompt_tokens"),
                   completion_tokens=(r.get("usage") or {}).get("completion_tokens"),
-                  reply=r.get("content", ""), reasoning_chars=len(r.get("reasoning", "")))
+                  reply=r.get("content", ""), reasoning_chars=len(r.get("reasoning", "")), **energy)
         if agent:
             upd.update(quality=did["quality"], checks=did["checks"], log=did["log"], turns=len(did["turns"]))
         if p["category"] in AUTO:
@@ -340,7 +365,7 @@ class Runner:
     def runs(self) -> list[dict]:
         return [{**{k: r[k] for k in ("id", "state", "started", "models")}, "items": len(r["items"]),
                  "categories": sorted({i["category"] for i in r["items"]}),
-                 "settings": scoring.settings_label(r.get("options") or {})} for r in self._all()]
+                 "joules": r.get("joules"), "settings": scoring.settings_label(r.get("options") or {})} for r in self._all()]
 
     def leaderboard(self, run_id: str = "", models: list[dict] | None = None) -> list[dict]:
         """Scores of all runs together, or of one. Older model ids count for the model they are an alias of."""

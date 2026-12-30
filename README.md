@@ -6,7 +6,7 @@ terminal UI, with a headless mode for scripts and services. It:
 - detects your GPUs and installs inference engines built for them, with updates and rollback;
 - downloads models, shows which ones fit your machine, and picks safe settings;
 - serves them to your apps through the OpenAI, Anthropic, Ollama and LM Studio APIs;
-- measures them: speed, memory use, and a benchmark with a leaderboard.
+- measures them: speed, memory, power, and an [official benchmark](benchmarks/README.md) whose results you can publish.
 
 [![The dashboard: graphs of tokens per second, prompt processing, memory and GPU use while Qwen4 answers three chats](docs/images/dashboard.png)](docs/images/dashboard.png)
 
