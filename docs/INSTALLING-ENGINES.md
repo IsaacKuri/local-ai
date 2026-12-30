@@ -244,7 +244,7 @@ The reasons behind these, and how to manage GPU memory: [WSL2.md](WSL2.md).
 Ask the engine which cards it sees (from the folder you cloned):
 
 ```bash
-engines/llama-cpp/helpers/engine.sh check     # also: xe-serve, strata, vllm
+engines/llama-cpp/helpers/engine.py check     # also: xe-serve, strata, vllm
 ```
 
 | What you see | Likely cause |

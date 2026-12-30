@@ -23,8 +23,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import models as mdl
-from .config import (mem_gib, EXPERIMENTAL, SUPPORTED, Context, Engine, Gpu, ModelFit, ModelManifest, Preset, QuantFit,
-                     platform_id)
+from .config import (mem_gib, EXPERIMENTAL, SUPPORTED, Context, Engine, Gpu, ModelFit, ModelManifest, Preset, QuantFit)
+from .platforms import HOST
 
 # Applications: id -> (label, what makes a model good at it)
 USES: dict[str, str] = {
@@ -118,17 +118,8 @@ class ModelEntry:
 
 
 def system_info(ctx: Context) -> System:
-    cpu, flags = "", []
-    try:
-        for line in Path("/proc/cpuinfo").read_text().splitlines():
-            if line.startswith("model name") and not cpu:
-                cpu = line.split(":", 1)[1].strip()
-            elif line.startswith("flags"):
-                flags = line.split(":", 1)[1].split()
-                break
-    except OSError:
-        pass
-    return System(platform=platform_id(), arch=platform.machine(), cpu=cpu or "unknown CPU", cores=os.cpu_count() or 0,
+    cpu, flags = HOST.cpu()
+    return System(platform=HOST.id, arch=platform.machine(), cpu=cpu or "unknown CPU", cores=os.cpu_count() or 0,
                   cpu_flags=flags, ram_gib=mem_gib()[1], gpus=list(ctx.gpus))
 
 

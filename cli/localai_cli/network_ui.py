@@ -6,30 +6,13 @@ needs no administrator after the one-time Windows setup. Keys: security.py.
 """
 from __future__ import annotations
 
-import shutil
-import subprocess
-
 from rich.text import Text
 
 from . import lanwin, security
 from .background import spawn
-from .config import is_wsl
+from .platforms import HOST
 from .screens import ConfirmScreen, InputScreen
 from .views import MenuPane
-
-
-def copy_to_clipboard(text: str) -> bool:
-    """Windows clipboard under WSL (clip.exe), else wl-copy / xclip when present."""
-    for cmd in (["clip.exe"] if is_wsl() else []) + [["wl-copy"], ["xclip", "-selection", "clipboard"]]:
-        cmd = cmd if isinstance(cmd, list) else [cmd]
-        if shutil.which(cmd[0]):
-            try:
-                subprocess.run(cmd, input=text.encode("utf-16-le" if cmd[0] == "clip.exe" else "utf-8"),
-                               timeout=5, check=True)
-                return True
-            except (OSError, subprocess.SubprocessError):
-                continue
-    return False
 
 
 class NetworkMixin:
@@ -232,7 +215,7 @@ class NetworkMixin:
             self.net_apply()
             self.notify("LAN access is off: the provider is reachable from this computer only.")
             return
-        if not is_wsl():
+        if HOST.id != "wsl":
             self.notify("LAN access goes through Windows and needs WSL; not available on native Linux yet.",
                         severity="warning")
             return
@@ -347,7 +330,7 @@ class NetworkMixin:
             except (ValueError, OSError) as exc:
                 self.notify(str(exc), severity="error")
                 return
-            copied = copy_to_clipboard(secret)
+            copied = HOST.copy(secret)
             body = Text.assemble(("Your new API key for ", ""), (k.name, "bold"), ":\n\n", (f"  {secret}\n\n", "bold cyan"),
                                  ("Copied to the clipboard. " if copied else "Copy it now: "),
                                  "it is not shown again (only its fingerprint is kept).\n\n",

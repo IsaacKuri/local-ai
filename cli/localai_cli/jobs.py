@@ -7,9 +7,7 @@ for their turn ("queued"); other jobs are refused while one runs.
 """
 from __future__ import annotations
 
-import os
 import re
-import signal
 import subprocess
 import threading
 import time
@@ -20,6 +18,7 @@ from typing import Callable
 
 from . import activity, enginelog
 from .config import helper_argv
+from .platforms import HOST
 
 
 @dataclass
@@ -84,7 +83,7 @@ class Job:
         self.cancel.set()
         if self.proc and self.proc.poll() is None:
             try:
-                os.killpg(self.proc.pid, signal.SIGTERM)    # helpers run in their own session
+                HOST.end_group(self.proc.pid)
             except OSError:
                 self.proc.terminate()
 
@@ -122,13 +121,13 @@ class Job:
     def run_cmd(self, args: list[str], env: dict[str, str], cwd: Path | None = None, show: str = "") -> int:
         """Run a command, streaming its output into the job log. Returns the exit code."""
         argv = helper_argv(args)
-        if argv is not args:
+        if argv[:1] == ["bash"]:
             self.log(f"warning: {args[0]} is not executable; running it with bash (fix: chmod 755 it)")
         self.log("$ " + (show or " ".join(args)))
         try:
             self.proc = subprocess.Popen(argv, env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1,
-                                     start_new_session=True)
+                                     **HOST.spawn(group=True))
         except OSError as exc:              # missing helper, bad interpreter, …: a failed job, not a crash
             self.log(f"error: cannot run {args[0]}: {exc}", "E")
             return 127

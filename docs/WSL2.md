@@ -257,8 +257,9 @@ These changes are applied only under WSL2.
 | Kind | Where | Rule |
 |---|---|---|
 | Changes to an engine's source | `engines/<engine>/patches/wsl-*.patch` | One file per problem, declared in `engine.toml`. Each can be turned off when installing. |
-| Driver settings that engines share | `lib/wsl.sh` | One function each. Your own value always wins. |
-| Values for one engine | `engines/<engine>/helpers/engine.sh` | |
+| What the app itself does differently | `cli/localai_cli/platforms/wsl.py` | WSL2 is Linux plus the differences in this file. |
+| Driver settings that engines share | `cli/localai_cli/helper.py`, and `lib/wsl.sh` for Strata and vLLM | One function each. Your own value always wins. |
+| Values for one engine | `helpers/engine.py` or `engine.sh` of the engine | |
 | What one card can't use | `wsl_reserved_gib` in `gpu-db/cards/<card>.toml` | Only when measured |
 
 When a new engine version solves a problem, its patch file can be deleted without touching the others.
@@ -282,7 +283,7 @@ When a new engine version solves a problem, its patch file can be deleted withou
    loads, it doesn't fit.
 2. **Nonsense?** Restart the model and ask again. If it is right now, its memory was damaged. If it is still wrong, try
    another engine with the same model.
-3. **Card not found?** Run `engines/<engine>/helpers/engine.sh check`. Then run `wsl --shutdown` in Windows and try again.
+3. **Card not found?** Run `engines/<engine>/helpers/engine.py check` (Strata and vLLM: `engine.sh`). Then run `wsl --shutdown` in Windows and try again.
 4. **Card lost or memory refused?** Look for `dxg` in the output of `sudo dmesg`. Requests that Windows refused are listed
    there.
 5. **Read the log:** [ENGINE-LOGS.md](ENGINE-LOGS.md) explains the usual errors.

@@ -8,7 +8,7 @@ its folder.
 - [Adding an engine](#adding-an-engine)
 - [`engine.toml`](#enginetoml)
 - [Dependencies](#depstoml--helpersdepssh)
-- [The helper: `engine.sh`](#helpersenginesh-contract)
+- [The helper program](#helper-contract)
 - [Patches](#patches)
 - [GPU profiles](#gpu-profiles)
 - [Model manifests](#model-manifests) and [their safeguards](#safeguards-in-a-model-manifest)
@@ -19,7 +19,7 @@ engines/<id>/
 ├── engine.toml                 metadata, GitHub source, GPU support matrix
 ├── deps.toml                   system dependencies per vendor / arch / platform
 ├── helpers/
-│   ├── engine.sh               install <ref> · version · info · serve · start/stop/status · uninstall
+│   ├── engine.py               install <ref> · version · info · serve · start/stop/status · uninstall
 │   └── deps.sh                 check | install | remove <dep-id>
 ├── gpu-profiles/<card>/
 │   ├── _default.toml           curated presets (shipped; replaced on updates)
@@ -33,7 +33,7 @@ engines/<id>/
 
 1. Copy an existing module and set `scaffold = true` until it runs.
 2. Fill in `engine.toml` (the support matrix is the important part) and `deps.toml`.
-3. Implement `helpers/engine.sh` per [its contract](#helpersenginesh-contract).
+3. Write `helpers/engine.py` per [the contract](#helper-contract).
 4. Add a manifest under `models/` and a profile under `gpu-profiles/<card>/` (the card needs a header in `gpu-db/cards/`).
 5. Check it with `ik-local-ai-cli --list engines` and `--list presets`, then install it from the UI.
 
@@ -94,7 +94,16 @@ headers), not only package names.
 
 `check` prints one status line and exits 0 when installed.
 
-## `helpers/engine.sh` contract
+## Helper contract
+
+`helper` in `engine.toml` names the program that installs and runs the engine. New ones are written in Python as
+`helpers/engine.py`: a subclass of `Helper` (`cli/localai_cli/helper.py`), which brings `start`, `stop`, `status`, the logs, the choice
+of the card, the checkout and the patches. The engine adds `info` and one `cmd_<command>` for each of its other commands.
+`llama-cpp` and `xe-serve` work this way. `strata` and `vllm` still have an `engine.sh`, which shares `lib/common.sh`.
+
+- **Standard library only.** The CLI runs the helper with its own Python; by hand it runs with the system's (3.11 or newer).
+- **Ask `HOST` (`cli/localai_cli/platforms/`) about the operating system:** processes, ports, locks, memory. `HOST.id` is `linux` or
+  `wsl`. Don't read `/proc` or test for WSL2 in another way.
 
 The CLI calls the helper with this environment:
 
@@ -103,14 +112,14 @@ The CLI calls the helper with this environment:
 | `ENGINE_SRC` | Source and build directory (from `config.toml` or `default_src`). |
 | `MODELS_DIR` | The user's models folder. |
 | `GPU_VENDOR`, `GPU_ARCH`, `GPU_PCI`, `GPU_NAME`, `GPU_VRAM_GIB` | The selected GPU from `gpus.toml`. Select the device by `GPU_PCI`, never by index 0. |
-| `GPU_NTH` | 0, 1, ...: which of several cards with the same `GPU_PCI`. `ik_nth` in `lib/common.sh` picks it from a list. |
+| `GPU_NTH` | 0, 1, ...: which of several cards with the same `GPU_PCI`. `Helper.nth` (shell: `ik_nth`) picks it from a list. |
 | `GPU_CARD` + card `[env]` | The matching card header `gpu-db/cards/<card>.toml` and its driver-quirk env. |
 | `LOG_DIR` | `engines/<id>/logs`. |
 | model env | The `[env]` table of the preset's model manifest, with `{models}` expanded. |
 | preset env | The preset's `env` table. Overrides the model env. |
 | `PORT` | For `serve`: the port to listen on (public port + 1 behind the CLI's proxy). |
-| `IK_PATCHES` | For `install`: the patches to apply, picked by the CLI. Pass them to `ik_apply_patches`. |
-| `ENGINE_SEED` | For `install`: an older checkout whose git history can be copied (`ik_git_checkout` in `lib/common.sh` does). |
+| `IK_PATCHES` | For `install`: the patches to apply, picked by the CLI. Pass them to `apply_patches` (shell: `ik_apply_patches`). |
+| `ENGINE_SEED` | For `install`: an older checkout whose git history can be copied (`git_checkout` does). |
 | `IK_VRAM_RESERVE_MB`, `IK_RAM_LIMIT_MB` | For `serve`: VRAM to keep free (only when the user set it), and the RAM limit the engine runs under. |
 | `IK_VRAM_ROOM_MB` | For `serve`, with `[headroom] vram = "share"`: what the engine may take of the card now. Missing when it isn't known. |
 | `IK_ACTIVITY_BY_CLI` | `1` when the CLI runs the helper: the CLI writes the activity-log line itself. |
@@ -127,12 +136,10 @@ The CLI calls the helper with this environment:
 | `prepare` | Engines with `[setup] prepare = true`: runs after a model's download with the model's env. Converts what the engine can't load as published; does nothing when there is nothing to do. Non-zero exit: the download counts as failed. Lines `status <text>` and `progress <0..1> left <seconds>` are shown as its progress. |
 | `catalog` | Engines with `[setup] models = "catalog"`: print the installed build's model list as JSON (format below). Loopback only; leaves nothing running. |
 
-The helpers also read `~/.config/ik-local-ai/{config,gpus}.toml` through
-`lib/common.sh` (`ik_conf`, `ik_gpu`, `ik_engine_src`), so they work without
-the CLI too. Run by hand, `install`, `uninstall` and `download` add a line to the activity log
-(`ik_log_on_exit` in the dispatcher records the result, failures included), and their output
-also goes to the engine log `logs/engine.log` (`ik_engine_log_self`; `start` pipes the tmux
-server through `ik_engine_log_cmd server`). Print failures as `error: <what went wrong>` on
+The helpers also read `~/.config/ik-local-ai/{config,gpus}.toml`, so they work without
+the CLI too. Run by hand, `install`, `uninstall` and `download` add a line with the result to the
+activity log, and their output also goes to the engine log `logs/engine.log`, like that of a server
+started with `start`. `Helper` and `lib/common.sh` do this. End with `raise Fail("...")`, or print failures as `error: <what went wrong>` on
 stderr: the CLI shows the last such line as the cause of a failed job or a crash. The log format
 and how to interpret it: [docs/ENGINE-LOGS.md](../docs/ENGINE-LOGS.md).
 
@@ -152,10 +159,10 @@ notes     = "What it is for, in one or two sentences."
 
 - **One file per problem,** so each can be turned off, updated or deleted alone. Every patch must apply without the others.
   When you split or rename one, list the old id in `replaces = [...]`: builds that have it then don't need a rebuild.
-- Driver settings aren't patches. The ones engines share are in `lib/wsl.sh` ([overview](../docs/WSL2.md#where-the-fixes-are-in-the-code)).
+- Driver settings aren't patches. The ones engines share are in `Helper` and `lib/wsl.sh` ([overview](../docs/WSL2.md#where-the-fixes-are-in-the-code)).
 - The CLI picks the patches for the platform and the selected GPU. Each one is on by default and has an on/off
   row in the install dialog (`engine install --without ID` / `--with ID`); the choice is remembered.
-- `install` calls `ik_apply_patches <checkout> <engine-id>` right after the checkout. If the lines around a change
+- `install` calls `apply_patches(checkout, engine_id)` right after the checkout. If the lines around a change
   moved, it is merged. **A patch that doesn't fit fails the build**, and the active version stays.
 - Make diffs with one line of context (`git diff -U1`), next to lines upstream rarely changes. An unrelated line added beside
   the change then doesn't break the patch. Check it on the oldest and newest version you support, and load a model with it.
@@ -255,7 +262,7 @@ vision = ["{models}/Qwen4-35B-A3B-XeBit4.3/qwen4_vision.safetensors"]  # image i
 size_gib = 35.6
 min_vram_gib = 20
 min_ram_gib = 32
-method = "hf"                  # or "helper": engine.sh download / models verify
+method = "hf"                  # or "helper": the helper's download / models verify
 features = ["mtp", "parallel", "kv-quant"]   # which [[setup.param]] apply (their `needs`)
 # license = "apache-2.0"
 
@@ -268,7 +275,7 @@ include = ["*"]                # globs on repo paths
 
 # temporary = true             # only needed to make the model ([convert]); the user can delete it afterwards
 
-# [convert]                    # `engine.sh prepare` makes the model from the sources, with the GPU for itself
+# [convert]                    # the helper's `prepare` makes the model from the sources, with the GPU for itself
 # to   = "My-Model-EXL3-4bpw"  # folder it makes; the model is there once this is complete
 # note = "Takes 3 hours."      # shown before the download
 
@@ -425,7 +432,7 @@ n-gram/engram table size); each choice adds its sources, env and memory. Paths u
 
 ### Repositories
 
-`engine.sh repo <owner/name> <revision>` prints one of:
+The helper's `repo <owner/name> <revision>` prints one of:
 
 ```json
 {"models": [{"id": "…", "name": "…", "quant": "…", "sources": […], "env": {…}, "fit": {"file_gib": 15.3}, "notes": ["…"]}]}
@@ -438,4 +445,4 @@ repository keeps each size on its own branch, and the user picks one. `error` is
 repository's name, so say what to do instead.
 
 An engine that makes a model from what was downloaded adds `convert = {"to": "<folder>", "note": "<what it takes>"}` to the
-entry and `"temporary": true` to the sources it doesn't need afterwards, and does the work in `engine.sh prepare`.
+entry and `"temporary": true` to the sources it doesn't need afterwards, and does the work in the helper's `prepare`.

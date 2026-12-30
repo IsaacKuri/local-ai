@@ -26,69 +26,69 @@ Entry format:
 xe-serve (SergiioB) — https://github.com/SergiioB/xe-serve
 - Referenced: 2026-12-12 · Checked: 2026-12-16
 - Used for: the engine itself (Apache-2.0), its build, and its per-model recipes.
-- Cited in: `engines/xe-serve/engine.toml`, `engines/xe-serve/helpers/engine.sh`, `README.md`.
+- Cited in: `engines/xe-serve/engine.toml`, `engines/xe-serve/helpers/engine.py`, `README.md`.
 
 ### xe-serve-benchmarks
 xe-serve docs/BENCHMARKS.md — https://github.com/SergiioB/xe-serve/blob/main/docs/BENCHMARKS.md
 - Referenced: 2026-12-12 · Checked: 2026-12-16
 - Used for: measurements per card; the Gemma-4 and Inkling-2 recipes (drafters, context).
-- Cited in: `engines/xe-serve/helpers/engine.sh`.
+- Cited in: `engines/xe-serve/helpers/engine.py`.
 
 ### xe-serve-cli
 xe-serve docs/CLI-REFERENCE.md — https://github.com/SergiioB/xe-serve/blob/main/docs/CLI-REFERENCE.md
 - Referenced: 2026-12-12 · Checked: 2026-12-16
 - Used for: serve flags (`--max-seq`, `--max-concurrent`, `--dspark`, `--device`, `--kv-dtype`).
-- Cited in: `engines/xe-serve/helpers/engine.sh`.
+- Cited in: `engines/xe-serve/helpers/engine.py`.
 
 ### exllamav3
 exllamav3 1.7.4 (turboderp, MIT) — https://github.com/turboderp-org/exllamav3 at `4a6d9e2255f475bad2dee41a3e07c7e6783f3733`
 - Referenced: 2026-12-23 · Checked: 2026-12-23
 - Used for: the EXL3 method (calibrated LDLQ, trellis search, scale refit), its constants, the file layout, and the
   calibration texts, which are downloaded and not part of this repository.
-- Cited in: `engines/xe-serve/helpers/exl3.py`, `engines/xe-serve/helpers/engine.sh`, `docs/EXL3-CONVERSION.md`.
+- Cited in: `engines/xe-serve/helpers/exl3.py`, `engines/xe-serve/helpers/engine.py`, `docs/EXL3-CONVERSION.md`.
 
 ### neo-1032
 Intel compute-runtime issue 1032 — https://github.com/intel/compute-runtime/issues/1032
 - Referenced: 2026-12-23 · Checked: 2026-12-23
 - Used for: `ForceWddmHugeChunkSizeMB`, the workaround for refused address reservations under WSL2. Intel calls it a
   debug key that may change or go away.
-- Cited in: `engines/xe-serve/helpers/engine.sh`.
+- Cited in: `engines/xe-serve/helpers/engine.py`.
 
 ### llama-cpp
 llama.cpp — https://github.com/ggml-org/llama.cpp
 - Referenced: 2026-12-12 · Checked: 2026-12-16
 - Used for: the fallback engine (MIT).
-- Cited in: `engines/llama-cpp/engine.toml`, `engines/llama-cpp/helpers/engine.sh`, `README.md`.
+- Cited in: `engines/llama-cpp/engine.toml`, `engines/llama-cpp/helpers/engine.py`, `README.md`.
 
 ### llama-cpp-sycl
 llama.cpp SYCL backend docs — https://github.com/ggml-org/llama.cpp/blob/master/docs/backend/SYCL.md
 - Referenced: 2026-12-12 · Checked: 2026-12-16
 - Used for: SYCL build flags and environment variables (`ONEAPI_DEVICE_SELECTOR`, `ZES_ENABLE_SYSMAN`).
-- Cited in: `engines/llama-cpp/helpers/engine.sh`, `wsl-settings.MD`.
+- Cited in: `engines/llama-cpp/helpers/engine.py`, `wsl-settings.MD`.
 
 ### llama-cpp-build
 llama.cpp build docs — https://github.com/ggml-org/llama.cpp/blob/master/docs/build.md
 - Referenced: 2026-12-13 · Checked: 2026-12-16
 - Used for: build flags per backend.
-- Cited in: `engines/llama-cpp/helpers/engine.sh`.
+- Cited in: `engines/llama-cpp/helpers/engine.py`.
 
 ### llama-cpp-34375
 llama.cpp issue #34375, SYCL vs Vulkan prefill — https://github.com/ggml-org/llama.cpp/issues/34375
 - Referenced: 2026-12-12 · Checked: 2026-12-16
 - Used for: choosing SYCL over Vulkan on Intel.
-- Cited in: `engines/llama-cpp/helpers/engine.sh`.
+- Cited in: `engines/llama-cpp/helpers/engine.py`.
 
 ### b70-qwen4
 SYCL recipe for Battlemage, kairo-local/b70-qwen4 — https://github.com/kairo-local/b70-qwen4
 - Referenced: 2026-12-12 · Checked: 2026-12-16
 - Used for: `GGML_SYCL_MMID_SCHED`, sparse flash attention, the `-fa` pitfall, UBATCH sizing.
-- Cited in: `engines/llama-cpp/helpers/engine.sh`, `wsl-settings.MD`.
+- Cited in: `engines/llama-cpp/helpers/engine.py`, `wsl-settings.MD`.
 
 ### mtp-multi-gpu
 MTP results on two Arc B60s (jaredgibb gist) — https://gist.github.com/jaredgibb/a4dffd517297c05236a90db4c9a911b0
 - Referenced: 2026-12-12 · Checked: 2026-12-16
 - Used for: MTP draft depth 2 as the default.
-- Cited in: `engines/llama-cpp/helpers/engine.sh`.
+- Cited in: `engines/llama-cpp/helpers/engine.py`.
 
 ### strata
 Strata (Niko1221) — https://github.com/Niko1221/Strata
@@ -110,7 +110,7 @@ llama.cpp release builds — https://github.com/ggml-org/llama.cpp/releases
 - Referenced: 2026-12-16 · Checked: 2026-12-16
 - Used for: the prebuilt Ubuntu archives (`llama-<tag>-bin-ubuntu-{cuda-12.8,cuda-13.5,rocm-10.0,vulkan,sycl-fp16}-x64.tar.gz`,
   `cudart-*` with the CUDA runtime) installed for NVIDIA, AMD (native Linux) and Vulkan. b13401 checked.
-- Cited in: `engines/llama-cpp/helpers/engine.sh`.
+- Cited in: `engines/llama-cpp/helpers/engine.py`.
 
 ### pci-ids
 The PCI ID Repository (pci.ids) — https://pci-ids.ucw.cz/
@@ -124,14 +124,14 @@ The PCI ID Repository (pci.ids) — https://pci-ids.ucw.cz/
 Unsloth Qwen4 guide — https://unsloth.ai/docs/models/qwen4
 - Referenced: 2026-12-12 · Checked: 2026-12-16
 - Used for: quant choice (UD-IQ4_XS for 24 GB) and keeping the engram table in RAM.
-- Cited in: `engines/llama-cpp/helpers/engine.sh`, `wsl-settings.MD`.
+- Cited in: `engines/llama-cpp/helpers/engine.py`, `wsl-settings.MD`.
 
 ### unsloth-qwen4-gguf
 Unsloth Qwen4-35B-A3B-GGUF — https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF
 - Referenced: 2026-12-12 · Checked: 2026-12-16
 - Used for: the llama.cpp weights; engram README at
   https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/main/engram/README.md (same dates).
-- Cited in: `engines/llama-cpp/models/qwen4-35b-a3b-ud-iq4_xs.toml`, `engines/llama-cpp/helpers/engine.sh`.
+- Cited in: `engines/llama-cpp/models/qwen4-35b-a3b-ud-iq4_xs.toml`, `engines/llama-cpp/helpers/engine.py`.
 
 ### mistral5-nano-exl3
 turboderp/NemoChonk-Nano-95B-A7B-Preview-exl3, branch `sc_3.12bpw` — https://huggingface.co/turboderp/NemoChonk-Nano-95B-A7B-Preview-exl3
@@ -195,13 +195,13 @@ WSL issue #13075, "Sparse VHD support is currently disabled due to potential dat
 intel/compute-runtime issue #1078 — https://github.com/intel/compute-runtime/issues/1078
 - Referenced: 2026-12-12 · Checked: 2026-12-16
 - Used for: the `SYCL_CACHE_PERSISTENT=0` workaround.
-- Cited in: `engines/llama-cpp/helpers/engine.sh`, `wsl-settings.MD`.
+- Cited in: `engines/llama-cpp/helpers/engine.py`, `wsl-settings.MD`.
 
 ### intel-llvm-21972
 intel/llvm issue #21972 — https://github.com/intel/llvm/issues/21972
 - Referenced: 2026-12-12 · Checked: 2026-12-16
 - Used for: `SYCL_CACHE_PERSISTENT=1` crashes on Battlemage.
-- Cited in: `engines/llama-cpp/helpers/engine.sh`, `wsl-settings.MD`.
+- Cited in: `engines/llama-cpp/helpers/engine.py`, `wsl-settings.MD`.
 
 ### rocm-install
 ROCm installation on Linux — https://rocm.docs.amd.com/projects/install-on-linux/en/latest/
@@ -401,7 +401,7 @@ oneAPI apt upgrades and the llama.cpp SYCL build, Arc Pro B60, WSL2 — 2026-12-
   tree): 4 min. Gemma-4 E4B 97 tok/s, Qwen4 42, Qwen3.8-27B 26; all six `tune trial` tests pass.
 - A binary built with 2026.2.1 also runs on the 2026.3 runtime and MKL alone (Gemma-4 E4B, 6/6 tests):
   both ship `libsycl.so.9`.
-- Used in: `lib/deps.sh`, `lib/common.sh`, `engines/llama-cpp/helpers/engine.sh`.
+- Used in: `lib/deps.sh`, `lib/common.sh`, `engines/llama-cpp/helpers/engine.py`.
 
 ### m-wsl-compact
 WSL disk file before and after compacting, WSL 3.0.5, Ubuntu, NVMe — 2026-12-22

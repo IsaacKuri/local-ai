@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """repo.py REPO REVISION ENGINE_SRC — what xe-serve can run from a Hugging Face repository, as JSON on stdout
-(engines/README.md "Repositories"; run by `engine.sh repo`). Reads small files and headers, never weights.
+(engines/README.md "Repositories"; run by `engine.py repo`). Reads small files and headers, never weights.
 
   a checkpoint in a format xe-serve loads (EXL3 mul1, XeBit, ...)  -> judged by the build's own checker
   a LoRA for Qwen4-35B-A3B (GGUF adapter or PEFT)                  -> runs on the XeBit4.3 weights (lora.py)

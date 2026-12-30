@@ -1,6 +1,6 @@
 # GGUF + engram table. The engram file needs post-processing (re-stamped as
 # shard 2 by Unsloth's set_split.py), so download/verify are delegated to the
-# engine helper (method = "helper": helpers/engine.sh download | models verify).
+# engine helper (method = "helper": helpers/engine.py download | models verify).
 
 [model]
 id          = "qwen4-35b-a3b-ud-iq4_xs"

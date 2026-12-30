@@ -3,7 +3,7 @@
 # replaced on updates (it will move to a separate profiles repository).
 # To change one: Model profiles -> a profile -> Customize (saved in ~/.config/ik-local-ai/profiles).
 #
-# `env` is passed to helpers/engine.sh serve; `model` names a manifest in
+# `env` is passed to helpers/engine.py serve; `model` names a manifest in
 # ../../models/ whose files must be downloaded first. Titles are built from data
 # (<model> · <context> · <quant> · <slots>): `name` is only what the preset is
 # for, and `description` only what is specific to it (format: engines/README.md). vram_gib, decode_tps and

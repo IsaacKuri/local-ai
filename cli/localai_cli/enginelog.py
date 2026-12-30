@@ -14,14 +14,13 @@ Level is I (info), W (warning) or E (error); `grep ' E \\['` finds the errors.
 Size: each file is capped at IK_ENGINE_LOG_MAX_MB (default 100 MiB); when full it is
 rotated, keeping IK_ENGINE_LOG_FILES files in total (default 3: engine.log, .1, .2).
 Rotation is safe across processes (the UI, a headless run and a helper started by hand
-may write at the same time): writers hold an flock and reopen when the file was rotated.
+may write at the same time): writers hold a lock and reopen when the file was rotated.
 
-Standard library only; also runnable as a script so the shell helpers can use it:
-    some-command 2>&1 | python3 enginelog.py tee <file> <source>
+Standard library only; the engine helpers run it as a program (PYTHONPATH=cli):
+    some-command 2>&1 | python3 -m localai_cli.enginelog tee <file> <source>
 """
 from __future__ import annotations
 
-import fcntl
 import os
 import re
 import sys
@@ -29,6 +28,8 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
+
+from .platforms import HOST
 
 NAME = "engine.log"
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
@@ -143,14 +144,14 @@ class RotatingLog:
             try:
                 if self._fh is None:
                     self._open()
-                fcntl.flock(self._fh.fileno(), fcntl.LOCK_EX)
+                HOST.lock(self._fh, wait=True)
                 try:
                     self._check(len(data.encode("utf-8", "replace")))
                     self._fh.write(data)
                     self._fh.flush()
                 finally:
                     if self._fh:
-                        fcntl.flock(self._fh.fileno(), fcntl.LOCK_UN)
+                        HOST.unlock(self._fh)
             except OSError:
                 pass        # a full disk or a read-only checkout must never break the engine or the UI
 

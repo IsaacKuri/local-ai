@@ -35,7 +35,8 @@ from .safeguards_ui import SafeguardsMixin
 from .screens import MODAL_CSS, ConfirmScreen, LogScreen
 from .controller import Controller
 from .provider import make_router
-from .server import ServerManager, port_pid
+from .platforms import HOST
+from .server import ServerManager
 from .recommend_ui import RecommendMixin
 from .stats import StatsCollector
 from .downloads_ui import DownloadsMixin
@@ -190,7 +191,7 @@ class LocalAIApp(ProfilesMixin, MemoryMixin, RecommendMixin, SetupMixin, Downloa
     # ------------------------------------------------------------ lifecycle --
     def on_mount(self) -> None:
         self.push_screen(MainScreen())
-        for sig in (signal.SIGHUP, signal.SIGTERM):
+        for sig in HOST.exit_signals:
             signal.signal(sig, self._on_signal)
         self._pick_default_preset(getattr(self.args, "preset", None))
         self.stats.start()
@@ -208,7 +209,7 @@ class LocalAIApp(ProfilesMixin, MemoryMixin, RecommendMixin, SetupMixin, Downloa
         if not port:
             self.provider_note = "off ([provider] port = 0 in config.toml)"
             return
-        other = port_pid(port)
+        other = HOST.port_pid(port)
         if other:
             self.provider_note = (f"port {port} is served by another ik-local-ai-cli (pid {other}), e.g. the "
                                   "background service: systemctl --user stop ik-local-ai")

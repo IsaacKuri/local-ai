@@ -15,7 +15,6 @@ import json
 import os
 import re
 import secrets
-import signal
 import statistics
 import struct
 import subprocess
@@ -30,6 +29,7 @@ from pathlib import Path
 from . import activity, enginelog
 from . import modelsetup as ms
 from .config import AI_TUNED, CLI_DIR, DATA_DIR, Context, Preset, slug
+from .platforms import HOST
 from .power import KWH, Energy, PowerMeter, tokens_per_watt
 
 TRIALS_DIR = DATA_DIR / "tuning" / "trials"
@@ -245,8 +245,7 @@ def _test_vision(url, model, timeout) -> dict:
 
 # ------------------------------------------------------------------- trial ---
 def _port_free(port: int) -> bool:
-    from .server import port_pid
-    return not port_pid(port)
+    return not HOST.port_pid(port)
 
 
 def _sample_vram(sampler, stop: threading.Event, peak: list) -> None:
@@ -306,7 +305,6 @@ def run_trial(ctx: Context, preset_id: str, sets: dict[str, str], tests: list[st
                  "engine_log": str(eng.log_dir / enginelog.NAME)}
     started = time.strftime("%Y-%m-%d %H:%M:%S")
 
-    from .server import _bind_to_parent
     from .stats import gpu_sampler
     sampler = gpu_sampler(ctx.gpu)
     peak, stop_s = [0.0], threading.Event()
@@ -341,8 +339,8 @@ def run_trial(ctx: Context, preset_id: str, sets: dict[str, str], tests: list[st
     t0 = time.time()
     with open(log_path, "w") as logf:
         proc = subprocess.Popen(cmd, cwd=CLI_DIR, env=env, stdin=subprocess.DEVNULL, stdout=logf,
-                                stderr=subprocess.STDOUT, start_new_session=True,
-                                preexec_fn=_bind_to_parent)         # a trial that is killed takes its model along
+                                stderr=subprocess.STDOUT,
+                                **HOST.spawn(group=True, tied=True))         # a trial that is killed takes its model along
     try:
         url = f"http://127.0.0.1:{pport}/v1"
         model_key = ""
@@ -403,12 +401,12 @@ def run_trial(ctx: Context, preset_id: str, sets: dict[str, str], tests: list[st
     finally:
         if proc.poll() is None:
             with contextlib.suppress(OSError):
-                os.killpg(proc.pid, signal.SIGTERM)
+                HOST.end_group(proc.pid)
             try:
                 proc.wait(90)
             except subprocess.TimeoutExpired:
                 with contextlib.suppress(OSError):
-                    os.killpg(proc.pid, signal.SIGKILL)
+                    HOST.end_group(proc.pid, kill=True)
                 proc.wait(10)
         stop_s.set()
         meter.stop()

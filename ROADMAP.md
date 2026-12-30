@@ -135,7 +135,7 @@ These need the hardware. The recipe is in [engines/TESTING-GPUS.md](engines/TEST
 ## Shared work (no GPU needed)
 
 - [ ] CI matrix: build every engine variant in containers (`nvidia/cuda` devel, `rocm/dev-ubuntu`) and run a
-  CPU smoke test (llama.cpp CPU serving a tiny GGUF through `engine.sh`, then `/health` and
+  CPU smoke test (llama.cpp CPU serving a tiny GGUF through `engine.py`, then `/health` and
   `/v1/chat/completions`). The CPU smoke test works locally (`BACKEND=cpu`, prebuilt b13401).
 - [ ] Detection and telemetry unit tests against recorded `nvidia-smi`, `rocminfo`, sysfs and Strata `/metrics` output.
 - [ ] Schema checks for `engine.toml`, manifests and profiles. The tests only check that they load without warnings.

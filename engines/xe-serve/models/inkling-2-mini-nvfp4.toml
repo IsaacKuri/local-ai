@@ -30,7 +30,7 @@ repo    = "thinkingmachines/Inkling-2-Mini"   # Hugging Face (Apache-2.0)
 dest    = "Inkling-2-Mini"
 include = ["*"]
 
-[env]     # passed to helpers/engine.sh serve
+[env]     # passed to helpers/engine.py serve
 MODEL_DIR = "{models}/Inkling-2-Mini"
 
 # Memory model for Recommended (format: engines/README.md). VRAM = gpu_gib + kv_kib_per_token x context;

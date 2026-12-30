@@ -29,7 +29,7 @@ repo    = "SergiioB/Qwen4-35B-A3B-PLE"
 dest    = "Qwen4-35B-A3B-PLE"
 include = ["ngram_int8_row128.bin"]
 
-[env]     # passed to helpers/engine.sh serve
+[env]     # passed to helpers/engine.py serve
 MODEL_DIR = "{models}/Qwen4-35B-A3B-XeBit4.3"
 PLE_DIR   = "{models}/Qwen4-35B-A3B-PLE"
 PLE_FILE  = "ngram_int8_row128.bin"

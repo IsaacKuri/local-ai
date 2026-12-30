@@ -2,7 +2,7 @@
 """engines/xe-serve/helpers/catalog.py — turn `xe-serve launcher`'s recipe list (GET /api/state)
 into the CLI's model catalog format (engines/README.md "Model catalog").
 
-Usage: catalog.py <state.json> <models-dir> <engine-version>   (prints JSON; run by `engine.sh catalog`)
+Usage: catalog.py <state.json> <models-dir> <engine-version>   (prints JSON; run by `engine.py catalog`)
 
 xe-serve builds its recipes for the card it sees (VRAM, host RAM, disk), so the result is the list
 this build supports on this machine. What the launcher does not say is filled in from xe-serve's
@@ -21,7 +21,7 @@ DEFAULTS = {"--max-seq": "MAX_SEQ", "--kv-quant": "KV_QUANT", "--mtp-k": "MTP_K"
 ENV = {"--kv-dtype": "KV_DTYPE", "--dspark": "DSPARK", "--suffix-draft": "SUFFIX_DRAFT", "--dflash": "DFLASH",
        "--dflash-k": "DFLASH_K"}
 FLAGS = {"--no-vision"}                      # switches without a value
-# xe-serve's abilities per recipe family (helpers/engine.sh: only Qwen4 MoE batches requests).
+# xe-serve's abilities per recipe family (helpers/engine.py: only Qwen4 MoE batches requests).
 # "vision" = the checkpoint carries a vision tower xe-serve runs: Qwen4 and Muse Glimmer have GPU
 # vision encoders in 0.17 (src/qwen4_vision.*, src/muse_glimmer_vision.*); Gemma-4 is served text only
 # (no Gemma vision encoder: images get HTTP 400), so are Inkling-2 and the rest. Recipes that pass

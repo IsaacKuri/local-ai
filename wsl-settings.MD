@@ -75,7 +75,7 @@ Notes:
   engines) inside WSL. Vulkan only makes sense on native Windows.
 - **Several GPUs:** an integrated GPU usually enumerates too. Engines pick the GPU
   registered in `./install.sh gpus` by its PCI id, so register only the card(s) you
-  want to use. Check the choice with `engines/<engine>/helpers/engine.sh check`.
+  want to use. Check the choice with `engines/<engine>/helpers/engine.py check` (Strata and vLLM: `engine.sh`).
 
 ## 3. Filesystem
 
@@ -125,7 +125,7 @@ wsl --manage Ubuntu --compact
 
 ## 4. Intel runtime settings
 
-The engine helpers set these, the shared ones through `lib/wsl.sh`. They are listed so you can recognise them in logs and bug reports.
+The engine helpers set these, the shared ones through `cli/localai_cli/helper.py` and `lib/wsl.sh`. They are listed so you can recognise them in logs and bug reports.
 
 ### xe-serve
 
@@ -169,10 +169,10 @@ Per engine, the UI installs only what the registered GPU needs, for example:
 The engine helpers also work on their own (tmux, no UI):
 
 ```bash
-engines/xe-serve/helpers/engine.sh check      # lists devices; the registered GPU must be found
-engines/xe-serve/helpers/engine.sh start      # tmux "ik-xe-serve", OpenAI API on 127.0.0.1:18742
-engines/xe-serve/helpers/engine.sh bench
-engines/llama-cpp/helpers/engine.sh start     # tmux "ik-llama-cpp", 127.0.0.1:8080
+engines/xe-serve/helpers/engine.py check      # lists devices; the registered GPU must be found
+engines/xe-serve/helpers/engine.py start      # tmux "ik-xe-serve", OpenAI API on 127.0.0.1:18742
+engines/xe-serve/helpers/engine.py bench
+engines/llama-cpp/helpers/engine.py start     # tmux "ik-llama-cpp", 127.0.0.1:8080
 ```
 
 ## 6. Storage and removal

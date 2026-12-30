@@ -30,9 +30,9 @@ def test_help_has_the_commands_and_the_warnings():
     assert t.index("Before you start") < t.index("wsl --shutdown") and all(w in t for w in ds.WARNINGS)
 
 
-def test_disk_file_comes_from_the_registry(monkeypatch):
+def test_disk_file_comes_from_the_registry(monkeypatch, on):
     out = {"v": ""}
-    monkeypatch.setattr(ds, "is_wsl", lambda: True)
+    on("wsl")
     monkeypatch.setenv("WSL_DISTRO_NAME", "Ubuntu")
     monkeypatch.setattr(ds.Path, "is_mount", lambda p: str(p) == "/mnt/d")
     monkeypatch.setattr(ds.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, out["v"], ""))

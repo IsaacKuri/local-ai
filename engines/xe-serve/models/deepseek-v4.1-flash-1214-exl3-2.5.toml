@@ -32,7 +32,7 @@ dest     = "DeepSeek-V4.1-Flash-1214-engram"
 include  = ["model-00047-of-00048.safetensors", "model-00048-of-00048.safetensors", "config.json", "inference/*"]
 size_gib = 189
 
-[env]     # passed to helpers/engine.sh serve
+[env]     # passed to helpers/engine.py serve
 MODEL_DIR   = "{models}/DeepSeek-V4.1-Flash-1214-EXL3-2.5bpw"
 ENGRAM_DIR  = "{models}/DeepSeek-V4.1-Flash-1214-engram"
 HOT_PROFILE = "{models}/DeepSeek-V4.1-Flash-1214-EXL3-2.5bpw/hot-experts.xeh1"

@@ -15,7 +15,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import is_wsl
+from .platforms import HOST
 
 GIB = 1 << 30
 SLACK_GIB = 50              # tell the user from here on
@@ -26,12 +26,12 @@ DRIVE_LOW = 0.10
 def host_disk_uncached() -> Path | None:
     """The file on a mounted Windows drive that is this distribution's disk (None: not WSL, or not known)."""
     name = os.environ.get("WSL_DISTRO_NAME", "")
-    if not is_wsl() or not re.fullmatch(r"[\w .-]+", name):
+    if HOST.id != "wsl" or not re.fullmatch(r"[\w .-]+", name):
         return None
     script = ("Get-ChildItem HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss | Get-ItemProperty | "
               f"Where-Object DistributionName -eq '{name}' | ForEach-Object {{ $_.BasePath + '|' + $_.VhdFileName }}")
     try:
-        out = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], text=True,
+        out = subprocess.run(HOST.powershell(script), text=True,
                              capture_output=True, timeout=20, stdin=subprocess.DEVNULL, errors="replace").stdout
     except (OSError, subprocess.TimeoutExpired):
         return None

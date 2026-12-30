@@ -21,7 +21,8 @@ from . import builds, patches
 from . import safeguards as sg
 from .background import background
 from .updates import EngineState
-from .config import EXPERIMENTAL, SUPPORTED, DepCheck, Engine, PatchSpec, platform_label
+from .config import EXPERIMENTAL, SUPPORTED, DepCheck, Engine, PatchSpec
+from .platforms import HOST
 from .idle import fmt_minutes
 from .storage import human
 from .views import MenuPane
@@ -162,7 +163,7 @@ class EnginesMixin:
         add("deps", "◫  Dependencies", (f"{info.deps_ok}/{len(info.deps)} ready" if info.deps else "none") if info.checked else "checking…",
             "green" if ok else "yellow")
         if info.unpatched:
-            add("optimize", f"⚠  Rebuild with {platform_label()} optimizations…", bold="yellow")
+            add("optimize", f"⚠  Rebuild with {HOST.label} optimizations…", bold="yellow")
         add("versions", "↺  Versions & rollback…", info.version or "", "dim")
         add("limits", "◈  Memory to keep free, reply checks…", "own values" if sg.own(self.settings, eng.id) else "as for all models", "dim")
         add("models", "▤  Models", f"{sum(1 for s in info.models.values() if s.present)}/{len(eng.models)} downloaded", "dim")
@@ -282,7 +283,7 @@ class EnginesMixin:
             t.append(f"  source + build: {eng.src_dir(self.ctx.cfg)}\n", style="dim")
             if options := patches.available(self.ctx, eng):
                 off = patches.turned_off(eng)
-                t.append(f"\nOptimizations for {platform_label()}\n", style="bold")
+                t.append(f"\nOptimizations for {HOST.label}\n", style="bold")
                 for p in options:
                     lacks = p in info.unpatched
                     t.append(f"  {'○ ' + p.name + ' (off)' if p.id in off else ('⚠ ' if lacks else '✓ ') + p.name}"
@@ -623,7 +624,7 @@ class EnginesMixin:
         body = Text()
         options, off = patches.available(self.ctx, eng), patches.turned_off(eng)
         if eng.patches:
-            body.append(f"Running on {platform_label()}. ", style="bold")
+            body.append(f"Running on {HOST.label}. ", style="bold")
             body.append("Optimizations for it are listed below; Enter turns one on or off for this and later builds.\n"
                         if options else "No extra optimizations are needed here.\n")
             for p in options:

@@ -3,9 +3,9 @@
 method = "hf":     files come from Hugging Face repos listed in [[source]];
                    a download goes to <file>.<version>.part, resumes (HTTP Range) only
                    for that version, and becomes <file> once its size and LFS sha256 match.
-method = "helper": the engine helper does it (engine.sh download / models verify),
+method = "helper": the engine helper does it (download / models verify),
                    for models that need post-processing (llama.cpp engram swap).
-[convert]:         the engine makes the model from its sources (engine.sh prepare); the model is then
+[convert]:         the engine makes the model from its sources (its helper's prepare); the model is then
                    the folder it made, and sources marked `temporary` can be deleted.
 """
 from __future__ import annotations

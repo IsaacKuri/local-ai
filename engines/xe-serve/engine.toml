@@ -6,7 +6,7 @@ id          = "xe-serve"
 name        = "xe-serve"
 summary     = "Native Level Zero engine with prebuilt Xe2 kernels (Intel Arc Battlemage)"
 homepage    = "https://github.com/SergiioB/xe-serve"
-helper      = "helpers/engine.sh"     # install <ref> | version | info | serve | start | stop | status | check | uninstall
+helper      = "helpers/engine.py"     # install <ref> | version | info | serve | start | stop | status | check | uninstall
 deps_helper = "helpers/deps.sh"       # check|install|remove <dep-id>, ids from deps.toml
 health      = "/health"
 default_port = 18742
@@ -94,7 +94,7 @@ models  = "catalog"
 catalog = "catalog.json"
 repos   = true                    # also takes Hugging Face repositories: helpers/repo.py decides what runs
 search  = ["exl3", ""]            # Hugging Face tags to look for, best first ("" = any)
-prepare = true                    # `engine.sh prepare` after a download
+prepare = true                    # `engine.py prepare` after a download
 [[setup.param]]
 id = "context"
 label = "Context (shared by all slots)"

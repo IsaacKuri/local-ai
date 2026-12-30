@@ -2,10 +2,10 @@
 
 A server started from the GUI is *bound* to it:
   * it runs in its own process group, so stop() terminates the whole tree;
-  * PR_SET_PDEATHSIG makes the kernel send SIGTERM to it if the GUI process
-    dies for any reason (crash, kill -9, terminal closed);
+  * the system stops it if the GUI process dies for any reason (crash, kill -9,
+    terminal closed; platforms/, `tied`);
   * the app also stops it on normal quit and on SIGHUP/SIGTERM.
-Servers started outside the GUI (tmux via engines/<id>/helpers/engine.sh start)
+Servers started outside the GUI (tmux, with the helper's `start`)
 are detected by their port and can be stopped through the helper's `stop`.
 
 GUI-started servers sit behind a WakeProxy (see idle.py): clients use the
@@ -15,10 +15,7 @@ unload the model when idle and load it again on the next request.
 from __future__ import annotations
 
 import contextlib
-import ctypes
 import os
-import resource
-import signal
 import subprocess
 import threading
 import time
@@ -31,52 +28,14 @@ from . import enginelog, gpulock, headroom, patches, safeguards, sandbox
 from .config import DATA_DIR, Context, Engine, Preset, helper_argv, mem_gib
 from .health import CrashLimiter
 from .idle import Settings, WakeProxy
-
-PR_SET_PDEATHSIG = 1
-# Engines open many GPU handles. Under WSL, xe-serve's first big Level Zero
-# allocation fails with OUT_OF_DEVICE_MEMORY (0x70000003) when the soft open-file
-# limit is systemd's default 1024; interactive WSL shells use 10240 and work.
-NOFILE_MIN, NOFILE_MAX = 10240, 65536
-
-
-def _bind_to_parent() -> None:  # runs in the child between fork and exec
-    try:
-        ctypes.CDLL("libc.so.6", use_errno=True).prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
-    except OSError:
-        pass
-    try:
-        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-        cap = hard if hard != resource.RLIM_INFINITY else NOFILE_MAX
-        want = min(max(soft, NOFILE_MIN), NOFILE_MAX, cap)
-        if want != soft:
-            resource.setrlimit(resource.RLIMIT_NOFILE, (want, hard))
-    except (OSError, ValueError):
-        pass
-
-
-def port_pid(port: int) -> int | None:
-    """PID listening on 127.0.0.1:port (own processes only), or None."""
-    try:
-        out = subprocess.run(["ss", "-ltnpH", f"sport = :{port}"], capture_output=True,
-                             text=True, timeout=5).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    for tok in out.replace(",", " ").split():
-        if tok.startswith("pid="):
-            return int(tok[4:])
-    return None
+from .platforms import HOST
 
 
 def is_engine(pid: int, eng: Engine, paths: dict[str, str]) -> bool:
     """The process runs from the engine's folders, or is ik-local-ai-cli serving it. Any program may use the port."""
-    try:
-        args = Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace").split("\0")
-        args.append(os.readlink(f"/proc/{pid}/exe"))
-    except OSError:
-        return False
     dirs = {str(eng.dir), str(DATA_DIR / "engines" / eng.id), *(paths.get(k, "") for k in ("ENGINE_DIR", "BIN"))} - {""}
     dirs |= {os.path.realpath(d) for d in dirs}
-    return any("localai_cli" in a or any(a == d or a.startswith(d + "/") for d in dirs) for a in args)
+    return any("localai_cli" in a or any(a == d or a.startswith(d + "/") for d in dirs) for a in HOST.command(pid))
 
 
 def http_ok(url: str, timeout: float = 2.0) -> bool:
@@ -165,7 +124,7 @@ class ServerManager:
 
     # ---------------------------------------------------------------- info --
     def engine_paths(self, engine: Engine, preset: Preset | None = None) -> dict[str, str]:
-        """`engine.sh info` (KEY=VALUE) under a preset's env; cached."""
+        """The helper's `info` (KEY=VALUE) under a preset's env; cached."""
         gpu = self.ctx.gpu
         key = (engine.id, preset.id if preset else "", tuple(sorted(preset.env.items())) if preset else (),
                gpu.id if gpu else "", str(self.ctx.cfg.models_dir))
@@ -198,14 +157,14 @@ class ServerManager:
         for eng in self.engines.values():
             p = self.engine_paths(eng)
             port = int(p.get("PORT", 0) or 0)
-            pid = port_pid(port) if port else None
+            pid = HOST.port_pid(port) if port else None
             if pid == os.getpid():          # our own wake proxy, not an external server
                 return
             if pid and is_engine(pid, eng, p):
                 if not (self.state.phase == "external" and self.state.pid == pid):
                     self.state = ServerState(engine=eng, port=port, host=p.get("HOST", "127.0.0.1"),
                                              pid=pid, owned=False, phase="external",
-                                             started_at=_proc_start_time(pid),
+                                             started_at=HOST.started_at(pid),
                                              log_file=Path(p["LOG_FILE"]) if p.get("LOG_FILE") else None)
                 return
         if self.state.phase == "external":
@@ -318,8 +277,8 @@ class ServerManager:
     def start(self, preset: Preset) -> str | None:
         """Start a preset bound to this process. Returns an error string or None.
 
-        Must be called from the main thread: PR_SET_PDEATHSIG fires when the
-        *thread* that forked the child exits.
+        Must be called from the main thread: the engine is stopped when the
+        *thread* that started it exits.
         """
         if self.state.phase in ("starting", "ready", "stopping"):
             return f"{self.state.engine.name if self.state.engine else 'A server'} is already running"
@@ -346,9 +305,9 @@ class ServerManager:
         host = p.get("HOST", "127.0.0.1")
         # every check comes before the proxy is closed: a refused start leaves an unloaded model reachable
         moved = self.proxy and (self.proxy.port, self.proxy.backend_port, self.proxy.host) != (public, backend, host)
-        if port_pid(backend):
+        if HOST.port_pid(backend):
             return f"port {backend} (engine behind the proxy) is busy"
-        if (moved or self.proxy is None) and port_pid(public) not in ((None, os.getpid()) if moved else (None,)):
+        if (moved or self.proxy is None) and HOST.port_pid(public) not in ((None, os.getpid()) if moved else (None,)):
             return f"port {public} is busy"
         if moved:
             self.close_proxy()
@@ -375,7 +334,7 @@ class ServerManager:
             self.proc = subprocess.Popen(
                 [*scope, *helper_argv([str(engine.helper), "serve"])], cwd=engine.dir, env=env,
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                start_new_session=True, preexec_fn=_bind_to_parent, bufsize=1, text=True, errors="replace")
+                bufsize=1, text=True, errors="replace", **HOST.spawn(group=True, tied=True))
         except OSError as exc:
             elog.write("server", f"cannot start {engine.helper}: {exc}", "E")
             return f"cannot start {engine.name}: {exc} (see {elog.path})"
@@ -435,14 +394,14 @@ class ServerManager:
         proc = self.proc
         if proc is None:                       # it ended (and was noticed) while we were about to stop it
             return self.state.exit_code
-        # start_new_session made the pid the group id; the group may be gone already
+        # the group may be gone already
         with contextlib.suppress(ProcessLookupError):
-            os.killpg(proc.pid, signal.SIGTERM)
+            HOST.end_group(proc.pid)
         try:
             proc.wait(timeout)
         except subprocess.TimeoutExpired:
             with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
+                HOST.end_group(proc.pid, kill=True)
             try:
                 proc.wait(EXIT_WAIT_S)
             except subprocess.TimeoutExpired:   # the driver is still giving its memory back: poll() finishes this
@@ -522,15 +481,6 @@ class ServerManager:
         self.close_proxy()
 
 
-def _proc_start_time(pid: int) -> float:
-    try:
-        start_ticks = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19])
-        uptime = float(Path("/proc/uptime").read_text().split()[0])
-        return time.time() - uptime + start_ticks / os.sysconf("SC_CLK_TCK")
-    except (OSError, ValueError, IndexError):
-        return 0.0
-
-
 def running_engines(ctx: Context) -> list[dict]:
     """Engines listening on their ports (the UI's, a headless run, or one started by hand)."""
     mgr = ServerManager(ctx)
@@ -544,7 +494,7 @@ def running_engines(ctx: Context) -> list[dict]:
         except (ValueError, OSError):
             continue
         for p in {port, port + 1} - {0, 1}:
-            pid = port_pid(p)
+            pid = HOST.port_pid(p)
             if pid and is_engine(pid, e, paths):
                 out.append({"engine": e.id, "port": p, "pid": pid})
     return out

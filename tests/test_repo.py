@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from conftest import BASE, REPO
 
-HELPERS = sorted(p.parent.parent.name for p in REPO.glob("engines/*/helpers/engine.sh"))
+HELPERS = {p.parent.parent.name: p for p in sorted(REPO.glob("engines/*/helpers/engine.*"))}
 
 
 def test_modules_load_without_warnings():
@@ -27,7 +27,7 @@ def test_modules_load_without_warnings():
 
 @pytest.mark.parametrize("eid", HELPERS)
 def test_helper_answers_without_an_install(eid):
-    h = REPO / f"engines/{eid}/helpers/engine.sh"
+    h = HELPERS[eid]
     assert os.access(h, os.X_OK)
     env = {**os.environ, "ENGINE_SRC": str(BASE / "nothing"), "LOG_DIR": str(BASE / "logs"), "GPU_VENDOR": "intel",
            "GPU_ARCH": "bmg-g21", "IK_ACTIVITY_BY_CLI": "1"}
@@ -39,7 +39,7 @@ def test_helper_answers_without_an_install(eid):
 def test_vllm_leaves_the_reserved_memory_free():
     def share(**kw):
         env = {**os.environ, "ENGINE_SRC": str(BASE / "nothing"), "GPU_VENDOR": "nvidia", "GPU_VRAM_GIB": "24", "MODEL_DIR": "/m/x", **kw}
-        r = subprocess.run([REPO / "engines/vllm/helpers/engine.sh", "args"], env=env, capture_output=True, text=True, timeout=30, check=True)
+        r = subprocess.run([HELPERS["vllm"], "args"], env=env, capture_output=True, text=True, timeout=30, check=True)
         return float(re.search(r"--gpu-memory-utilization (\S+)", r.stdout)[1])
     assert share() == 0.9 and share(IK_VRAM_RESERVE_MB="1024") == 0.9             # already leaves 2.4 GiB
     assert share(IK_VRAM_RESERVE_MB="6144") == 0.75 and share(GPU_UTIL="0.5", IK_VRAM_RESERVE_MB="6144") == 0.5
@@ -53,13 +53,13 @@ def test_strata_sees_the_intel_card_in_wsl(tmp_path):
     exe.chmod(0o755)
     env = {**os.environ, "STRATA_HOME": str(tmp_path), "LOG_DIR": str(tmp_path / "logs"), "GPU_VENDOR": "intel", "GPU_ARCH": "bmg-g21",
            "GPU_PCI": "8086:e211", "IK_ACTIVITY_BY_CLI": "1"}
-    r = subprocess.run([REPO / "engines/strata/helpers/engine.sh", "plan"], env=env, capture_output=True, text=True, timeout=30)
+    r = subprocess.run([HELPERS["strata"], "plan"], env=env, capture_output=True, text=True, timeout=30)
     # the last two: without them Strata loses the card after a few prompts [ref: m-strata-b60-crash]
     assert r.stdout.split()[-5:] == ["0x8086", "0xe211", "libze_intel_gpu.so.1", "1", "1"], r.stdout + r.stderr
 
 
 def test_ram_limit_reaches_llama_cpp():
-    h = REPO / "engines/llama-cpp/helpers/engine.sh"
+    h = HELPERS["llama-cpp"]
 
     def args(**kw):
         return subprocess.run([h, "args"], env={**os.environ, "ENGINE_SRC": "/x", "MODEL_FILE": "/m.gguf", **kw},
@@ -75,11 +75,14 @@ def test_first_checkout_and_seeded_checkout(tmp_path):
     subprocess.run([*sh, f"""git init -q -b main {up}; cd {up}; git config uploadpack.allowFilter true
       c() {{ git -c user.name=t -c user.email=t@example.invalid commit -qm x --allow-empty; }}
       echo 1 > f; git add f; c; git tag v1; echo 2 > f; git add f; c; git tag v2"""], env=env, check=True)
-    lib = f"source {REPO}/lib/common.sh; ik_git_checkout file://{up}"
-    subprocess.run([*sh, f"mkdir -p {tmp_path}/a/build; {lib} {tmp_path}/a v1; {lib} {tmp_path}/a v2; {lib} {tmp_path}/a v1"], env=env, check=True)
-    assert (tmp_path / "a/f").read_text() == "1\n"
-    subprocess.run([*sh, f"export ENGINE_SEED={tmp_path}/a; mkdir -p {tmp_path}/b/build; {lib} {tmp_path}/b v1; {lib} {tmp_path}/b main"], env=env, check=True)
-    assert (tmp_path / "b/f").read_text() == "2\n" and (tmp_path / "a/f").read_text() == "1\n"
+    def checkout(d, ref, **more):
+        (d / "build").mkdir(parents=True, exist_ok=True)
+        code = "import sys; from pathlib import Path; from localai_cli.helper import git_checkout as g; g(sys.argv[1], Path(sys.argv[2]), sys.argv[3])"
+        subprocess.run([sys.executable, "-c", code, f"file://{up}", d, ref], cwd=REPO / "cli", env={**env, **more}, check=True)
+        return (d / "f").read_text()
+    a, b = tmp_path / "a", tmp_path / "b"
+    assert [checkout(a, ref) for ref in ("v1", "v2", "v1")] == ["1\n", "2\n", "1\n"]
+    assert [checkout(b, ref, ENGINE_SEED=str(a)) for ref in ("v1", "main")] == ["1\n", "2\n"] and (a / "f").read_text() == "1\n"
 
 
 def test_xe_serve_keeps_the_larger_vram_reserve(tmp_path):
@@ -89,7 +92,7 @@ def test_xe_serve_keeps_the_larger_vram_reserve(tmp_path):
     b.chmod(0o755)
     for preset, headroom, want in (("2560", "1024", "2560"), ("2560", "4096", "4096"), ("2560", "", "2560"), ("", "1024", "1024"), ("", "", None)):
         env = {**os.environ, "XS_BIN": str(b), "MODEL_DIR": str(tmp_path), "VRAM_RESERVE_MB": preset, "IK_VRAM_RESERVE_MB": headroom}
-        out = subprocess.run(["bash", REPO / "engines/xe-serve/helpers/engine.sh", "args"], env=env, capture_output=True, text=True).stdout.split()
+        out = subprocess.run([HELPERS["xe-serve"], "args"], env=env, capture_output=True, text=True).stdout.split()
         assert (out[out.index("--vram-reserve-mb") + 1] if "--vram-reserve-mb" in out else None) == want
 
 
@@ -116,13 +119,13 @@ def test_workflow_commands_are_valid_yaml():
 
 @pytest.mark.parametrize("engine,name", [("llama-cpp", "EXTRA_ARGS"), ("xe-serve", "EXTRA_ARGS"), ("strata", "STRATA_ARGS"), ("vllm", "EXTRA_ARGS")])
 def test_start_hands_settings_over_unchanged(tmp_path, engine, name):
-    """`engine.sh start` puts the settings into a shell command for tmux: spaces and quotes must survive."""
+    """`start` puts the settings into a shell command for tmux: spaces and quotes must survive."""
     value = """--temp 0.5 --name "it's" $HOME"""
     (tmp_path / "tmux").write_text('#!/bin/sh\n[ "$1" = new-session ] || exit 1\nfor a; do :; done\nprintf %s "$a" > "$OUT"\n')
     (tmp_path / "tmux").chmod(0o755)
     env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "OUT": str(tmp_path / "cmd"), "PORT": "28749", "LOG_DIR": str(tmp_path / "logs"),
            "IK_CONFIG_DIR": str(tmp_path), "IK_DATA_DIR": str(tmp_path), "IK_ENGINE_LOGGED": "1", name: value}
-    r = subprocess.run([REPO / f"engines/{engine}/helpers/engine.sh", "start"], env=env, capture_output=True, text=True, timeout=30)
+    r = subprocess.run([HELPERS[engine], "start"], env=env, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stdout + r.stderr
     exports = (tmp_path / "cmd").read_text().split(" IK_ENGINE_LOGGED=1 ")[0]
     out = subprocess.run(["bash", "-c", f'unset {name}; {exports} printf %s "${name}"'], capture_output=True, text=True, check=True).stdout
@@ -131,7 +134,7 @@ def test_start_hands_settings_over_unchanged(tmp_path, engine, name):
 
 @pytest.mark.parametrize("engine", HELPERS)
 def test_engine_helpers_print_their_help(engine):
-    r = subprocess.run([REPO / f"engines/{engine}/helpers/engine.sh", "nonsense"], capture_output=True, text=True, timeout=30)
+    r = subprocess.run([HELPERS[engine], "nonsense"], capture_output=True, text=True, timeout=30)
     assert r.returncode == 1 and "Usage:" in r.stdout and "uninstall" in r.stdout and "set -euo" not in r.stdout
     deps = REPO / f"engines/{engine}/deps.toml"
     main = (REPO / f"engines/{engine}/helpers/deps.sh").read_text() + (REPO / "lib/deps.sh").read_text()

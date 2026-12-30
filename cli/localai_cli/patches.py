@@ -1,8 +1,8 @@
 """Source patches an engine declares in engine.toml (`[[patch]]`), for one platform, GPU maker or architecture.
 
 The core only picks them: it detects the platform (WSL2 or native Linux) and the GPU, drops the ones the user
-turned off, and passes the rest to the helper in IK_PATCHES. The helper applies them with `ik_apply_patches`
-(lib/common.sh), which records them in the build folder (`.ik-patches`), so every build knows what it contains.
+turned off, and passes the rest to the helper in IK_PATCHES. The helper applies them with `apply_patches`
+(helper.py; lib/common.sh for shell helpers), which records them in the build folder (`.ik-patches`), so every build knows what it contains.
 A selected patch that can't be applied fails the build; it is never skipped silently.
 
 `python -m localai_cli.patches ENGINE` prints IK_PATCHES for a helper that runs without the CLI.
@@ -12,15 +12,15 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from .config import Context, Engine, PatchSpec, platform_id
+from .config import Context, Engine, PatchSpec
+from .platforms import HOST
 
 RECORD = ".ik-patches"      # in the build folder: one applied patch id per line
 
 
 def available(ctx: Context, eng: Engine) -> list[PatchSpec]:
     """The patches meant for this platform and GPU."""
-    plat = platform_id()
-    return [p for p in eng.patches if p.applies(ctx.gpu, plat)]
+    return [p for p in eng.patches if p.applies(ctx.gpu, HOST.id)]
 
 
 def _today(eng: Engine, ids: set[str]) -> set[str]:

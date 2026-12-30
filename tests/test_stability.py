@@ -563,7 +563,7 @@ def test_a_broken_apt_source_does_not_skip_the_install(home, tmp_path):
 
 
 def test_the_log_pipe_passes_everything_on(tmp_path):
-    p = subprocess.Popen([sys.executable, str(REPO / "cli/localai_cli/enginelog.py"), "tee", str(tmp_path / "e.log"), "t"],
+    p = subprocess.Popen([sys.executable, "-m", "localai_cli.enginelog", "tee", str(tmp_path / "e.log"), "t"], cwd=REPO / "cli",
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     p.stdin.write(b"ok \xff\nContinue? [y/N] ")
     p.stdin.flush()

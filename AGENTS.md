@@ -128,7 +128,7 @@ dependencies, engines and models.
 | Must | How |
 |---|---|
 | Install | Idempotent; re-running repairs. No `sudo` except package installs through `deps.sh`, run in the terminal. |
-| Status | One command shows what is installed and its version (`install.sh status`, `deps.sh check`, `engine.sh version`). |
+| Status | One command shows what is installed and its version (`install.sh status`, `deps.sh check`, `engine.py version`). |
 | Update | Shows the changelog and needs an explicit **Accept**. Records the previous version for rollback. Keeps the active and the previous build where the engine supports side-by-side builds (`[build] isolated`); otherwise only the active one. |
 | Uninstall | Removes exactly what install created (source, build, links, service, logs). Keeps models, configuration and shared system packages unless the user asks (`--purge`, delete model). |
 
@@ -206,24 +206,31 @@ Contract: `engines/README.md`. Copy an existing module (`llama-cpp/` builds or
 downloads per vendor; `strata/` drives an upstream CLI) and keep
 `scaffold = true` in its `engine.toml` until it runs.
 
-- **Module:** `engine.toml`, `deps.toml`, `helpers/engine.sh`, `helpers/deps.sh`,
+- **Module:** `engine.toml`, `deps.toml`, `helpers/engine.py`, `helpers/deps.sh`,
   `models/`, `gpu-profiles/`. The CLI never learns engine specifics: features,
   ports, metrics and context handling are declared in `engine.toml`.
-- **`engine.sh`:** implements `info`, `version`, `install <ref>`, `serve`,
+- **`engine.py`:** a subclass of `Helper` (`cli/localai_cli/helper.py`), standard
+  library only. Implements `info`, `version`, `install <ref>`, `serve`,
   `uninstall [-y]`. It must:
   - build for `GPU_VENDOR`/`GPU_ARCH`;
   - run on the card given by `GPU_PCI`;
   - `exec` the server on `HOST:PORT` (default `127.0.0.1`);
   - log to `LOG_DIR`;
-  - also work standalone, through `lib/common.sh` (`ik_gpu`, `ik_conf`).
+  - also work standalone (`Helper` reads config.toml and gpus.toml).
+
+  `strata` and `vllm` still use `engine.sh` with `lib/common.sh`; new engines use Python.
+- **Operating system:** ask `HOST` (`cli/localai_cli/platforms/`) for processes,
+  ports, locks, memory and the desktop. Don't read `/proc` or test for WSL2
+  anywhere else in the Python code. Linux and WSL2 come first: a change for
+  another platform must not alter them.
 - **Defaults are card-neutral.** Card-specific values (context, slots, batch,
   drafter depth) come from presets; model-specific ones from the manifest's `[env]`.
 - **Model setup:** declare `[setup]` (`models` = `gguf` | `catalog` | `manifests`,
   and `[[setup.param]]` for each setting). Catalog engines implement
-  `helpers/engine.sh catalog` and refresh the shipped `catalog.json` with
+  `helpers/engine.py catalog` and refresh the shipped `catalog.json` with
   `tools/update-catalogs.sh` before a release.
   Engines that can run models from Hugging Face repositories set
-  `repos = true` and implement `helpers/engine.sh repo`.
+  `repos = true` and implement `helpers/engine.py repo`.
 - **Dependencies:** each one has `check`, `install` and `remove`, in
   `lib/deps.sh` when two engines share it. Install unversioned packages, so an
   `apt upgrade` moves everything together.

@@ -12,14 +12,15 @@ import json
 import re
 import shutil
 import statistics
-import subprocess
 import time
 from pathlib import Path
 from urllib.parse import urlencode
 
 from . import __version__, tune
 from . import modelsetup as ms
-from .config import DATA_DIR, REPO_ROOT, Context, Gpu, is_wsl, mem_gib, platform_label, slug, write_atomic
+from .config import DATA_DIR, REPO_ROOT, Context, Gpu, mem_gib, slug, write_atomic
+from .platforms import HOST
+from .platforms.linux import output
 
 VERSION = 1
 FORMAT = f"ik-local-ai-benchmark/{VERSION}"
@@ -35,34 +36,18 @@ MARKS = ("<!-- results: written by tools/benchmarks.py -->", "<!-- end of result
 
 
 # ------------------------------------------------------------- the machine --
-def _out(*cmd: str) -> str:
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=20).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return ""
-
-
 def driver_version(gpu: Gpu | None) -> str:
     """Under WSL2 the driver in Windows; on native Linux NVIDIA's own version, else the kernel's."""
     if not gpu:
         return ""
     if gpu.vendor == "nvidia" and (smi := shutil.which("nvidia-smi") or "/usr/lib/wsl/lib/nvidia-smi"):
-        if v := _out(smi, "--query-gpu=driver_version", "--format=csv,noheader").splitlines():
+        if v := output(smi, "--query-gpu=driver_version", "--format=csv,noheader").splitlines():
             return v[0].strip()
-    if is_wsl():
-        rows = _out("powershell.exe", "-NoProfile", "-Command",
-                    "Get-CimInstance Win32_VideoController | ForEach-Object { $_.PNPDeviceID + '|' + $_.DriverVersion }")
-        vendor, _, device = gpu.pci.upper().partition(":")
-        return next((r.split("|")[1].strip() for r in rows.splitlines() if f"VEN_{vendor}&DEV_{device}" in r.upper()), "")
-    return f"kernel {_out('uname', '-r')}"
+    return HOST.driver_version(gpu.pci)
 
 
 def cpu_name() -> str:
-    try:
-        m = re.search(r"model name\s*:\s*(.+)", Path("/proc/cpuinfo").read_text())
-    except OSError:
-        m = None
-    return re.sub(r"\s+", " ", re.sub(r"\((R|TM)\)", "", m[1])).strip() if m else ""
+    return re.sub(r"\s+", " ", re.sub(r"\((R|TM)\)", "", HOST.cpu()[0])).strip()
 
 
 # ----------------------------------------------------------------- running --
@@ -111,7 +96,7 @@ def build(ctx: Context, rec: dict) -> dict:
         "date": rec["created"][:10], "app_version": __version__,
         # a list, so that results of several cards fit the same format
         "cards": [{"name": g.name, "vram_gib": g.vram_gib, "pci": g.pci, "driver": driver_version(g)}] if g else [],
-        "system": {"platform": platform_label(), "cpu": cpu_name(), "ram_gib": round(mem_gib()[1])},
+        "system": {"platform": HOST.label, "cpu": cpu_name(), "ram_gib": round(mem_gib()[1])},
         "engine": {"id": eng.id, "version": rec["engine_version"] or ""},
         "model": {"name": title, "quantization": m.quant if m else "", "source": m.origins[0] if m and m.origins else ""},
         "profile": {"title": p.name, "kind": "yours" if p.origin != "default" else "curated", "settings": shown},

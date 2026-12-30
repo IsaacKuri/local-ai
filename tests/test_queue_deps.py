@@ -9,7 +9,6 @@ import tomllib
 import pytest
 from conftest import REPO
 
-from localai_cli import config
 from localai_cli.config import DepSpec, Gpu
 from localai_cli.jobs import JobRunner
 
@@ -143,7 +142,7 @@ def test_a_missing_nvidia_driver_is_said(tmp_path):
         assert r.returncode == 1 and "no NVIDIA driver visible" in r.stdout
 
 
-def test_not_needed_is_not_missing(ctx, eng, home, monkeypatch):
+def test_not_needed_is_not_missing(ctx, eng, home, monkeypatch, on):
     from localai_cli import engine_cli
     helper = home / "deps.sh"
     helper.write_text("#!/bin/sh\necho 'missing: it'\nexit 1\n")
@@ -152,9 +151,9 @@ def test_not_needed_is_not_missing(ctx, eng, home, monkeypatch):
     monkeypatch.setattr(eng, "deps", [DepSpec("driver", "Driver", sudo=False, not_needed={"wsl": "Windows has it"}),
                                       DepSpec("tools", "Tools")])
     for plat, missing in (("wsl", ["tools"]), ("linux", ["driver", "tools"])):
-        monkeypatch.setattr(config, "platform_id", lambda: plat)
+        on(plat)
         rows = engine_cli.deps(ctx, eng)
         assert [r["id"] for r in rows if not r["ok"]] == missing
         assert [r["id"] for r in rows if r["install_command"]] == missing
-    monkeypatch.setattr(config, "platform_id", lambda: "wsl")
+    on("wsl")
     assert engine_cli.deps(ctx, eng)[0]["detail"] == "not needed on WSL2: Windows has it · missing: it"

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import html
 import json
-import shutil
 import subprocess
 import sys
 
@@ -15,9 +14,9 @@ from . import membench, memmap, official, power
 from . import models as mdl
 from . import recommend as rec
 from .background import background
-from .config import CLI_DIR, DATA_DIR, Preset, is_wsl
+from .config import CLI_DIR, DATA_DIR, Preset
+from .platforms import HOST
 from .screens import ConfirmScreen, PickScreen
-from .server import _bind_to_parent
 from .views import MenuPane
 
 
@@ -82,16 +81,9 @@ class BenchMixin:
             self._open_url(self.bench.url, self.bench.url)
 
     def _open_url(self, url: str, shown: str) -> None:
-        cmds = ([["wslview", url], ["explorer.exe", url]] if is_wsl() else [["xdg-open", url]])
-        for cmd in cmds:
-            if shutil.which(cmd[0]):
-                try:
-                    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL, start_new_session=True)
-                    self.notify(f"Opening {shown}")
-                    return
-                except OSError:
-                    continue
+        if HOST.open(url):
+            self.notify(f"Opening {shown}")
+            return
         self.notify(f"No browser opener found: open {shown} yourself", severity="warning", timeout=12)
 
     # the official benchmark (official.py) runs as `bench official` in its own process
@@ -139,7 +131,7 @@ class BenchMixin:
             # --force: an experimental engine was confirmed in the dialog
             proc = self._official_proc = subprocess.Popen(
                 [sys.executable, "-m", "localai_cli", "bench", "official", p.id, "--force", "--json"], cwd=CLI_DIR, stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, preexec_fn=_bind_to_parent)
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, **HOST.spawn(tied=True))
             text = []
             for line in proc.stdout:
                 if text or line.startswith("{"):
@@ -196,10 +188,7 @@ class BenchMixin:
         page = official.STORE / "open-form.html"
         url = html.escape(official.issue_url(r), quote=True)
         page.write_text(f'<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url={url}"><a href="{url}">Open the form on GitHub</a>\n')
-        path = str(page)
-        if is_wsl():
-            path = subprocess.run(["wslpath", "-w", path], capture_output=True, text=True).stdout.strip() or path
-        self._open_url(path, "the form on GitHub")
+        self._open_url(HOST.desktop_path(str(page)), "the form on GitHub")
 
     # memory speed (membench.py): measured in its own process; the UI only starts it and shows the result
     def memory_bench(self) -> None:

@@ -18,7 +18,8 @@ import sys
 
 from . import cliutil
 from . import lanwin, security
-from .config import Context, is_wsl
+from .config import Context
+from .platforms import HOST
 from .idle import Settings
 
 
@@ -100,7 +101,7 @@ def _run(a) -> int:
         return cliutil.out(a, {"require_key_local": s.require_key_local},
              f"Key required on this computer: {'yes' if s.require_key_local else 'no'} (applies when the UI or headless starts)")
     # lan
-    if a.sub in ("setup", "remove", "on") and not is_wsl():
+    if a.sub in ("setup", "remove", "on") and HOST.id != "wsl":
         raise ValueError("LAN access goes through Windows and needs WSL; not available on native Linux yet")
     if a.sub == "setup":
         if a.allow:

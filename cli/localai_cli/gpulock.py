@@ -6,10 +6,10 @@ frees it when a process ends in any way.
 from __future__ import annotations
 
 import contextlib
-import fcntl
 from collections.abc import Iterator
 
 from .config import DATA_DIR
+from .platforms import HOST
 
 LOCK = DATA_DIR / "gpu-job.lock"
 
@@ -19,7 +19,7 @@ def hold(what: str) -> Iterator[None]:
     """Keep the GPU for `what` until the block ends. BlockingIOError when another job has it."""
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     with open(LOCK, "a+") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        HOST.lock(fh)
         fh.truncate(0)
         fh.write(what)
         fh.flush()
@@ -31,7 +31,7 @@ def holder() -> str:
     try:
         with open(LOCK) as fh:
             try:
-                fcntl.flock(fh, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                HOST.lock(fh, shared=True)
             except BlockingIOError:
                 return fh.read().strip() or "another job"
     except OSError:

@@ -21,7 +21,7 @@ for toml in engines/*/engine.toml; do
   file="$(sed -n '/^\[setup\]/,/^\[/{s/^catalog *= *"\([^"]*\)".*/\1/p}' "$toml" | head -1)"
   file="${file:-catalog.json}"
   tmp="$(mktemp)"
-  if bash "$dir/helpers/engine.sh" catalog > "$tmp" && python3 -m json.tool "$tmp" >/dev/null; then
+  if "$dir/$(sed -n 's/^helper *= *"\([^"]*\)".*/\1/p' "$toml")" catalog > "$tmp" && python3 -m json.tool "$tmp" >/dev/null; then
     mv "$tmp" "$dir/$file"
     n="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(len(d["models"]), d.get("engine_version",""))' "$dir/$file")"
     echo "$id: $file updated (${n% *} models, build ${n#* })"

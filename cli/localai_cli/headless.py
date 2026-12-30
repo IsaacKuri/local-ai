@@ -22,14 +22,15 @@ from .modelsetup import apply_overrides
 from . import cliutil
 from . import models as mdl
 from . import updates
-from .config import is_wsl, SUPPORTED, Context, Engine, Preset
+from .config import SUPPORTED, Context, Engine, Preset
 from . import safeguards
 from .headroom import mem_gib
 from .idle import Settings, fmt_minutes, parse_minutes
 from .controller import Controller, MainThreadQueue
 from .entries import catalog, pick_default
 from .provider import make_router
-from .server import ServerManager, port_pid
+from .platforms import HOST
+from .server import ServerManager
 from .power import PowerMeter, Sessions, session_text
 from .stats import gpu_sampler, scrape
 
@@ -128,7 +129,7 @@ def run(args) -> int:
 
     # safeguards, as in the UI (safeguards.py)
     limits = safeguards.any_enforced(settings, ctx)
-    if limits or is_wsl():                # under WSL the self-test needs the GPU counters (selftest.py)
+    if limits or HOST.windows_driver:     # there the self-test needs the GPU counters (selftest.py)
         mgr.sampler = gpu_sampler(ctx.gpu)
         mgr.sampler.start()
     # energy per session, as in the UI. A trial measures itself (tune.py)
@@ -146,9 +147,9 @@ def run(args) -> int:
     def on_signal(signum, frame) -> None:
         stopping.set()
     signal.signal(signal.SIGINT, on_signal)
-    signal.signal(signal.SIGTERM, on_signal)
-    if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:      # started with nohup: keep running
-        signal.signal(signal.SIGHUP, on_signal)
+    for sig in HOST.exit_signals:
+        if sig == signal.SIGTERM or signal.getsignal(sig) != signal.SIG_IGN:      # SIGHUP ignored: started with nohup, keep running
+            signal.signal(sig, on_signal)
 
     say(f"GPU {ctx.gpu.label if ctx.gpu else '-'}"
         + (f" · engine {ctx.engines[preset.engine].name} · preset {preset.id} ({preset.name})" if preset else ""))
@@ -165,7 +166,7 @@ def run(args) -> int:
         ctl.hold().acquire()              # before the port opens: early requests wait for this load
     port = ctx.cfg.provider_port
     if port:
-        other = port_pid(port)
+        other = HOST.port_pid(port)
         if other:
             say(f"provider port {port} is used by pid {other}: not serving the provider from this process")
         else:

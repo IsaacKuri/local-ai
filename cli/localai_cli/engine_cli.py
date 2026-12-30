@@ -17,7 +17,8 @@ from __future__ import annotations
 from .server import running_engines
 from . import cliutil
 from . import builds, patches, updates
-from .config import SUPPORTED, Context, Engine, platform_label
+from .config import SUPPORTED, Context, Engine
+from .platforms import HOST
 
 
 def deps(ctx: Context, eng: Engine) -> list[dict]:
@@ -36,7 +37,7 @@ def _choose(ctx: Context, eng: Engine, on: list[str], off: list[str]) -> set[str
     """The ids that are off after --with/--without."""
     known = {p.id for p in patches.available(ctx, eng)}
     if bad := (set(on) | set(off)) - known - {"all"}:
-        raise SystemExit(f"{eng.name} has no optimization '{sorted(bad)[0]}' on {platform_label()} "
+        raise SystemExit(f"{eng.name} has no optimization '{sorted(bad)[0]}' on {HOST.label} "
                          f"(available: {', '.join(sorted(known)) or 'none'})")
     left = patches.turned_off(eng) - (known if "all" in on else set(on))
     return left | (known if "all" in off else set(off))
@@ -92,7 +93,7 @@ def _run(a) -> int:
                 "previous": st.previous or None, "previous_kept": bool(eng.isolated and builds.previous(eng)),
                 "last_failure": {"ref": st.failed_ref, "why": st.failed_why} if st.failed_ref else None,
                 "source": str(eng.src_dir(ctx.cfg)), "deps": rows,
-                "platform": platform_label(), "optimizations": optimizations(ctx, eng),
+                "platform": HOST.label, "optimizations": optimizations(ctx, eng),
                 "presets": [{"id": p.id, "title": p.name, "model": p.model, "ai_tuned": p.ai_tuned}
                             for p in (prof.presets if prof else [])],
                 "models": sorted(eng.models), "log": str(eng.log_dir / "engine.log")}
@@ -141,10 +142,10 @@ def _run(a) -> int:
     flags = "".join(f" --with {x}" for x in a.with_) + "".join(f" --without {x}" for x in a.without)
     if not a.yes:
         return cliutil.out(a, {"engine": eng.id, "from": cur, "to": ref, "changelog": notes, "running": busy,
-                 "platform": platform_label(), "optimizations": opts,
+                 "platform": HOST.label, "optimizations": opts,
                  "next": f"ik-local-ai-cli engine install {eng.id} {ref}{flags} --yes"},
              f"{eng.name}: {cur or 'not installed'} -> {ref}\n\n{notes or '(no release notes)'}\n\n"
-             f"Optimizations for {platform_label()}: "
+             f"Optimizations for {HOST.label}: "
              + (", ".join(f"{o['id']} ({'on' if o['on'] else 'off'})" for o in opts) or "none") + "\n"
              f"Run it with: ik-local-ai-cli engine install {eng.id} {ref}{flags} --yes", code=3)
     if busy:

@@ -34,7 +34,7 @@ dest     = "Muse-Glimmer-1.5-30B-INT4-assistant"
 include  = ["*"]
 size_gib = 1.8
 
-[env]     # passed to helpers/engine.sh serve
+[env]     # passed to helpers/engine.py serve
 MODEL_DIR = "{models}/Muse-Glimmer-1.5-30B-INT4"
 DFLASH    = "{models}/Muse-Glimmer-1.5-30B-INT4-assistant"
 DFLASH_K  = "7"             # fastest on average on one B60 (7: 61-74, 11: 58-63, 15: 54-58 tok/s) [ref: m-xe-b60-presets]

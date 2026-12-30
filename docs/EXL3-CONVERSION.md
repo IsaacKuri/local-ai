@@ -48,7 +48,7 @@ sample texts ─────────────────^               
 | Keep the GPU free for the conversion | `cli/localai_cli/gpulock.py`: `hold`, `holder` |
 | Read the converter's `status` and `progress` lines | `cli/localai_cli/jobs.py`: `Job.report` |
 | Offer to delete the originals | `models.py`: `source_files`, `delete_sources`; `setup_ui.py` and `setup_cli.py` ask |
-| Install PyTorch and the sample texts, start the converter | `engines/xe-serve/helpers/engine.sh`: `cmd_prepare`, `convert_model`, `convert_tools` |
+| Install PyTorch and the sample texts, start the converter | `engines/xe-serve/helpers/engine.py`: `cmd_prepare`, `convert_model`, `convert_tools` |
 | **The conversion itself** | `engines/xe-serve/helpers/exl3.py`, see below |
 | GGUF and LoRA reading, tensor names, bits of the image part | `engines/xe-serve/helpers/lora.py`: `gguf_header`, `dense_name`, `vision_bits`, `fetch` |
 | Pinned versions of the converter's own Python environment | `engines/xe-serve/helpers/exl3-requirements.txt` |
@@ -217,7 +217,7 @@ layer as `held-out state error`; a jump there points to the layer that went wron
 - **Drafter:** Muse Glimmer 1.5 30B also gets Meta's drafter, downloaded with the model. It isn't converted.
 
 `publish` puts the pieces into numbered files, writes `quantization_config.json` and the other configs, and
-`conversion.json` last. That file marks a finished model: with it, `engine.sh prepare` does nothing.
+`conversion.json` last. That file marks a finished model: with it, `engine.py prepare` does nothing.
 
 ## Stopping, resuming and driver failures
 

@@ -27,9 +27,9 @@ repo    = "SergiioB/gemma-4-26B-A4B-it-HF-INT4-G16-GPTQ"   # Hugging Face (Gemma
 dest    = "gemma-4-26B-A4B-it-HF-INT4-G16-GPTQ"
 include = ["*"]
 
-[env]     # passed to helpers/engine.sh serve
+[env]     # passed to helpers/engine.py serve
 MODEL_DIR = "{models}/gemma-4-26B-A4B-it-HF-INT4-G16-GPTQ"
-MAX_ALLOC_MB = "2048"     # 1.38 GiB embedding table > the 1 GiB WSL default (see helpers/engine.sh)
+MAX_ALLOC_MB = "2048"     # 1.38 GiB embedding table > the 1 GiB WSL default (see helpers/engine.py)
 
 # Memory model for Recommended (format: engines/README.md). VRAM = gpu_gib + kv_kib_per_token x context;
 # gpu_gib and kv_kib_per_token measured on an Arc Pro B60 [ref: m-fit-calibration].

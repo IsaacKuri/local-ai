@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 import threading
 import time
 from bisect import bisect_left
@@ -23,7 +22,8 @@ from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import DATA_DIR, Gpu, is_wsl
+from .config import DATA_DIR, Gpu
+from .platforms import HOST
 
 SESSIONS_FILE = DATA_DIR / "energy" / "sessions.jsonl"
 KEEP = 4 * 3600 * 2              # readings kept per source: 4 hours
@@ -245,13 +245,13 @@ class PowerMeter:
         self._proc = None
 
     def start(self) -> None:
-        if is_wsl():
-            if shutil.which("powershell.exe"):
+        if HOST.windows_driver:
+            if HOST.windows_tools:
                 from .stats import _Sampler          # not at the top: stats.py imports this module
                 pci = self.gpu.pci if self.gpu and re.fullmatch(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{4}", self.gpu.pci) else ""
                 self._proc = _Sampler()
-                self._proc.argv = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-                                   WINDOWS.replace("@PCI@", pci.lower()).replace("@NTH@", str(self.gpu.nth if self.gpu else 0))]
+                self._proc.argv = HOST.powershell(
+                    WINDOWS.replace("@PCI@", pci.lower()).replace("@NTH@", str(self.gpu.nth if self.gpu else 0)))
                 self._proc.parse, self._proc.available = self._windows, True
                 self._proc.start()
         else:

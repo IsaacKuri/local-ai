@@ -1,5 +1,6 @@
 # shellcheck shell=bash
-# lib/wsl.sh — what is different under WSL2. Sourced by lib/common.sh.
+# lib/wsl.sh — what is different under WSL2, for install.sh and the shell helpers. Sourced by lib/common.sh. The Python side
+# has the same in cli/localai_cli/platforms/wsl.py and helper.py.
 #
 # Workarounds that several engines share live here; the values of one engine stay in its helper. Changes to an engine's
 # source are patches, one file per problem (engines/README.md, Patches). Why each one exists: docs/WSL2.md.

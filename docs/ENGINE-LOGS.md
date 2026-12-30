@@ -64,12 +64,12 @@ Regex: `^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}) ([IWE]) \[([^\]]*)\] ?(.*)$`
 
 | Source | Comes from |
 |---|---|
-| `server` | The engine server: output of every start, idle reload and exit (UI, `--headless`, provider, `engine.sh start`) |
+| `server` | The engine server: output of every start, idle reload and exit (UI, `--headless`, provider, the helper's `start`) |
 | `build` | An engine install or upgrade started from the CLI |
 | `rollback` | A switch back to the kept build |
 | `download`, `verify` | Model downloads and checks started from the CLI |
 | `uninstall` | Engine uninstall |
-| `install` | `engine.sh install` run by hand (and `uninstall`, `download` by hand use their own names) |
+| `install` | The helper's `install` run by hand (and `uninstall`, `download` by hand use their own names) |
 
 ### Marker lines
 
@@ -158,7 +158,7 @@ Plain `grep` works too: `grep -h ' E \[server\]' engines/<id>/logs/engine.log*`.
 4. **Check whether it repeats.** The same cause in several runs points at a setting, the model
    or the build; a one-off points at the moment (memory used by other apps, a network error).
 5. **Report** the cause line, the preset/model/card, the engine version
-   (`engine.sh version` or Engine settings), how often it happened, and the fix you propose. Don't
+   (Engine settings, or the helper's `version`), how often it happened, and the fix you propose. Don't
    delete or truncate the logs while investigating; rotation handles the size.
 
 ## Reading exit codes

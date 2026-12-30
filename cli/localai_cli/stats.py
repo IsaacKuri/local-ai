@@ -3,7 +3,6 @@ VRAM + utilisation from Windows performance counters."""
 from __future__ import annotations
 
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -14,9 +13,9 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .config import is_wsl, mem_gib
+from .config import mem_gib
+from .platforms import HOST
 from .power import PowerMeter, Sessions, Track
-from .server import _bind_to_parent
 
 HISTORY = 180  # samples kept per series (1 per second -> 3 minutes)
 
@@ -130,7 +129,7 @@ class _Sampler:
     def _run(self) -> None:
         while not self._stopped:
             self._proc = subprocess.Popen(self.argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                          text=True, bufsize=1, preexec_fn=_bind_to_parent)
+                                          text=True, bufsize=1, **HOST.spawn(tied=True))
             for line in self._proc.stdout:
                 self.parse(line)
             if not self._stopped:
@@ -184,8 +183,8 @@ while ($true) {
         self._want = pci.lower()
         self.shared_bytes: float | None = None    # RAM the GPU uses; grows when Windows moves data out of VRAM
         self._luid: str | None = None
-        self.available = is_wsl() and shutil.which("powershell.exe") is not None
-        self.argv = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", self.SCRIPT]
+        self.available = HOST.windows_tools
+        self.argv = HOST.powershell(self.SCRIPT) if self.available else []
 
     def parse(self, line: str) -> None:
         try:
@@ -294,7 +293,7 @@ def gpu_sampler(gpu=None):
         s = NvidiaSmiSampler(pci, nth)
         if s.available:
             return s
-    if vendor == "amd" and not is_wsl():
+    if vendor == "amd" and not HOST.windows_driver:
         s = AmdSysfsSampler(pci, nth)
         if s.available:
             return s
@@ -429,19 +428,12 @@ class StatsCollector:
         available, s.ram_total_gib = mem_gib()
         s.ram_used_gib = s.ram_total_gib - available
         # ---- server process
-        if st.pid:
-            try:
-                status = Path(f"/proc/{st.pid}/status").read_text()
-                m = re.search(r"VmRSS:\s+(\d+)", status)
-                s.server_rss_gib = int(m.group(1)) * 1024 / 2**30 if m else 0.0
-                f = Path(f"/proc/{st.pid}/stat").read_text().rsplit(")", 1)[1].split()
-                cpu_s = (int(f[11]) + int(f[12])) / os.sysconf("SC_CLK_TCK")
-                if self._prev_cpu:
-                    dt = s.t - self._prev_cpu[1]
-                    s.server_cpu = max(0.0, (cpu_s - self._prev_cpu[0]) / dt * 100) if dt > 0 else 0.0
-                self._prev_cpu = (cpu_s, s.t)
-            except (OSError, IndexError, ValueError):
-                self._prev_cpu = None
+        if used := HOST.usage(st.pid) if st.pid else None:
+            s.server_rss_gib, cpu_s = used
+            if self._prev_cpu:
+                dt = s.t - self._prev_cpu[1]
+                s.server_cpu = max(0.0, (cpu_s - self._prev_cpu[0]) / dt * 100) if dt > 0 else 0.0
+            self._prev_cpu = (cpu_s, s.t)
         else:
             self._prev_cpu = None
         # ---- engine metrics

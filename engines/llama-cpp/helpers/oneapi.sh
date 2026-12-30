@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# engines/llama-cpp/helpers/oneapi.sh — finds the installed oneAPI. Sourced by engine.sh and deps.sh.
+# engines/llama-cpp/helpers/oneapi.sh — finds and loads the installed oneAPI. Used by engine.py and deps.sh.
 #
 # Intel oneAPI: what is really installed, not what the package names or the `latest` links say. An apt
 # upgrade can bring a newer runtime of a component without its compiler or headers.
@@ -23,4 +23,18 @@ ik_oneapi_pick() {
     v="$(basename "$d")"
     if ik_oneapi_has "$1" "$v"; then echo "$v"; fi
   done | sort -V | tail -n 1
+}
+
+# ik_oneapi_load  set up this shell with the newest versions that can build, for builds and runs alike; MKL of the
+# compiler's release when there is one. `latest` may point at a runtime-only version. ONEAPI_VER=2026.2 forces one.
+ik_oneapi_load() {
+  [[ -f "$IK_ONEAPI_DIR/setvars.sh" ]] || return 1
+  local cfg cc mkl dnn; local -a sv=(--force)
+  cc="$(ik_oneapi_pick compiler "${ONEAPI_VER:-}")"; mkl="$(ik_oneapi_pick mkl "$cc")"; dnn="$(ik_oneapi_pick dnnl)"
+  cfg="$(mktemp --suffix=.txt)"
+  { [[ -z "$cc" ]] || echo "compiler=$cc"; [[ -z "$mkl" ]] || echo "mkl=$mkl"; [[ -z "$dnn" ]] || echo "dnnl=$dnn"; } > "$cfg"
+  [[ ! -s "$cfg" ]] || sv+=("--config=$cfg")
+  # shellcheck disable=SC1091
+  source "$IK_ONEAPI_DIR/setvars.sh" "${sv[@]}" >/dev/null
+  rm -f "$cfg"
 }

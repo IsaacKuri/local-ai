@@ -98,15 +98,15 @@ def test_builds_follow_the_selected_card(ctx, eng, install):
 
 
 @pytest.fixture
-def wsl(ctx, home, monkeypatch):
+def wsl(ctx, home, on):
     f = home / "config/cards/test-card.toml"
     f.write_text(f.read_text() + 'pci_ids = ["ffff:0001"]\nwsl_reserved_gib = 1.7\n')
-    monkeypatch.setattr(config, "platform_id", lambda: "wsl")
+    on("wsl")
     ctx.reload()
     return ctx
 
 
-def test_what_wsl_leaves_of_the_card(wsl, monkeypatch):
+def test_what_wsl_leaves_of_the_card(wsl, on):
     small, big = (wsl.find_preset(p)[2] for p in ("fake-small", "fake-big"))      # ~12 and 23.5 of 24 GiB
     need = hr.vram_need(wsl, small) or 0
     assert hr.vram_room(wsl, small, hr.Values(), 0) == pytest.approx(21.3)         # no display on the card: nearly all of it
@@ -122,7 +122,7 @@ def test_what_wsl_leaves_of_the_card(wsl, monkeypatch):
     a = hr.check(wsl, big, hr.Values(vram_gib=0.1), None)
     assert "WSL2 can use only 22.3 GiB" in a.text and a.context
     assert hr.check(wsl, big, hr.Values(vram_gib=0), None) is None                  # turned off
-    monkeypatch.setattr(config, "platform_id", lambda: "linux")
+    on("linux")
     assert hr.vram_room(wsl, small, hr.Values(), None) == 0 and hr.vram_room(wsl, small, hr.Values(), 2) == pytest.approx(21)
     assert hr.check(wsl, big, hr.Values(vram_gib=0.1), None) is None
 
@@ -136,9 +136,9 @@ def test_vllm_takes_what_is_free():
     assert share(IK_VRAM_ROOM_MB="19456", GPU_UTIL="0.5") == 0.5 and share(IK_VRAM_ROOM_MB="19456", IK_VRAM_RESERVE_MB="12288") == 0.5
 
 
-def test_a_split_patch_counts_for_older_builds(ctx, eng, install, monkeypatch):
+def test_a_split_patch_counts_for_older_builds(ctx, eng, install, on):
     """Builds and choices made before a patch was split keep working."""
-    monkeypatch.setattr(patches, "platform_id", lambda: "wsl")
+    on("wsl")
     (eng.dir / "patches").mkdir()
     (eng.dir / "patches/x.patch").write_text("x")
     eng.patches = [PatchSpec("whole", "Whole", files=["patches/x.patch"])]

@@ -21,10 +21,13 @@ import fnmatch
 import os
 import re
 import subprocess
+import sys
 import threading
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
+
+from .platforms import HOST
 
 CLI_DIR = Path(__file__).resolve().parent.parent
 REPO_ROOT = CLI_DIR.parent
@@ -43,21 +46,6 @@ USER_PROFILES_DIR = CONFIG_DIR / "profiles"    # <engine>/<card>.toml: your pres
 USER_CARDS_DIR = CONFIG_DIR / "cards"          # <card>.toml: headers for cards gpu-db/cards lacks
 
 SUPPORTED, EXPERIMENTAL, UNSUPPORTED = "supported", "experimental", "unsupported"
-
-
-def is_wsl() -> bool:
-    try:
-        return "microsoft" in Path("/proc/version").read_text().lower()
-    except OSError:
-        return False
-
-
-def platform_id() -> str:
-    return "wsl" if is_wsl() else "linux"
-
-
-def platform_label() -> str:
-    return {"wsl": "WSL2", "linux": "native Linux"}[platform_id()]
 
 
 def _read_toml(p: Path) -> dict:
@@ -141,17 +129,7 @@ def write_atomic(path: Path, text: str) -> None:
         tmp.unlink(missing_ok=True)
 
 
-def mem_gib() -> tuple[float, float]:
-    """(available, total) host RAM."""
-    v = {"MemAvailable": 0.0, "MemTotal": 0.0}
-    try:
-        for line in Path("/proc/meminfo").read_text().splitlines():
-            k, _, rest = line.partition(":")
-            if k in v:
-                v[k] = int(rest.split()[0]) / 2**20
-    except (OSError, ValueError, IndexError):
-        pass
-    return v["MemAvailable"], v["MemTotal"]
+mem_gib = HOST.mem_gib
 
 
 def save_selected_gpu(gpu_id: str) -> None:
@@ -203,7 +181,7 @@ class DepCheck:
 
     @property
     def needed(self) -> bool:
-        return platform_id() not in self.dep.not_needed
+        return HOST.id not in self.dep.not_needed
 
     @property
     def ok(self) -> bool:
@@ -219,7 +197,7 @@ class DepCheck:
             return self.line
         # what the CLI can't install (a driver) can still be absent, and then the GPU doesn't work
         state = f" · {self.line}" if self.found or not self.dep.sudo else ""
-        return f"not needed on {platform_label()}: {self.dep.not_needed[platform_id()]}{state}"
+        return f"not needed on {HOST.label}: {self.dep.not_needed[HOST.id]}{state}"
 
 
 @dataclass
@@ -310,7 +288,7 @@ class ModelManifest:
     size_gib: float = 0
     min_vram_gib: float = 0
     min_ram_gib: float = 0
-    method: str = "hf"                    # hf (generic downloader) | helper (engine.sh download)
+    method: str = "hf"                    # hf (generic downloader) | helper (its download command)
     sources: list[ModelSource] = field(default_factory=list)
     env_raw: dict[str, str] = field(default_factory=dict)
     paths_raw: list[str] = field(default_factory=list)
@@ -592,8 +570,7 @@ class Engine:
         return best if best is not None and best.score(gpu) > 0 else None
 
     def deps_for(self, gpu: Gpu | None) -> list[DepSpec]:
-        plat = platform_id()
-        return [d for d in self.deps if d.applies(gpu, plat)]
+        return [d for d in self.deps if d.applies(gpu, HOST.id)]
 
     def check_deps(self, gpu: Gpu | None, env: dict[str, str]) -> list[DepCheck]:
         rows = []
@@ -613,8 +590,10 @@ class Engine:
 
 
 def helper_argv(args: list[str]) -> list[str]:
-    """Run a shell helper through bash when it lost its executable bit (a copy or an edit from
-    Windows resets file modes), instead of failing with PermissionError."""
+    """The command that runs a helper program: a Python one with this Python. A shell one that lost its executable bit
+    (a copy or an edit from Windows resets file modes) goes through bash, instead of failing with PermissionError."""
+    if args and args[0].endswith(".py"):
+        return [sys.executable, *args]
     if args and args[0].endswith(".sh") and os.path.isfile(args[0]) and not os.access(args[0], os.X_OK):
         return ["bash", *args]
     return args
@@ -874,7 +853,7 @@ class Context:
     @property
     def wsl_reserved_gib(self) -> float:
         """GiB of the selected card that a program in WSL2 can't get, from the card header; 0 elsewhere."""
-        if not self.gpu or not self.gpu.pci or platform_id() != "wsl":
+        if not self.gpu or not self.gpu.pci or HOST.id != "wsl":
             return 0
         cards = (prof.card for eng in self.engines.values() if (prof := eng.profile_for(self.gpu)))
         return next((c.wsl_reserved_gib for c in cards if self.gpu.pci.lower() in c.pci_ids), 0)

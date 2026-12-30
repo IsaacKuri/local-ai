@@ -14,14 +14,13 @@ before this layout (the `src` folder of config.toml) becomes `previous` on the f
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import os
 import re
 import shutil
-import signal
 import socket
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -31,9 +30,10 @@ from pathlib import Path
 from . import models as mdl
 from . import headroom, patches, sandbox
 from .diskspace import free_bytes
-from .config import CONFIG_FILE, DATA_DIR, GPUS_FILE, REPO_ROOT, Context, Engine, Preset, helper_argv, platform_label
+from .config import CONFIG_FILE, DATA_DIR, GPUS_FILE, REPO_ROOT, Context, Engine, Preset, helper_argv
 from .health import NoiseDetector, reply_texts
 from .jobs import Job
+from .platforms import HOST
 
 TEST_CONTEXT = 8192
 TEST_LOAD_S, TEST_REPLY_S = 600, 180
@@ -61,10 +61,7 @@ def _point(eng: Engine, name: str, target: Path | None) -> None:
     if target is None:
         link.unlink(missing_ok=True)
         return
-    tmp = link.with_name(f".{name}.new")
-    tmp.unlink(missing_ok=True)
-    tmp.symlink_to(target)
-    tmp.replace(link)                      # atomic: there is always a valid `current`
+    HOST.point(link, target)
 
 
 def kept_dirs(eng: Engine) -> list[Path]:
@@ -76,7 +73,7 @@ def lock(eng: Engine):
     """One install per engine across processes (the UI and a terminal). Raises BlockingIOError."""
     root(eng).mkdir(parents=True, exist_ok=True)
     with open(root(eng) / ".install.lock", "w") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        HOST.lock(fh)
         yield
 
 
@@ -96,6 +93,12 @@ def prune(eng: Engine, log=lambda s: None) -> None:
         if d.is_dir() and not d.is_symlink() and d.resolve() not in keep:
             shutil.rmtree(d, ignore_errors=True)
             log(f"Removed old build {d.name}")
+
+
+def _python() -> list[Path]:
+    """Where this Python is installed, when that is in the home folder: the sandbox hides it, and helpers run with it."""
+    where = {Path(sys.base_prefix), Path(os.path.realpath(sys.executable)).parent.parent}
+    return [p for p in sorted(where) if Path.home() in p.parents]
 
 
 # --------------------------------------------------------------- load test --
@@ -146,7 +149,7 @@ def _ask(port: int, served_model: bool = False) -> str | None:
 
 def load_test(ctx: Context, eng: Engine, src: Path, job: Job, ram_limit_gib: float = 0) -> str | None:
     """Start the new build with a small context, ask one question, stop it. Error string or None."""
-    from .server import _bind_to_parent, http_ok, running_engines
+    from .server import http_ok, running_engines
     p = _test_preset(ctx, eng, src)
     if not p:
         job.log("warning: not load-tested: no downloaded model has a preset for this GPU that this build can run")
@@ -170,7 +173,7 @@ def load_test(ctx: Context, eng: Engine, src: Path, job: Job, ram_limit_gib: flo
     with open(log, "w") as fh:
         proc = subprocess.Popen([*sandbox.memory_scope(ram_limit_gib), *helper_argv([str(eng.helper), "serve"])],
                                 cwd=eng.dir, env=env, stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
-                                start_new_session=True, preexec_fn=_bind_to_parent)
+                                **HOST.spawn(group=True, tied=True))
         try:
             while not http_ok(f"http://127.0.0.1:{port}{eng.health}"):
                 if job.cancel.is_set():
@@ -189,12 +192,12 @@ def load_test(ctx: Context, eng: Engine, src: Path, job: Job, ram_limit_gib: flo
                     job.log(f"Load test passed (loaded in {loaded:.0f} s, answered in {time.time() - t0 - loaded:.1f} s)")
         finally:
             with contextlib.suppress(OSError):
-                os.killpg(proc.pid, signal.SIGTERM)
+                HOST.end_group(proc.pid)
             try:
                 proc.wait(20)
             except subprocess.TimeoutExpired:
                 with contextlib.suppress(OSError):
-                    os.killpg(proc.pid, signal.SIGKILL)
+                    HOST.end_group(proc.pid, kill=True)
                 proc.wait(5)
     if err:
         for line in log.read_text(errors="replace").splitlines()[-25:]:
@@ -237,7 +240,7 @@ def _install(ctx: Context, eng: Engine, ref: str, job: Job, test: bool) -> str |
     env = {**ctx.env_for(eng), "ENGINE_SRC": str(new), **patches.env(ctx, eng)}
     use = patches.wanted(ctx, eng)
     if options := patches.available(ctx, eng):
-        job.log(f"Running on {platform_label()}. Optimizations: "
+        job.log(f"Running on {HOST.label}. Optimizations: "
                 + ", ".join(f"{p.name} ({'on' if p in use else 'off'})" for p in options))
     if (old / ".git").is_dir():
         env["ENGINE_SEED"] = str(old)      # copy the git history instead of downloading it again
@@ -246,7 +249,7 @@ def _install(ctx: Context, eng: Engine, ref: str, job: Job, test: bool) -> str |
     argv = helper_argv([str(eng.helper), "install", ref])
     limit = headroom.ram_limit(safeguards.limits(Settings.load(), ctx, engine=eng.id).room.ram_gib)
     if sandbox.mode() != "off" and sandbox.can_isolate():
-        argv = sandbox.bwrap(argv, writable=[new], readable=[REPO_ROOT, CONFIG_FILE, GPUS_FILE, old, eng.dir],
+        argv = sandbox.bwrap(argv, writable=[new], readable=[REPO_ROOT, CONFIG_FILE, GPUS_FILE, old, eng.dir, *_python()],
                              cwd=eng.dir)
         env = sandbox.clean_env(env)
         note = "Sandbox: only the new build's folder is writable; your home folder is hidden"

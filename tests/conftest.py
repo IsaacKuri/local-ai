@@ -50,6 +50,19 @@ def home(monkeypatch):
 
 
 @pytest.fixture
+def on(monkeypatch):
+    """on("wsl") or on("linux"): the program believes to run there."""
+    import importlib
+    from localai_cli.platforms.linux import Linux
+    from localai_cli.platforms.wsl import Wsl
+
+    def go(name):
+        for m in ("config", "patches", "builds", "diskspace"):
+            monkeypatch.setattr(importlib.import_module(f"localai_cli.{m}"), "HOST", {"wsl": Wsl, "linux": Linux}[name]())
+    return go
+
+
+@pytest.fixture
 def ctx(home):
     from localai_cli.config import Context
     c = Context()

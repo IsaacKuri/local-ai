@@ -27,7 +27,7 @@ include  = ["*"]
 exclude  = ["*.py"]
 size_gib = 37.8
 
-[env]     # passed to helpers/engine.sh serve
+[env]     # passed to helpers/engine.py serve
 MODEL_DIR   = "{models}/Mistral-5-Nano-95B-A7B-EXL3-3.12bpw"
 HOT_PROFILE = "{models}/Mistral-5-Nano-95B-A7B-EXL3-3.12bpw/hot-experts.nchp"
 MTP_K       = "1"             # 1 and 2 are equally fast on one B60 (56-60 tok/s), both ahead of none (52) [ref: m-xe-b60-nano]

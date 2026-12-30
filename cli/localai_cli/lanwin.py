@@ -21,7 +21,7 @@ import json
 import subprocess
 from dataclasses import dataclass, field
 
-from .config import is_wsl
+from .platforms import HOST
 
 RULE = "ik-local-ai LAN {port}"
 DEFAULT_LAN_PORT = 18748              # the port devices use; the gateway listens on DEFAULT_LAN_PORT + 1
@@ -64,7 +64,7 @@ def _ps(script: str, timeout: float = 30) -> subprocess.CompletedProcess:
 
 def status(lan_port: int) -> WinStatus:
     st = WinStatus()
-    if not is_wsl():
+    if HOST.id != "wsl":
         st.error = "not running under WSL: LAN access through Windows is not available"
         return st
     script = f"""
@@ -115,7 +115,7 @@ def apply(router, settings) -> str | None:
     if not lan:
         router.close_lan()
         return None
-    if not is_wsl():
+    if HOST.id != "wsl":
         router.close_lan()
         return "LAN access goes through Windows and needs WSL; on native Linux it is not available yet"
     return router.open_lan(gateway_port(settings.lan_port))

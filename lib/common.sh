@@ -61,33 +61,6 @@ ik_engine_src() {
   else ik_conf src "$2" "engines.$1"; fi
 }
 
-# ik_git_checkout <url> <dir> <ref>  clone (blobless) or fetch, then check out a tag, branch or commit.
-# ENGINE_SEED = an older checkout whose history is copied instead of downloaded.
-ik_git_checkout() {
-  local url="$1" dir="$2" ref="$3"
-  if [[ ! -d "$dir/.git" ]]; then
-    mkdir -p "$dir"
-    if [[ -n "${ENGINE_SEED:-}" && -d "$ENGINE_SEED/.git" ]]; then
-      log "Copying the git history of $ENGINE_SEED"
-      cp -R "$ENGINE_SEED/.git" "$dir/.git"
-    else
-      log "Cloning $url into $dir"
-      git init --quiet "$dir"              # not `git clone`: the folder may already hold a build folder
-      git -C "$dir" remote add origin "$url"
-      git -C "$dir" config remote.origin.promisor true
-      git -C "$dir" config remote.origin.partialclonefilter blob:none
-    fi
-  fi
-  git -C "$dir" fetch --quiet --tags --force origin
-  if git -C "$dir" show-ref --verify --quiet "refs/remotes/origin/$ref"; then
-    git -C "$dir" checkout --quiet --force -B "$ref" "origin/$ref"        # branch: track it
-  else
-    git -C "$dir" -c advice.detachedHead=false checkout --quiet --force "$ref"   # tag / commit
-  fi
-  # a new or copied checkout has no files yet; an existing one keeps your local changes
-  [[ -z "$(git -C "$dir" ls-files --deleted | head -n 1)" ]] || git -C "$dir" checkout --quiet --force -- .
-}
-
 # ik_apply_patches <checkout> <engine-id>  apply the engine's [[patch]] entries for this platform and GPU
 # (cli/localai_cli/patches.py picks them) and record their ids in .ik-patches. Fails when one doesn't fit.
 ik_apply_patches() {
@@ -338,17 +311,6 @@ ik_hip_index() {
   true
 }
 
-# Vulkan index from vulkaninfo's device list (deviceID = 0x<device>).
-ik_vk_index() {
-  local pci="${GPU_PCI:-}" dev
-  dev="${pci#*:}"
-  [[ -n "$dev" ]] && command -v vulkaninfo >/dev/null || return 0
-  vulkaninfo --summary 2>/dev/null | awk -v d="0x${dev,,}" '
-    /^GPU[0-9]+:/ { g = substr($1, 4); sub(":", "", g) }
-    tolower($0) ~ "deviceid *= *" d { print g }' | ik_nth
-  true
-}
-
 # Activity log shared with the CLI (cli/localai_cli/activity.py): one line per install, update,
 # uninstall or download, so later it is clear what changed on disk and when. When the CLI runs a
 # helper it logs the job itself (IK_ACTIVITY_BY_CLI=1), so the helper stays quiet.
@@ -374,9 +336,8 @@ ik_log_on_exit() {
 # capped at IK_ENGINE_LOG_MAX_MB (100) and rotated over IK_ENGINE_LOG_FILES (3) files.
 # ik_engine_log_cmd prints the command that tees stdin into it (for a tmux pipeline).
 ik_engine_log_cmd() {   # <source>
-  local py="$REPO_ROOT/cli/localai_cli/enginelog.py"
-  if command -v python3 >/dev/null && [[ -f "$py" && -n "${LOG_DIR:-}" ]]; then
-    printf 'python3 %q tee %q %q' "$py" "$LOG_DIR/engine.log" "$1"
+  if command -v python3 >/dev/null && [[ -n "${LOG_DIR:-}" ]]; then
+    printf 'PYTHONPATH=%q python3 -m localai_cli.enginelog tee %q %q' "$REPO_ROOT/cli" "$LOG_DIR/engine.log" "$1"
   else
     printf 'cat'
   fi

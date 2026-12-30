@@ -37,8 +37,8 @@ In the UI: Engine settings → llama.cpp → Dependencies (driver check), then I
 prebuilt CUDA or ROCm release; under WSL on AMD it builds against ROCm, 10-25 min).
 
 ```bash
-engines/llama-cpp/helpers/engine.sh check   # nvidia-smi / rocminfo and the device index used
-engines/llama-cpp/helpers/engine.sh version # e.g. b13401
+engines/llama-cpp/helpers/engine.py check   # nvidia-smi / rocminfo and the device index used
+engines/llama-cpp/helpers/engine.py version # e.g. b13401
 ```
 
 ## 3. First model (small and quick): gpt-oss-20b
