@@ -5,8 +5,8 @@ Installs llama.cpp for the selected GPU's vendor/arch and runs llama-server:
   intel  -> SYCL backend, built from source (oneAPI)
   nvidia -> CUDA backend: llama.cpp's prebuilt Ubuntu release (CUDA 12.8 or 13.x runtime
             bundled, no toolkit needed); INSTALL_METHOD=source builds for the arch (sm_89 -> 89)
-  amd    -> HIP backend: the prebuilt ROCm release on native Linux; built from source against
-            the installed ROCm under WSL (AMD's WSL ROCm is older than the prebuilt one)
+  amd    -> HIP backend, built from source against the installed ROCm (llama.cpp's releases have
+            no ROCm build for Linux after b13468)
   BACKEND=vulkan|cpu overrides the choice (vulkan: any vendor; cpu: tests without a GPU)
 
 Normally driven by ik-local-ai-cli (which passes ENGINE_SRC, MODELS_DIR, GPU_VENDOR/GPU_ARCH/GPU_PCI/GPU_NAME, the preset and
@@ -47,11 +47,13 @@ import re
 import shutil
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "cli"))
-from localai_cli.helper import (HOST, Fail, Helper, confirm, executable, git_checkout, git_describe, http_get, latest_release,  # noqa: E402
-                                list_files, log, read, run, safe_rm, setting, storage_report, warn, words)
+from localai_cli.helper import (HOST, Fail, Helper, confirm, executable, git_checkout, git_describe, http_get, list_files,  # noqa: E402
+                                log, read, run, safe_rm, setting, storage_report, warn, words)
 
 HERE = Path(__file__).resolve().parent
 RELEASES = "https://github.com/ggml-org/llama.cpp/releases"
@@ -77,9 +79,8 @@ class LlamaCpp(Helper):
         self.gpu.vendor = self.gpu.vendor or "intel"
         self.backend = setting("BACKEND", BACKENDS.get(self.gpu.vendor, "vulkan"))
         # prebuilt = llama.cpp's own release archives; source = clone + cmake. SYCL is built here
-        # (AOT kernels for the card); HIP under WSL is built against the ROCm that AMD ships for WSL.
-        built_here = self.backend == "sycl" or (self.backend == "hip" and HOST.id == "wsl")
-        self.method = setting("INSTALL_METHOD", "source" if built_here else "prebuilt")
+        # (AOT kernels for the card), HIP because there is no prebuilt one any more [ref: llama-cpp-releases].
+        self.method = setting("INSTALL_METHOD", "source" if self.backend in ("sycl", "hip") else "prebuilt")
         self.dir = Path(setting("LLAMA_DIR", self.src()))                          # checkout / downloads
         self.build = Path(setting("BUILD_DIR", self.dir / f"build-{self.backend}"))
         self.server = self.build / "bin/llama-server"
@@ -214,14 +215,31 @@ class LlamaCpp(Helper):
             v = re.search(r"CUDA Version: *(\d+)", read("nvidia-smi", failed_too=True))
             series = setting("CUDA_SERIES", "13.5" if v and int(v[1]) >= 13 else "12.8")
             return [f"{p}llama-{tag}-bin-ubuntu-cuda-{series}-x64.tar.gz" for p in ("", "cudart-")]
-        kind = {"hip": f"rocm-{setting('ROCM_SERIES', '10.0')}-", "vulkan": "vulkan-", "cpu": "", "sycl": "sycl-fp16-"}[self.backend]
+        kind = {"hip": f"rocm-{setting('ROCM_SERIES', '10.0')}-", "vulkan": "vulkan-", "cpu": "",
+                "sycl": "sycl-" if int((re.match(r"b(\d+)", tag) or (0, 0))[1]) >= 13833 else "sycl-fp16-"}[self.backend]       # renamed in b13833
         return [f"llama-{tag}-bin-ubuntu-{kind}x64.tar.gz"]
 
+    def newest_build(self) -> str:
+        """Tag of the newest build that has the archives for this card. Not GitHub's "latest": that is a vX.Y.Z release,
+        which has no Linux archives. A build can lack some too, while they are uploaded or when one failed.
+        Through the feed, not the API, which refuses after some requests."""
+        try:
+            for tag in re.findall(r"/releases/tag/(b\d+)\"", http_get(f"{RELEASES}.atom").decode(errors="replace")):
+                try:
+                    for name in self.prebuilt_assets(tag):
+                        urllib.request.urlopen(urllib.request.Request(f"{RELEASES}/download/{tag}/{name}", method="HEAD"), timeout=30).close()
+                    return tag
+                except urllib.error.HTTPError as exc:
+                    if exc.code != 404:
+                        raise
+                    log(f"{tag} has no {name}; trying the build before it")
+        except OSError as exc:
+            raise Fail(f"could not ask {RELEASES} for the newest build: {exc}") from None
+        raise Fail(f"none of the newest llama.cpp builds has a prebuilt {self.backend} archive; install a tag like b13401")
+
     def install_prebuilt(self, tag: str) -> None:
-        if tag in ("master", "latest"):                        # newest bNNNNN build (the redirect, no API)
-            tag = latest_release(RELEASES)
-            if not re.match(r"b\d", tag):
-                raise Fail(f"could not tell the latest llama.cpp build (got '{tag}'); install a tag like b13401")
+        if tag in ("master", "latest"):
+            tag = self.newest_build()
         downloads, new = self.dir / "downloads", self.build / "bin.new"
         downloads.mkdir(parents=True, exist_ok=True)
         shutil.rmtree(new, ignore_errors=True)
@@ -263,6 +281,10 @@ class LlamaCpp(Helper):
         r = subprocess.run([self.server, "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         print("\n".join(r.stdout.splitlines()[:3]))
 
+    @staticmethod
+    def hip_clang() -> str:
+        return f"{read('hipconfig', '-l')}/clang"
+
     def cmake_options(self) -> tuple[list[str], list[str]]:
         """(options, targets) of a source build."""
         arch, opts = self.gpu.arch, ["-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF"]
@@ -289,8 +311,9 @@ class LlamaCpp(Helper):
             opts += [f"-DCMAKE_CUDA_ARCHITECTURES={arch[3:]}"] if arch.startswith("sm_") else []
             opts += ["-DGGML_CUDA=ON"]
         elif self.backend == "hip":
-            opts += ["-DGGML_HIP=ON", "-DCMAKE_C_COMPILER=hipcc", "-DCMAKE_CXX_COMPILER=hipcc"]
-            opts += [f"-DGPU_TARGETS={arch}", f"-DAMDGPU_TARGETS={arch}"] if arch.startswith("gfx") else []
+            # ROCm's clang for the GPU code only: hipcc as the C++ compiler is llama.cpp's old way, and it looks for a card each time
+            opts += ["-DGGML_HIP=ON", f"-DCMAKE_HIP_COMPILER={self.hip_clang()}"]
+            opts += [f"-DGPU_TARGETS={arch}"] if arch.startswith("gfx") else []
         elif self.backend == "vulkan":
             opts += ["-DGGML_VULKAN=ON"]
         return opts, targets
@@ -312,7 +335,11 @@ class LlamaCpp(Helper):
             if not shutil.which("icpx"):
                 raise Fail("no oneAPI compiler (icpx) found, only its runtime. Install it: Engine settings -> llama-cpp -> Dependencies, "
                            "or: sudo apt install intel-oneapi-compiler-dpcpp-cpp")
-        compiler = read({"sycl": "icpx", "hip": "hipcc"}.get(self.backend, "c++"), "--version").partition("\n")[0]
+        if self.backend == "hip":
+            if not shutil.which("hipconfig"):
+                raise Fail("ROCm is not installed. Install it: Engine settings -> llama-cpp -> Dependencies -> AMD ROCm")
+            os.environ["HIP_PATH"] = setting("HIP_PATH", read("hipconfig", "-R"))
+        compiler = read({"sycl": "icpx", "hip": self.hip_clang()}.get(self.backend, "c++"), "--version").partition("\n")[0]
         if self.backend == "sycl":
             log(f"Compiler: {compiler}")
         git_checkout("https://github.com/ggml-org/llama.cpp", self.dir, ref)

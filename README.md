@@ -150,7 +150,7 @@ The CLI is in **beta** (`0.1.0-beta.N`). Channels and rollback:
 - **Support:** each engine lists the architectures it supports. You are warned before you install or
   start one that isn't *supported* on your card.
 - **Dependencies** depend on the card. llama.cpp needs oneAPI on Intel, only the driver on NVIDIA (under
-  WSL that is the Windows one, so nothing is installed), and ROCm on AMD under WSL.
+  WSL that is the Windows one, so nothing is installed), and ROCm on AMD.
 - **Profiles** belong to a card, or to a group of cards with the same memory. An unknown card gets
   those of its architecture that fit its memory.
 

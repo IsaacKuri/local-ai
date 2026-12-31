@@ -17,11 +17,21 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
 ## [Unreleased]
 
+### Breaking
+- **llama.cpp on AMD cards under native Linux is now compiled on your PC**, because llama.cpp stopped publishing a
+  ready-made AMD version for Linux. Before you update llama.cpp, install its dependency *AMD ROCm* under Engine settings →
+  llama.cpp → Dependencies: the app does it on Ubuntu 26.10, and links AMD's guide on older releases, which need ROCm 7.2.1 or newer. The version you have installed
+  keeps working. Not tested on an AMD card yet.
+
 ### Changed
 - The engines' helpers are Python programs now: `engines/<engine>/helpers/engine.py` instead of `engine.sh`, with the same commands and
   settings. Change your own scripts if they call `engine.sh`. Installed engines, models and profiles stay as they are.
 - What depends on the operating system is in one place (`cli/localai_cli/platforms/`), as a base for other platforms. Linux and WSL2
   work as before.
+
+### Fixed
+- Installing llama.cpp's prebuilt version with its helper and no version number works again. llama.cpp's "latest" release is now a
+  `v1.2.0` without Linux programs, so the helper takes the newest `b…` build that has the files for your card.
 
 ## [0.1.0-beta.9] - 2026-12-29
 

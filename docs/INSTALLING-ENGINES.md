@@ -204,12 +204,15 @@ On native Linux, check with `ls /dev/kfd`. If the file is missing, the engines c
 
 | Engine | Dependencies besides the driver | Compiled here |
 |---|---|---|
-| llama.cpp, native Linux | Build tools (listed, not used by the ready-made version) | No |
+| llama.cpp, native Linux | Build tools and ROCm | Yes, for your card |
 | llama.cpp, WSL2 | Build tools and ROCm for WSL | Yes, for your card |
 | Strata, native Linux | None | No |
 | vLLM, native Linux | `python3-venv`, `git`, `curl`, `g++` | No |
 
-- You don't need to install ROCm on native Linux: the engines bring what they use.
+- **ROCm on native Linux** is only for llama.cpp, which no longer publishes a ready-made AMD version for Linux
+  [ref: llama-cpp-releases]. It has to be ROCm 7.2.1 or newer [ref: llama-cpp-34167]. On Ubuntu 26.10 the app installs it from
+  Ubuntu's packages. Older releases, 26.04 included, have a ROCm that is too old: follow [AMD's guide](https://rocm.docs.amd.com/projects/install-on-linux/en/latest/), and make sure that
+  `hipconfig --version` works before you install llama.cpp. Strata and vLLM bring what they use.
 - **vLLM** has AMD packages only for Python 3.14, which the app installs in vLLM's own folder.
 - **Vulkan** is a way out when ROCm doesn't work with your card on native Linux: install the dependency *Vulkan runtime*,
   then install llama.cpp again from an app started with `BACKEND=vulkan ik-local-ai-cli`. Start the app that way from then
@@ -221,7 +224,7 @@ On native Linux, check with `ls /dev/kfd`. If the file is missing, the engines c
   AMD's guide first.
 - **ROCm for WSL is a manual step.** The app only checks for it. Follow [AMD's
   guide](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/install/installrad/wsl/howto_wsl.html), and make
-  sure that `hipcc --version` works before you install llama.cpp.
+  sure that `hipconfig --version` works before you install llama.cpp.
 - **Strata hangs,** because WSL2 has no `/dev/kfd`. The app refuses to start it.
 - **vLLM:** don't try it here. Its packages expect native Linux.
 

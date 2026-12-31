@@ -86,21 +86,34 @@ dep_vulkan_install() { apt_install "${VULKAN_PKGS[@]}"; }
 dep_vulkan_remove()  { apt_purge_installed vulkan-tools; }
 
 # --------------------------------------------------------------- AMD ROCm --
+ROCM_MIN=7.2.1    # older compilers fail on llama.cpp's flash attention for RDNA3 [ref: llama-cpp-34167]
+ROCM_PKGS=(hipcc libamdhip64-dev libhipblas-dev librocblas-dev rocminfo)      # Ubuntu's; only what the build needs
 dep_rocm_check() {
-  command -v hipcc >/dev/null && { echo "installed (hipcc $(hipcc --version 2>/dev/null | grep -o 'HIP version: [0-9.]*'))"; return 0; }
-  echo "missing: hipcc (ROCm)"; return 1
+  # not `hipcc --version`: that waits for a card first
+  local v old=""
+  command -v hipconfig >/dev/null || { echo "missing: hipconfig (ROCm)"; return 1; }
+  v="$(hipconfig --version 2>/dev/null | grep -o '^[0-9.]*' || true)"
+  if dpkg --compare-versions "$v" lt "${ROCM_MIN%.*}"; then old="; new llama.cpp versions may need ROCm $ROCM_MIN or newer"; fi
+  echo "installed (HIP $v$old)"
 }
 dep_rocm_install() {
-  warn "ROCm needs AMD's own installer (amdgpu-install); it is not automated yet."
+  local v
+  if ! is_wsl; then
+    apt_update; v="$(apt-cache policy hipcc | sed -n 's/^ *Candidate: *//p')"
+    if [[ "$v" == [0-9]* ]] && dpkg --compare-versions "$v" ge "$ROCM_MIN"; then apt_install "${ROCM_PKGS[@]}"; return; fi
+  fi
+  warn "This needs AMD's own installer (amdgpu-install); it is not automated yet."
   if is_wsl; then
     echo "WSL: install AMD Adrenalin for WSL on Windows, then AMD's ROCm-for-WSL packages in Ubuntu"
     echo "AMD's WSL installation guide: https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/install/installrad/wsl/howto_wsl.html" # [ref: rocm-wsl-install]
   else
-    echo "Linux: https://rocm.docs.amd.com/projects/install-on-linux/en/latest/ (amdgpu-install --usecase=rocm)."
-    echo "Engines that ship a prebuilt ROCm build bundle its runtime; only source builds need this."
+    echo "This Linux release has no ROCm $ROCM_MIN or newer in its packages (Ubuntu 26.10 does)."
+    echo "AMD's guide: https://rocm.docs.amd.com/projects/install-on-linux/en/latest/ (amdgpu-install --usecase=rocm)" # [ref: rocm-install]
   fi
   return 1
 }
-dep_rocm_remove() { warn "Remove ROCm with: sudo amdgpu-install --uninstall"; }
+dep_rocm_remove() {
+  if [[ -e /opt/rocm ]]; then warn "Remove AMD's own ROCm with: sudo amdgpu-install --uninstall"; else apt_purge_installed "${ROCM_PKGS[@]}"; fi
+}
 
 deps_main "$@"

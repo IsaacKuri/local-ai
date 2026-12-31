@@ -107,10 +107,18 @@ Strata docs: install.sh, docs/MODELS.md, docs/CAPABILITIES.md, release v0.2.33 �
 
 ### llama-cpp-releases
 llama.cpp release builds — https://github.com/ggml-org/llama.cpp/releases
-- Referenced: 2026-12-16 · Checked: 2026-12-16
+- Referenced: 2026-12-16 · Checked: 2026-12-30
 - Used for: the prebuilt Ubuntu archives (`llama-<tag>-bin-ubuntu-{cuda-12.8,cuda-13.5,rocm-10.0,vulkan,sycl-fp16}-x64.tar.gz`,
   `cudart-*` with the CUDA runtime) installed for NVIDIA, AMD (native Linux) and Vulkan. b13401 checked.
+  Since then: `sycl-fp16` is `sycl` from b13833, there is no `rocm` archive after b13468 (llama.cpp PR 35140), so AMD is built from source, and GitHub's
+  "latest" is a `vX.Y.Z` release without Linux archives.
 - Cited in: `engines/llama-cpp/helpers/engine.py`.
+
+### llama-cpp-34167
+llama.cpp issue 34167: HIP for gfx1100 doesn't compile with ROCm 7.2.0 — https://github.com/ggml-org/llama.cpp/issues/34167
+- Referenced: 2026-12-30 · Checked: 2026-12-30
+- Used for: ROCm 7.2.1 as the oldest one the app installs. The same file failed here with Ubuntu 26.04's ROCm 7.1.
+- Cited in: `engines/llama-cpp/helpers/deps.sh`, `docs/INSTALLING-ENGINES.md`.
 
 ### pci-ids
 The PCI ID Repository (pci.ids) — https://pci-ids.ucw.cz/
@@ -205,9 +213,9 @@ intel/llvm issue #21972 — https://github.com/intel/llvm/issues/21972
 
 ### rocm-install
 ROCm installation on Linux — https://rocm.docs.amd.com/projects/install-on-linux/en/latest/
-- Referenced: 2026-12-13 · Checked: 2026-12-16
+- Referenced: 2026-12-13 · Checked: 2026-12-30
 - Used for: the AMD dependency instructions.
-- Cited in: `lib/deps.sh`.
+- Cited in: `engines/llama-cpp/helpers/deps.sh`.
 
 ### rocm-wsl-install
 ROCm on WSL installation guide — https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/install/installrad/wsl/howto_wsl.html
@@ -218,8 +226,8 @@ ROCm on WSL installation guide — https://rocm.docs.amd.com/projects/radeon-ryz
 ### rocm-wsl
 ROCm on WSL (Radeon) — https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/compatibility/compatibilityrad/wsl/wsl_compatibility.html
 - Referenced: 2026-12-16 · Checked: 2026-12-16
-- Used for: AMD under WSL is RDNA3/RDNA4 only, with AMD's own ROCm for WSL; the reason llama.cpp HIP is built from
-  source there instead of using the prebuilt ROCm release.
+- Used for: AMD under WSL is RDNA3/RDNA4 only, with AMD's own ROCm for WSL; llama.cpp's HIP backend is built
+  against it there.
 - Cited in: `lib/deps.sh`, `engines/llama-cpp/engine.toml`.
 
 ### nvidia-wsl-cuda

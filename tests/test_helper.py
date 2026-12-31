@@ -233,3 +233,43 @@ def test_strata_uninstall_keeps_what_was_there_before(strata, tmp_path):
     text = out.communicate(timeout=30)[0]
     assert out.returncode == 0 and f"Kept: {tmp_path}/.config/strata" in text, text
     assert [(tmp_path / d).exists() for d in (".local/share/strata", ".local/state/strata", ".config/strata", "models/strata/models/m", "engines/strata")] == [True, False, True, True, False]
+
+
+def test_llama_cpp_takes_the_newest_build_with_its_archives(monkeypatch):
+    """GitHub's "latest" is a vX.Y.Z without Linux archives, and a new build can still miss some."""
+    import importlib.util
+    import urllib.error
+    spec = importlib.util.spec_from_file_location("llama_engine", REPO / "engines/llama-cpp/helpers/engine.py")
+    m = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, m)       # Helper looks its file up there
+    spec.loader.exec_module(m)
+    monkeypatch.setenv("BACKEND", "cuda")
+    monkeypatch.setenv("CUDA_SERIES", "13.5")
+    monkeypatch.delenv("INSTALL_METHOD", raising=False)
+    feed = "".join(f'<link href="{m.RELEASES}/tag/{t}"/>' for t in ("v1.2.0", "b9", "b8", "b7"))
+    monkeypatch.setattr(m, "http_get", lambda url: feed.encode())
+    asked, code = [], 404
+
+    class Found:
+        def close(self): pass
+
+    def urlopen(req, timeout):
+        asked.append(req.full_url.rpartition("/")[2])
+        if "b9" in req.full_url or ("b8" in req.full_url and "cudart" in req.full_url):       # b8 lacks one of its two
+            raise urllib.error.HTTPError(req.full_url, code, "no", {}, None)
+        return Found()
+    monkeypatch.setattr(m.urllib.request, "urlopen", urlopen)
+    h = m.LlamaCpp()
+    assert h.method == "prebuilt"
+    monkeypatch.setenv("BACKEND", "hip")
+    assert m.LlamaCpp().method == "source"             # there is no prebuilt ROCm build any more
+    h.backend = "sycl"
+    assert [h.prebuilt_assets(t)[0] for t in ("b13816", "b13833")] == ["llama-b13816-bin-ubuntu-sycl-fp16-x64.tar.gz", "llama-b13833-bin-ubuntu-sycl-x64.tar.gz"]
+    h.backend = "cuda"
+    assert h.newest_build() == "b7" and not any("v1.2.0" in a for a in asked)
+    code = 503                                         # GitHub is down: not a reason to install an older build
+    with pytest.raises(helper.Fail, match="503"):
+        h.newest_build()
+    code, feed = 404, feed.replace("b8", "b9").replace("b7", "b9")
+    with pytest.raises(helper.Fail, match="none of the newest"):
+        h.newest_build()

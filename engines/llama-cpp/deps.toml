@@ -69,9 +69,9 @@ id        = "rocm"
 name      = "AMD ROCm (hipcc)"
 vendors   = ["amd"]
 archs     = ["*"]
-platforms = ["wsl"]
+platforms = ["wsl", "linux"]
 sudo      = true
-notes     = "WSL builds llama.cpp from source against AMD's ROCm for WSL (RDNA3/RDNA4). Manual install; the CLI checks for it and links AMD's guide."
+notes     = "llama.cpp is built against it. Native Linux: from Ubuntu's packages when they have 7.2.1 or newer (Ubuntu 26.10), else by hand with AMD's guide. WSL: AMD's ROCm for WSL (RDNA3/RDNA4), a manual install; the CLI links AMD's guide."
 
 [[dep]]
 id        = "vulkan"
