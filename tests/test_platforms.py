@@ -25,7 +25,9 @@ def test_a_group_ends_with_everything_it_started():
         time.sleep(0.02)
     assert not any("sleep" in a for a in HOST.command(child))
     with pytest.raises(OSError):
-        HOST.end_group(p.pid)
+        while time.time() < end:                  # a killed process counts until the system has cleaned it up
+            HOST.end_group(p.pid)
+            time.sleep(0.02)
 
 
 def test_a_tied_child_ends_with_its_parent():
