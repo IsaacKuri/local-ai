@@ -4,6 +4,7 @@
 
 IK_CONFIG_DIR="${IK_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/ik-local-ai}"
 IK_CONFIG_FILE="$IK_CONFIG_DIR/config.toml"
+# shellcheck disable=SC2034  # install.sh and lib/gpu.sh use it
 IK_GPUS_FILE="$IK_CONFIG_DIR/gpus.toml"
 
 log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }

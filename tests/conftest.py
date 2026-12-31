@@ -35,7 +35,7 @@ def home(monkeypatch):
     shutil.copytree(REPO / "tests/fake-engines", BASE / "engines", dirs_exist_ok=True)
     cfg = BASE / "config"
     (cfg / "cards").mkdir(parents=True)
-    (BASE / "data").mkdir()
+    (BASE / "data").mkdir(exist_ok=True)
     (cfg / "config.toml").write_text(f'models_dir = "{BASE}/models"\n')
     (cfg / "gpus.toml").write_text('selected = "gpu0"\n\n[[gpu]]\nid = "gpu0"\nvendor = "test"\narch = "t1"\n'
                                    'pci = "ffff:0001"\nname = "Test card"\nvram_gib = 24\n')
