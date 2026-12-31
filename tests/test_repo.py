@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from conftest import BASE, REPO
 
-HELPERS = {p.parent.parent.name: p for p in sorted(REPO.glob("engines/*/helpers/engine.*"))}
+HELPERS = {p.parent.parent.name: p for p in sorted(REPO.glob("engines/*/helpers/engine.py"))}
 
 
 def test_modules_load_without_warnings():

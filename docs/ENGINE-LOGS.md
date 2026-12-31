@@ -183,7 +183,7 @@ Plain `grep` works too: `grep -h ' E \[server\]' engines/<id>/logs/engine.log*`.
 | `device lost`, `Level Zero error 0x70000001`, `UR_RESULT_ERROR_DEVICE_LOST` | The GPU reset during work: a kernel bug, driver bug or hang | On WSL2 with EXL3 models, check that `WDDM_CHUNK_MB` isn't set to empty ([wsl-settings.MD](../wsl-settings.MD#xe-serve)). Otherwise retry once; then a smaller context, another build of the engine, or an updated GPU driver; report upstream with the start marker |
 | `invalid argument: --x` | A preset or `EXTRA_ARGS` passes a flag this engine build doesn't know | Remove the flag, or install an engine version that has it |
 | `error while loading shared libraries: X.so` | A runtime library is missing (e.g. oneAPI not loaded, a driver package missing) | Engine settings → Dependencies; for SYCL, that oneAPI is installed |
-| `Permission denied` on `engine.sh` | The helper lost its executable bit | `chmod 755 engines/<id>/helpers/engine.sh` (the CLI now runs it through bash with a warning) |
+| `Permission denied` on `engine.py` or `deps.sh` | It lost its executable bit | `chmod 755 engines/<id>/helpers/*` (the CLI runs them all the same) |
 | `No such file or directory` on a model path | The model isn't downloaded, or a preset points at a removed model | Models & storage, or `ik-local-ai-cli model check <engine> <model>` |
 | `the checksum doesn't match`, `SHA-MISMATCH` | A model file is damaged | Retry the download, or Models & storage → the model → download again |
 | `sha256 mismatch; run install again` | A downloaded llama.cpp release is damaged | Install it again |

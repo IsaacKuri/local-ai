@@ -75,7 +75,7 @@ Notes:
   engines) inside WSL. Vulkan only makes sense on native Windows.
 - **Several GPUs:** an integrated GPU usually enumerates too. Engines pick the GPU
   registered in `./install.sh gpus` by its PCI id, so register only the card(s) you
-  want to use. Check the choice with `engines/<engine>/helpers/engine.py check` (Strata and vLLM: `engine.sh`).
+  want to use. Check the choice with `engines/<engine>/helpers/engine.py check`.
 
 ## 3. Filesystem
 
@@ -125,7 +125,7 @@ wsl --manage Ubuntu --compact
 
 ## 4. Intel runtime settings
 
-The engine helpers set these, the shared ones through `cli/localai_cli/helper.py` and `lib/wsl.sh`. They are listed so you can recognise them in logs and bug reports.
+The engine helpers set these, the shared ones through `cli/localai_cli/helper.py`. They are listed so you can recognise them in logs and bug reports.
 
 ### xe-serve
 

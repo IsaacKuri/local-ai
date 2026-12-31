@@ -103,7 +103,7 @@ shows `curated`, `customized` (a curated one the user changed), `yours` (made by
 var, current value, choices or range, and what it affects. `--set` takes either the id
 (`context=65536`) or the env var (`CTX=65536`). Env vars in CAPITALS that the list doesn't show
 (for example `EXTRA_ARGS`, `UBATCH`, `GGML_SYCL_*`) are passed to the engine unchecked. They
-are explained in the settings at the top of the engine's helper, `engines/<engine>/helpers/engine.py` or `engine.sh`.
+are explained in the settings at the top of the engine's helper, `engines/<engine>/helpers/engine.py`.
 
 Typical knobs and what they trade:
 

@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import time
 import urllib.request
+from http.client import HTTPException
 from pathlib import Path
 
 from . import activity, enginelog, patches
@@ -58,12 +59,15 @@ def words(text: str) -> list[str]:
 
 
 # --------------------------------------------------------------- commands --
-def run(*cmd: object, cwd: Path | None = None, env: dict[str, str] | None = None) -> None:
-    """Run a command that prints for itself. When it fails, the helper ends with its exit code: it said why."""
+def run(*cmd: object, cwd: Path | None = None, env: dict[str, str] | None = None, fail: str = "") -> None:
+    """Run a command that prints for itself. When it fails, the helper ends: with the message `fail`, or else with the
+    command's exit code, because it said why."""
     try:
         rc = subprocess.run([str(c) for c in cmd], cwd=cwd, env=env).returncode
     except OSError as exc:
         raise Fail(f"cannot run {cmd[0]}: {exc}") from None
+    if rc and fail:
+        raise Fail(fail)
     if rc:
         raise SystemExit(rc if rc > 0 else 128 - rc)
 
@@ -88,6 +92,16 @@ def read(*cmd: object, failed_too: bool = False) -> str:
 def http_get(url: str, timeout: float = 15) -> bytes:
     with urllib.request.urlopen(url, timeout=timeout) as r:
         return r.read()
+
+
+def latest_release(releases: str) -> str:
+    """The tag of a GitHub project's newest release (`releases`: its releases page). Through the redirect, not the API,
+    which refuses after some requests."""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(f"{releases}/latest", method="HEAD"), timeout=30) as r:
+            return r.url.rpartition("/tag/")[2]
+    except OSError as exc:
+        raise Fail(f"could not ask {releases} for the latest version: {exc}") from None
 
 
 # ------------------------------------------------------------------ source --
@@ -228,6 +242,7 @@ class Helper:
         g = next((g for g in gpus if g.id == selected), Gpu("", "", "", arch=""))
         g.vendor, g.arch, g.pci = setting("GPU_VENDOR", g.vendor), setting("GPU_ARCH", g.arch), setting("GPU_PCI", g.pci)
         g.name, g.nth = setting("GPU_NAME", g.name), int(setting("GPU_NTH", g.nth))
+        g.vram_gib = float(setting("GPU_VRAM_GIB", g.vram_gib))
         return g
 
     def src(self) -> Path:
@@ -281,6 +296,15 @@ class Helper:
                 found.append(index)
         return self.nth(found)
 
+    def pin_card(self) -> None:
+        """Show CUDA or HIP programs only the selected card. One that the user already chose stays."""
+        if self.gpu.vendor == "nvidia":
+            os.environ["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
+        name, index = {"nvidia": ("CUDA_VISIBLE_DEVICES", self.cuda_index), "amd": ("HIP_VISIBLE_DEVICES", self.hip_index)}.get(
+            self.gpu.vendor, ("", str))
+        if found := index():
+            os.environ[name] = setting(name, found)
+
     @staticmethod
     def intel_driver() -> None:
         """Load only Intel's current Level Zero driver. Ubuntu's package also installs the one for older cards, which
@@ -318,7 +342,7 @@ class Helper:
         dirs |= {f(str(info[k])) for k in ("ENGINE_DIR", "BIN") if str(info[k]) for f in (str, os.path.realpath)}
         return [p for p in HOST.port_pids(self.port) if any(d in a for a in HOST.command(p) for d in dirs)]
 
-    def _ui_pids(self) -> list[int]:
+    def ui_pids(self) -> list[int]:
         """The processes on the port that belong to the terminal UI: its wake proxy holds the public port while the engine
         runs on PORT+1 or the model is unloaded. It owns that server, so a helper doesn't stop it."""
         return [p for p in HOST.port_pids(self.port) if "localai_cli" in " ".join(HOST.command(p)[:-1])]
@@ -337,7 +361,7 @@ class Helper:
     def cmd_stop(self) -> None:
         """The tmux session from `start`, plus this engine's server if one still holds the port (a `serve` in another
         terminal). First politely, then by force."""
-        ui, stopped = self._ui_pids(), False
+        ui, stopped = self.ui_pids(), False
         if ui and os.environ.get("FORCE") != "1":
             self._ui_note(ui)
             raise SystemExit(1)
@@ -348,7 +372,7 @@ class Helper:
             stopped = True
 
         def ours() -> list[int]:
-            return [*self._engine_pids(), *self._ui_pids()]
+            return [*self._engine_pids(), *self.ui_pids()]
         if ours():
             ok("kill", *ours())
             if left := self._wait(ours):
@@ -367,7 +391,7 @@ class Helper:
 
     def cmd_start(self) -> None:
         """Run `serve` in a detached tmux session."""
-        if ui := self._ui_pids():
+        if ui := self.ui_pids():
             self._ui_note(ui)
             raise SystemExit(1)
         if self._tmux("has-session") or HOST.port_pids(self.port):
@@ -385,8 +409,15 @@ class Helper:
         time.sleep(1)
         self.cmd_start()
 
+    def healthy(self) -> bool:
+        try:
+            http_get(f"http://{self.host}:{self.port}/health", timeout=5)
+            return True
+        except (OSError, HTTPException):
+            return False
+
     def cmd_status(self) -> None:
-        pids, ui = HOST.port_pids(self.port), self._ui_pids()
+        pids, ui = HOST.port_pids(self.port), self.ui_pids()
         if ui:
             log(f"Managed by the local-ai terminal UI (pid {' '.join(map(str, ui))}); engine on port {self.port + 1}")
         log(f"tmux session '{self.session}': {'running' if self._tmux('has-session') else 'not running'}")
@@ -396,10 +427,9 @@ class Helper:
         log(f"Listening on {self.host}:{self.port} (pid {' '.join(map(str, pids))})")
         for line in read("ps", "-o", "pid,etime,rss,cmd", "-p", ",".join(map(str, pids))).splitlines():
             print(f"  {line}"[:160])
-        try:
-            http_get(f"http://{self.host}:{self.port}/health", timeout=5)
+        if self.healthy():
             log("Health: ok")
-        except OSError:
+        else:
             warn("health check failed (still loading?)")
 
     # --------------------------------------------------------- the program --

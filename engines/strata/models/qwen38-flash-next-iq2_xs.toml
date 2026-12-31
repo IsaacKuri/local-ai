@@ -1,5 +1,5 @@
 # Sizes and memory from Strata's catalog (`strata launch --plan`) and docs/MODELS.md [ref: strata-docs].
-# Strata downloads, checks and prepares the files itself (method = "helper": engine.sh download).
+# Strata downloads, checks and prepares the files itself (method = "helper": engine.py download).
 
 [model]
 id          = "qwen38-flash-next-iq2_xs"

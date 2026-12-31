@@ -8,6 +8,7 @@ from conftest import REPO
 
 from localai_cli import builds, config, headroom as hr, patches, stats, updates
 from localai_cli.config import Gpu, PatchSpec
+from localai_cli.helper import Helper
 
 SMI = '''#!/bin/bash
 # an RTX 3060, then two RTX 4090
@@ -38,12 +39,6 @@ def sh(home, tmp_path):
     return run
 
 
-def test_the_right_one_of_two_equal_cards(sh):
-    for pci, nth, want in (("10de:2684", "0", "1"), ("10de:2684", "1", "2"), ("10de:2684", "7", "1"), ("10de:2503", "0", "0"),
-                           ("10de:ffff", "0", ""), ("10de:2684", "", "1")):
-        assert sh("ik_cuda_index", GPU_PCI=pci, GPU_NTH=nth) == want, (pci, nth)
-
-
 def test_an_unknown_card_gets_its_own_facts(sh):
     """Not those of the first card in the PC."""
     ask = 'known=$(mktemp -d); cp $GPU_DB_DIR/archs.tsv $known; : > $known/known-gpus.tsv; : > $known/pci-families.tsv; GPU_DB_DIR=$known; ' \
@@ -52,7 +47,7 @@ def test_an_unknown_card_gets_its_own_facts(sh):
     assert sh(ask % ("1002", "744c")).split()[0] == "gfx1100" and sh(ask % ("1002", "164e")).split()[0] == "gfx1036"
 
 
-def test_equal_cards_are_registered_apart(sh, home):
+def test_equal_cards_are_registered_apart(sh, home, tmp_path, monkeypatch):
     """Two of one make next to a card of another make."""
     src = (REPO / "install.sh").read_text()
     step = src[src.index("step_gpus() {"):src.index("# _confirm_arch <name>")]
@@ -63,7 +58,10 @@ def test_equal_cards_are_registered_apart(sh, home):
     gpus, selected = config.load_gpus()
     assert [(g.vendor, g.nth) for g in gpus] == [("intel", 0), ("nvidia", 0), ("nvidia", 1)] and selected == "gpu2"
     assert gpus[2].name == f"{gpus[1].name} #2"
-    assert sh("ik_cuda_index", GPU_PCI="10de:2684") == "2"            # a helper on its own reads the registry
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    h = Helper.__new__(Helper)
+    h.gpu = h._gpu()                                                  # a helper on its own reads the registry
+    assert h.gpu.pci == "10de:2684" and h.cuda_index() == "2"
 
 
 def test_the_meter_reads_the_selected_card(tmp_path):
@@ -130,7 +128,7 @@ def test_what_wsl_leaves_of_the_card(wsl, on):
 def test_vllm_takes_what_is_free():
     def share(**kw):
         env = {**os.environ, "ENGINE_SRC": "/nothing", "GPU_VENDOR": "nvidia", "GPU_VRAM_GIB": "24", "MODEL_DIR": "/m/x", **kw}
-        out = subprocess.run([REPO / "engines/vllm/helpers/engine.sh", "args"], env=env, capture_output=True, text=True, check=True).stdout.split()
+        out = subprocess.run([REPO / "engines/vllm/helpers/engine.py", "args"], env=env, capture_output=True, text=True, check=True).stdout.split()
         return float(out[out.index("--gpu-memory-utilization") + 1])
     assert share(IK_VRAM_ROOM_MB="19456") == 0.75 and share(IK_VRAM_ROOM_MB="24576") == 0.9
     assert share(IK_VRAM_ROOM_MB="19456", GPU_UTIL="0.5") == 0.5 and share(IK_VRAM_ROOM_MB="19456", IK_VRAM_RESERVE_MB="12288") == 0.5
@@ -151,9 +149,3 @@ def test_a_split_patch_counts_for_older_builds(ctx, eng, install, on):
     patches.set_off(eng, {"b"})
     assert [p.id for p in patches.wanted(ctx, eng)] == ["a"]
     assert json.loads((config.CONFIG_DIR / "settings.json").read_text())["patches_off"] == {"fake": ["b"]}
-
-
-def test_driver_settings_can_be_overridden(sh):
-    show = "ik_intel_driver; ik_intel_debug_key KEY_A 1; ik_intel_debug_key KEY_B ''; echo $ZE_ENABLE_ALT_DRIVERS $NEOReadDebugKeys $KEY_A ${KEY_B-unset}"
-    assert sh(show) == "libze_intel_gpu.so.1 1 1 unset"
-    assert sh(show, ZE_ENABLE_ALT_DRIVERS="mine", KEY_A="7") == "mine 1 7 unset"

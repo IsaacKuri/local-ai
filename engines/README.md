@@ -99,7 +99,6 @@ headers), not only package names.
 `helper` in `engine.toml` names the program that installs and runs the engine. New ones are written in Python as
 `helpers/engine.py`: a subclass of `Helper` (`cli/localai_cli/helper.py`), which brings `start`, `stop`, `status`, the logs, the choice
 of the card, the checkout and the patches. The engine adds `info` and one `cmd_<command>` for each of its other commands.
-`llama-cpp` and `xe-serve` work this way. `strata` and `vllm` still have an `engine.sh`, which shares `lib/common.sh`.
 
 - **Standard library only.** The CLI runs the helper with its own Python; by hand it runs with the system's (3.11 or newer).
 - **Ask `HOST` (`cli/localai_cli/platforms/`) about the operating system:** processes, ports, locks, memory. `HOST.id` is `linux` or
@@ -112,13 +111,13 @@ The CLI calls the helper with this environment:
 | `ENGINE_SRC` | Source and build directory (from `config.toml` or `default_src`). |
 | `MODELS_DIR` | The user's models folder. |
 | `GPU_VENDOR`, `GPU_ARCH`, `GPU_PCI`, `GPU_NAME`, `GPU_VRAM_GIB` | The selected GPU from `gpus.toml`. Select the device by `GPU_PCI`, never by index 0. |
-| `GPU_NTH` | 0, 1, ...: which of several cards with the same `GPU_PCI`. `Helper.nth` (shell: `ik_nth`) picks it from a list. |
+| `GPU_NTH` | 0, 1, ...: which of several cards with the same `GPU_PCI`. `Helper.nth` picks it from a list. |
 | `GPU_CARD` + card `[env]` | The matching card header `gpu-db/cards/<card>.toml` and its driver-quirk env. |
 | `LOG_DIR` | `engines/<id>/logs`. |
 | model env | The `[env]` table of the preset's model manifest, with `{models}` expanded. |
 | preset env | The preset's `env` table. Overrides the model env. |
 | `PORT` | For `serve`: the port to listen on (public port + 1 behind the CLI's proxy). |
-| `IK_PATCHES` | For `install`: the patches to apply, picked by the CLI. Pass them to `apply_patches` (shell: `ik_apply_patches`). |
+| `IK_PATCHES` | For `install`: the patches to apply, picked by the CLI. Pass them to `apply_patches`. |
 | `ENGINE_SEED` | For `install`: an older checkout whose git history can be copied (`git_checkout` does). |
 | `IK_VRAM_RESERVE_MB`, `IK_RAM_LIMIT_MB` | For `serve`: VRAM to keep free (only when the user set it), and the RAM limit the engine runs under. |
 | `IK_VRAM_ROOM_MB` | For `serve`, with `[headroom] vram = "share"`: what the engine may take of the card now. Missing when it isn't known. |
@@ -139,7 +138,7 @@ The CLI calls the helper with this environment:
 The helpers also read `~/.config/ik-local-ai/{config,gpus}.toml`, so they work without
 the CLI too. Run by hand, `install`, `uninstall` and `download` add a line with the result to the
 activity log, and their output also goes to the engine log `logs/engine.log`, like that of a server
-started with `start`. `Helper` and `lib/common.sh` do this. End with `raise Fail("...")`, or print failures as `error: <what went wrong>` on
+started with `start`. `Helper` does this. End with `raise Fail("...")`, or print failures as `error: <what went wrong>` on
 stderr: the CLI shows the last such line as the cause of a failed job or a crash. The log format
 and how to interpret it: [docs/ENGINE-LOGS.md](../docs/ENGINE-LOGS.md).
 
@@ -159,7 +158,7 @@ notes     = "What it is for, in one or two sentences."
 
 - **One file per problem,** so each can be turned off, updated or deleted alone. Every patch must apply without the others.
   When you split or rename one, list the old id in `replaces = [...]`: builds that have it then don't need a rebuild.
-- Driver settings aren't patches. The ones engines share are in `Helper` and `lib/wsl.sh` ([overview](../docs/WSL2.md#where-the-fixes-are-in-the-code)).
+- Driver settings aren't patches. The ones engines share are in `Helper` ([overview](../docs/WSL2.md#where-the-fixes-are-in-the-code)).
 - The CLI picks the patches for the platform and the selected GPU. Each one is on by default and has an on/off
   row in the install dialog (`engine install --without ID` / `--with ID`); the choice is remembered.
 - `install` calls `apply_patches(checkout, engine_id)` right after the checkout. If the lines around a change

@@ -103,7 +103,7 @@ Strata docs: install.sh, docs/MODELS.md, docs/CAPABILITIES.md, release v0.2.33 �
   vendor (Qwen3.6 and Inkling: NVIDIA/AMD only), engine packages (cuda12/13, hip-rx6000/rx7900/rx9070/halo, sycl),
   `/metrics/prometheus` in llama-server's names, the mock engine used in tests. Also a sandbox install of v0.2.33:
   the HIP engines hang under WSL (no `/dev/kfd`).
-- Cited in: `engines/strata/engine.toml`, `engines/strata/models/*.toml`, `engines/strata/helpers/engine.sh`.
+- Cited in: `engines/strata/engine.toml`, `engines/strata/models/*.toml`, `engines/strata/helpers/engine.py`.
 
 ### llama-cpp-releases
 llama.cpp release builds — https://github.com/ggml-org/llama.cpp/releases
@@ -552,7 +552,7 @@ Python release and support dates — https://endoflife.date/python — accessed 
 vLLM installation guides and releases, v0.36.0 — https://docs.vllm.ai/en/v0.36.0/getting_started/installation/ — accessed 2026-12-27
 - One wheel index per make: PyPI with `--torch-backend=auto` (NVIDIA), `wheels.vllm.ai/<version>/xpu` plus PyTorch's XPU
   index (Intel), `wheels.vllm.ai/rocm/<version>/<variant>` (AMD). The Intel and AMD wheels need Python 3.14.
-- Cited in: `engines/vllm/helpers/engine.sh`.
+- Cited in: `engines/vllm/helpers/engine.py`.
 
 ### m-strata-b60-wsl
 Qwen4-35B-A3B Compact on Strata 0.2.44 (engine q4_lite 0.1.94, SYCL), one Arc Pro B60, WSL2 — 2026-12-27

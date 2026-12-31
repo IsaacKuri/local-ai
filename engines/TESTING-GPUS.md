@@ -76,9 +76,9 @@ preset runs. Give the manifest's `[fit]` the measured `gpu_gib` (VRAM at a small
 ## 5. Strata (NVIDIA on WSL2 or Linux; AMD on native Linux only)
 
 ```bash
-engines/strata/helpers/engine.sh install        # the Terminal + the engine for the card
-engines/strata/helpers/engine.sh check          # strata doctor: engine installed and test-started
-STRATA_FAMILY=inkling-2-mini STRATA_MODEL=GSQ-RCO-IQ3_S engines/strata/helpers/engine.sh plan
+engines/strata/helpers/engine.py install        # the Terminal + the engine for the card
+engines/strata/helpers/engine.py check          # strata doctor: engine installed and test-started
+STRATA_FAMILY=inkling-2-mini STRATA_MODEL=GSQ-RCO-IQ3_S engines/strata/helpers/engine.py plan
 ```
 
 Then download and start `strata-inkling` (12 GB) from the UI, or `strata-flash` (74 GB download,
@@ -89,7 +89,7 @@ provider in all three dialects, the dashboard shows tok/s from `/metrics/prometh
 
 ```bash
 ik-local-ai-cli engine install vllm --yes --force    # downloads several GB, compiles nothing
-engines/vllm/helpers/engine.sh check                 # the GPUs PyTorch sees
+engines/vllm/helpers/engine.py check                 # the GPUs PyTorch sees
 ```
 
 No preset exists for these cards yet. Write a manifest for a model that fits ([README](README.md#model-manifests)) with

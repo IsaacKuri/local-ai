@@ -2,7 +2,7 @@
 
 The core only picks them: it detects the platform (WSL2 or native Linux) and the GPU, drops the ones the user
 turned off, and passes the rest to the helper in IK_PATCHES. The helper applies them with `apply_patches`
-(helper.py; lib/common.sh for shell helpers), which records them in the build folder (`.ik-patches`), so every build knows what it contains.
+(helper.py), which records them in the build folder (`.ik-patches`), so every build knows what it contains.
 A selected patch that can't be applied fails the build; it is never skipped silently.
 
 `python -m localai_cli.patches ENGINE` prints IK_PATCHES for a helper that runs without the CLI.

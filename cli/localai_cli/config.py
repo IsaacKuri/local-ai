@@ -736,7 +736,7 @@ def load_engines(warnings: list[str] | None = None) -> dict[str, Engine]:
                          **{f"setup_{k}": v for k, v in setup.items()}, "catalog_file": setup.get("catalog"), "model_env": setup.get("model_env"),
                          "metrics_path": metrics.get("path"), "metric_names": {k: v for k, v in metrics.items() if k != "path"},
                          "headroom_vram": data.get("headroom", {}).get("vram")},
-                id=eid, dir=d, helper=d / e.get("helper", "helpers/engine.sh"), deps_helper=d / e.get("deps_helper", "helpers/deps.sh"),
+                id=eid, dir=d, helper=d / e.get("helper", "helpers/engine.py"), deps_helper=d / e.get("deps_helper", "helpers/deps.sh"),
                 support=[fill(Support, {"vendor": "*", "archs": ["*"], "status": UNSUPPORTED, **s}) for s in data.get("support", [])],
                 deps=[fill(DepSpec, {"name": x["id"], **x}) for x in _read_toml(d / "deps.toml").get("dep", [])],
                 patches=[fill(PatchSpec, {"name": x["id"], **x}) for x in data.get("patch", [])],

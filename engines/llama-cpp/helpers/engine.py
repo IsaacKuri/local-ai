@@ -47,12 +47,11 @@ import re
 import shutil
 import subprocess
 import sys
-import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "cli"))
-from localai_cli.helper import (HOST, Fail, Helper, confirm, executable, git_checkout, git_describe, http_get, list_files,  # noqa: E402
-                                log, read, run, safe_rm, setting, storage_report, warn, words)
+from localai_cli.helper import (HOST, Fail, Helper, confirm, executable, git_checkout, git_describe, http_get, latest_release,  # noqa: E402
+                                list_files, log, read, run, safe_rm, setting, storage_report, warn, words)
 
 HERE = Path(__file__).resolve().parent
 RELEASES = "https://github.com/ggml-org/llama.cpp/releases"
@@ -220,11 +219,7 @@ class LlamaCpp(Helper):
 
     def install_prebuilt(self, tag: str) -> None:
         if tag in ("master", "latest"):                        # newest bNNNNN build (the redirect, no API)
-            try:
-                with urllib.request.urlopen(urllib.request.Request(f"{RELEASES}/latest", method="HEAD"), timeout=30) as r:
-                    tag = r.url.rpartition("/tag/")[2]
-            except OSError as exc:
-                tag = str(exc)
+            tag = latest_release(RELEASES)
             if not re.match(r"b\d", tag):
                 raise Fail(f"could not tell the latest llama.cpp build (got '{tag}'); install a tag like b13401")
         downloads, new = self.dir / "downloads", self.build / "bin.new"

@@ -537,21 +537,6 @@ def test_config_toml_keeps_what_is_yours(home):
     assert f.read_text().startswith('# mine\nmodels_dir = "/new"\n\n[provider]\nenabled = false\nport = 0   # off\n')
 
 
-def test_stop_leaves_other_programs_alone(home):
-    p = subprocess.Popen([sys.executable, "-m", "http.server", "28745", "--bind", "127.0.0.1"], cwd="/",
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
-        until(lambda: _open(28745))
-        code, out = bash('SCRIPT_DIR=/x/engines/fake/helpers; SESSION=ik-none; HOST=127.0.0.1; PORT=28745; '
-                         'cmd_info() { echo ENGINE_DIR=/nowhere; echo BIN=; }; stop_server; '
-                         f'cmd_info() {{ echo "BIN={os.path.realpath(sys.executable)}"; }}; echo "ours=$(engine_pids)"', home)
-        assert code == 0 and "left alone" in out and f"ours={p.pid}" in out, out
-        assert p.poll() is None
-    finally:
-        p.kill()
-        p.wait()
-
-
 def test_a_broken_apt_source_does_not_skip_the_install(home, tmp_path):
     (tmp_path / "sudo").write_text('#!/bin/bash\necho "sudo $*"\n[[ "$*" != *update* && "$*" != *missing* ]]\n')
     (tmp_path / "sudo").chmod(0o755)

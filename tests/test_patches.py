@@ -125,9 +125,8 @@ def test_storage_view(ctx, install):
     asyncio.run(go())
 
 
-@pytest.mark.parametrize("way", ["shell", "python"])
-def test_apply_exact_moved_and_conflicting(tmp_path, way):
-    """lib/common.sh and helper.py: a patch still applies when lines around it changed; one that conflicts is an error."""
+def test_apply_exact_moved_and_conflicting(tmp_path):
+    """helper.py: a patch still applies when lines around it changed; one that conflicts is an error."""
     src, sh = tmp_path / "src", ["bash", "-ec"]
     env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null"}
     subprocess.run([*sh, f"""git init -q -b main {src}; cd {src}
@@ -138,8 +137,7 @@ def test_apply_exact_moved_and_conflicting(tmp_path, way):
       sed -i 's/^5$/other/' f; c; git tag v3"""], env=env, check=True)
 
     def apply(tag):
-        cmd = f"source {REPO}/lib/common.sh; ik_apply_patches {src} fake" if way == "shell" else (
-            f"cd {REPO}/cli; {sys.executable} -c 'from pathlib import Path; from localai_cli.helper import apply_patches as a; a(Path(\"{src}\"), \"fake\")'")
+        cmd = (f"cd {REPO}/cli; {sys.executable} -c 'from pathlib import Path; from localai_cli.helper import apply_patches as a; a(Path(\"{src}\"), \"fake\")'")
         cmd = f"git -C {src} checkout -q --force {tag}; {cmd}"
         r = subprocess.run([*sh, cmd], env={**env, "IK_PATCHES": f"p\t{tmp_path}/p.patch"}, capture_output=True, text=True)
         return r, (src / "f").read_text(), (src / ".ik-patches").read_text()

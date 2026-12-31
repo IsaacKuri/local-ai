@@ -18,9 +18,8 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 ## [Unreleased]
 
 ### Changed
-- The helpers of llama.cpp and xe-serve are Python programs now: `engine.py` instead of `engine.sh`, with the same commands and settings.
-  Change your own scripts if they call `engines/llama-cpp/helpers/engine.sh` or `engines/xe-serve/helpers/engine.sh`. Installed
-  engines, models and profiles stay as they are.
+- The engines' helpers are Python programs now: `engines/<engine>/helpers/engine.py` instead of `engine.sh`, with the same commands and
+  settings. Change your own scripts if they call `engine.sh`. Installed engines, models and profiles stay as they are.
 - What depends on the operating system is in one place (`cli/localai_cli/platforms/`), as a base for other platforms. Linux and WSL2
   work as before.
 

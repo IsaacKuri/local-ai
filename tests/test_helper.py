@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -145,3 +146,90 @@ def test_repo_command_passes_the_answer_on(xe):
     assert code == 1 and "usage" in out
     code, out = xe("info")
     assert code == 0 and json.dumps(dict(x.split("=", 1) for x in out.splitlines())["PORT"]) == '"28745"'
+
+
+STRATA = REPO / "engines/strata/helpers/engine.py"
+TERMINAL = """#!/bin/bash
+# a scripted Strata: `launch` leaves a server running and returns, `launch --stop` ends it
+d="$STRATA_HOME"; echo "$*" >> "$d/calls"
+case "$1 $2" in
+  "launch --stop") [ -f "$d/pid" ] && kill "$(cat "$d/pid")"; rm -f "$d/pid" ;;
+  "launch --status"|"launch --plan") ;;
+  "launch "*) sleep "${SLOW:-0}"; "$PYTHON" "$d/server.py" --port 28745 > /dev/null 2>&1 & echo $! > "$d/pid"; sleep "${SLOW:-0}"; exit "${RC:-0}" ;;
+esac
+"""
+
+
+@pytest.fixture
+def strata(tmp_path):
+    """strata(command, ...) -> a running helper. NVIDIA, so that nothing needs bubblewrap."""
+    home = tmp_path / "engines/strata"
+    (home / "terminal/current/bin").mkdir(parents=True)
+    (home / "terminal/current/bin/strata").write_text(TERMINAL)
+    (home / "terminal/current/bin/strata").chmod(0o755)
+    (home / "server.py").write_text(SERVER)
+    env = {**os.environ, "HOME": str(tmp_path), "STRATA_HOME": str(home), "STRATA_DATA": str(tmp_path / "models/strata"), "LOG_DIR": str(tmp_path / "data/logs"),
+           "PORT": "28745", "SESSION": "ik-none", "GPU_VENDOR": "nvidia", "GPU_PCI": "", "PYTHON": sys.executable, "IK_ACTIVITY_BY_CLI": "1"}
+    for k in ("XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME"):
+        env.pop(k, None)
+
+    def go(*args, **more):
+        return subprocess.Popen([sys.executable, STRATA, *args], env={**env, **more}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                start_new_session=True, stdin=subprocess.DEVNULL)
+    go.home = home
+    yield go
+    if (home / "pid").exists():
+        os.kill(int((home / "pid").read_text()), signal.SIGKILL)
+
+
+def until(cond, s=20):
+    end = time.time() + s
+    while not cond():
+        assert time.time() < end
+        time.sleep(0.05)
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
+def test_strata_stops_its_server_with_it(strata, sig):
+    p = strata("serve", STRATA_ARGS="--mtp on")
+    for line in p.stdout:
+        if "Serving on" in line:
+            break
+    until(lambda: HOST.port_pids(28745))
+    p.send_signal(sig)
+    assert p.wait(10) == 0 and HOST.port_pids(28745) == []
+    calls = (strata.home / "calls").read_text().splitlines()
+    assert len(calls) == 2 and calls[0].startswith("launch --family qwen") and calls[0].endswith("--backend nvidia --mtp on") and calls[1] == "launch --stop"
+
+
+def test_strata_told_to_stop_while_it_loads(strata):
+    """The launch ends first: only then is there a server to stop. Also when the signal reaches the launch and it fails."""
+    for rc in ("0", "1"):
+        p = strata("serve", SLOW="1", RC=rc)
+        until(lambda: (strata.home / "calls").exists())
+        time.sleep(0.3)
+        p.send_signal(signal.SIGTERM)
+        p.send_signal(signal.SIGTERM)
+        assert p.wait(15) == 0 and "Serving on" not in p.stdout.read() and HOST.port_pids(28745) == []
+        assert (strata.home / "calls").read_text().splitlines()[-1] == "launch --stop"
+        (strata.home / "calls").unlink()
+
+
+def test_strata_that_stops_answering_is_an_error(strata):
+    p = strata("serve")
+    until(lambda: HOST.port_pids(28745))
+    os.kill(int((strata.home / "pid").read_text()), signal.SIGKILL)
+    out = p.communicate(timeout=40)[0]
+    assert p.returncode == 1 and "stopped answering" in out and (strata.home / "calls").read_text().splitlines()[-1] == "launch --stop"
+    (strata.home / "pid").unlink(missing_ok=True)
+
+
+def test_strata_uninstall_keeps_what_was_there_before(strata, tmp_path):
+    for d in (".local/share/strata", ".local/state/strata", ".config/strata"):
+        (tmp_path / d).mkdir(parents=True)
+    (strata.home / ".ik-created").write_text(f"{tmp_path}/.local/state/strata\n")
+    (tmp_path / "models/strata/models/m").mkdir(parents=True)
+    out = strata("uninstall", "-y")
+    text = out.communicate(timeout=30)[0]
+    assert out.returncode == 0 and f"Kept: {tmp_path}/.config/strata" in text, text
+    assert [(tmp_path / d).exists() for d in (".local/share/strata", ".local/state/strata", ".config/strata", "models/strata/models/m", "engines/strata")] == [True, False, True, True, False]

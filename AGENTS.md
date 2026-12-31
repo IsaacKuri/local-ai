@@ -217,8 +217,6 @@ downloads per vendor; `strata/` drives an upstream CLI) and keep
   - `exec` the server on `HOST:PORT` (default `127.0.0.1`);
   - log to `LOG_DIR`;
   - also work standalone (`Helper` reads config.toml and gpus.toml).
-
-  `strata` and `vllm` still use `engine.sh` with `lib/common.sh`; new engines use Python.
 - **Operating system:** ask `HOST` (`cli/localai_cli/platforms/`) for processes,
   ports, locks, memory and the desktop. Don't read `/proc` or test for WSL2
   anywhere else in the Python code. Linux and WSL2 come first: a change for

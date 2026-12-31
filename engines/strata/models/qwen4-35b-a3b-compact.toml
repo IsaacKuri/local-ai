@@ -1,4 +1,4 @@
-# Strata downloads, checks and prepares the files itself (method = "helper": engine.sh download).
+# Strata downloads, checks and prepares the files itself (method = "helper": engine.py download).
 # Sizes: the downloaded files [ref: m-strata-b60-wsl].
 
 [model]
