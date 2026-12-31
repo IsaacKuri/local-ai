@@ -256,7 +256,8 @@ def _install(ctx: Context, eng: Engine, ref: str, job: Job, test: bool) -> str |
     elif sandbox.mode() == "require":
         return fail("IK_BUILD_SANDBOX=require, but bubblewrap doesn't work here")
     else:
-        why = "IK_BUILD_SANDBOX=off" if sandbox.mode() == "off" else "bubblewrap is missing or blocked here"
+        why = ("IK_BUILD_SANDBOX=off" if sandbox.mode() == "off" else "there is none on Windows" if HOST.id == "windows" else
+               "bubblewrap is missing or blocked here")
         note = f"warning: building without a sandbox ({why})"
     scope = sandbox.memory_scope(limit)
     job.log(note + (f"; at most {limit:.0f} GiB RAM" if scope else ""))

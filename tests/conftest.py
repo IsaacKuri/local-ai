@@ -16,10 +16,15 @@ REPO = Path(__file__).resolve().parent.parent
 BASE = Path(tempfile.mkdtemp(prefix="ik-tests-"))
 os.environ.update(IK_CONFIG_DIR=str(BASE / "config"), IK_DATA_DIR=str(BASE / "data"), XDG_CACHE_HOME=str(BASE / "cache"),
                   IK_ENGINES_DIR=str(BASE / "engines"), IK_PROVIDER_PORT="28741", MODELS_DIR=str(BASE / "models"),
-                  OUTSIDE=str(BASE), MY_API_TOKEN="hunter2")
+                  OUTSIDE=str(BASE), MY_API_TOKEN="hunter2", PYTHONPATH=str(REPO / "cli"), PYTHONUTF8="1")
 for k in ("PORT", "ENGINE_SRC", "FAKE_MODE", "IK_BUILD_SANDBOX"):
     os.environ.pop(k, None)
 sys.path.insert(0, str(REPO / "cli"))
+if sys.platform == "win32":                # about Linux' processes, Bash and apt; test_windows.py is the counterpart
+    collect_ignore = ["test_platforms.py", "test_helper.py", "test_gpus.py"]
+
+
+linux_only = pytest.mark.skipif(sys.platform == "win32", reason="Bash, /proc or symbolic links")
 
 
 def pytest_unconfigure(config):
@@ -36,7 +41,7 @@ def home(monkeypatch):
     cfg = BASE / "config"
     (cfg / "cards").mkdir(parents=True)
     (BASE / "data").mkdir(exist_ok=True)
-    (cfg / "config.toml").write_text(f'models_dir = "{BASE}/models"\n')
+    (cfg / "config.toml").write_text(f'models_dir = "{BASE.as_posix()}/models"\n')
     (cfg / "gpus.toml").write_text('selected = "gpu0"\n\n[[gpu]]\nid = "gpu0"\nvendor = "test"\narch = "t1"\n'
                                    'pci = "ffff:0001"\nname = "Test card"\nvram_gib = 24\n')
     (cfg / "cards/test-card.toml").write_text('[card]\nname = "Test card"\nvendor = "test"\narchs = ["t1"]\nvram_gib = 24\n')
@@ -52,6 +57,8 @@ def home(monkeypatch):
 @pytest.fixture
 def on(monkeypatch):
     """on("wsl") or on("linux"): the program believes to run there."""
+    if sys.platform == "win32":
+        pytest.skip("these classes need a Linux Python")
     import importlib
     from localai_cli.platforms.linux import Linux
     from localai_cli.platforms.wsl import Wsl

@@ -27,6 +27,7 @@ from . import recommend as rec
 from .config import (write_atomic, CACHE_DIR, USER_CARDS_DIR, USER_MODELS_DIR, Context, Engine, ModelFit, ModelManifest, ModelSource,
                      Preset, QuantFit, SetupParam, _name_preset, load_cards, slug)
 from .describe import Facts, facts
+from .platforms import HOST
 
 SAFE_MAX_CONTEXT = 131_072      # a safe default never plans more than this (bigger is a choice, not a default)
 MIN_CONTEXT = 4096
@@ -736,7 +737,7 @@ def card_id(ctx: Context, eng: Engine) -> str:
         return prof.dir.name
     g = ctx.gpu
     if not g:
-        raise ValueError("no GPU selected (./install.sh gpus)")
+        raise ValueError(f"no GPU selected ({HOST.installer} gpus)")
     cards = load_cards([])
     for c in cards.values():
         if g.profile == c.id or (g.pci and g.pci.lower() in c.pci_ids):

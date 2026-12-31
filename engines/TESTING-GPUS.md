@@ -12,6 +12,8 @@ Use test ports so nothing you already run is touched: `IK_PROVIDER_PORT=28741 PO
 - **WSL2:** a current Windows driver (NVIDIA R580+ for CUDA 13; AMD Adrenalin with WSL support,
   RDNA3/RDNA4 only). Nothing GPU-related is installed inside WSL for NVIDIA.
 - **Native Linux:** the distribution's NVIDIA driver, or amdgpu with your user in `render`.
+- **Windows without WSL2:** only the card's driver. Install the app as in [WINDOWS.md](../docs/WINDOWS.md); the steps below are
+  the same, without the dependencies and with [Windows' folders](../docs/WINDOWS.md#where-your-files-are).
 - RAM: 32 GB or more for the Qwen4 and Strata presets (experts / engram table live in host RAM).
 
 ## 1. Install and detection

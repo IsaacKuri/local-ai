@@ -169,6 +169,7 @@ def test_the_older_commands_still_work(ctx):
 def test_settings_of_beta_3_are_taken_over(home, monkeypatch):
     import json
     monkeypatch.setattr(hr, "mem_gib", lambda: (45.0, 50.0))
+    monkeypatch.setattr("localai_cli.idle.mem_gib", lambda: (45.0, 50.0))
     f = home / "config/settings.json"
     old = {"safeguards": {"enabled": True, "vram_max_pct": 95, "ram_max_pct": 90, "sustain_s": 10},
            "headroom": {"vram_gib": 1.0, "engines": {"fake": {"vram_gib": 0.5, "ram_gib": 8}}}, "reply_checks": {"stall_min": 20, "noise": True}}

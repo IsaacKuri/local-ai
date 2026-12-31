@@ -11,6 +11,7 @@ import sys
 if sys.version_info < (3, 11):
     raise SystemExit("error: this needs Python 3.11 or newer; the CLI's own one is cli/.venv/bin/python")
 
+import hashlib
 import inspect
 import math
 import os
@@ -20,6 +21,7 @@ import shutil
 import subprocess
 import time
 import urllib.request
+import zipfile
 from http.client import HTTPException
 from pathlib import Path
 
@@ -104,6 +106,46 @@ def latest_release(releases: str) -> str:
         raise Fail(f"could not ask {releases} for the latest version: {exc}") from None
 
 
+def prebuilt(url: str, into: Path, size: int = 0, sha256: str = "", missing: str = "") -> None:
+    """Download a release archive (.zip or .tar.gz), check it and unpack it into a folder, without the archive's own top
+    folder. An interrupted download goes on where it stopped."""
+    name, into = url.rpartition("/")[2], Path(into)
+    into.mkdir(parents=True, exist_ok=True)
+    f = into.parent / "downloads" / name
+    f.parent.mkdir(exist_ok=True)
+    log(f"Downloading {name}" + (f" ({size >> 20} MiB)" if size else ""))
+    if subprocess.run(["curl", "-fL", "--retry", "3", "--retry-delay", "3", "-C", "-", "-o", str(f), url]).returncode:
+        raise Fail(missing or f"could not download {url}")
+    have = f.stat().st_size
+    with open(f, "rb") as fh:
+        digest = hashlib.file_digest(fh, "sha256").hexdigest() if sha256 else ""
+    wrong = (f"{have} bytes, the release lists {size}" if size and have != size else "sha256 mismatch" if digest != sha256 else "")
+    if wrong:
+        f.unlink()
+        raise Fail(f"{name}: {wrong}; run install again")
+    if sha256:
+        log("  sha256 ok")
+    else:
+        warn(f"  {name}: GitHub gave no checksum (API unreachable or an old release); only the archive was checked")
+    try:
+        if name.endswith(".zip"):
+            with zipfile.ZipFile(f) as z:
+                tops = {n.partition("/")[0] for n in z.namelist()}
+                strip = len(tops.pop()) + 1 if len(tops) == 1 and all("/" in n for n in z.namelist()) else 0
+                for i in z.infolist():
+                    i.filename = i.filename[strip:]
+                    if i.filename:
+                        z.extract(i, into)
+        elif subprocess.run(["tar", "-xzf", str(f), "-C", str(into), "--strip-components=1"]).returncode:
+            raise zipfile.BadZipFile
+    except zipfile.BadZipFile:
+        raise Fail(f"{name} is not a valid archive") from None
+    finally:
+        f.unlink()
+    if not any(f.parent.iterdir()):
+        f.parent.rmdir()
+
+
 # ------------------------------------------------------------------ source --
 def git_describe(d: Path, ref: str = "") -> str:
     return read("git", "-C", d, "describe", "--tags", "--always", *([ref] if ref else []))
@@ -162,6 +204,13 @@ def apply_patches(d: Path, engine: str) -> None:
 
 
 # ------------------------------------------------------------------- files --
+def show_memory() -> None:
+    if shutil.which("free"):
+        run("free", "-g")
+    else:
+        log("RAM: {:.0f} GiB free of {:.0f} GiB".format(*HOST.mem_gib()))
+
+
 def confirm(question: str) -> None:
     """Ends the helper unless the user agrees. YES=1 (-y on the command line) skips the question."""
     if os.environ.get("YES") == "1":
@@ -174,20 +223,19 @@ def confirm(question: str) -> None:
 
 
 def safe_rm(*paths: Path) -> None:
-    """Delete, but only inside the home folder and at least two levels deep: never the home folder itself, and
-    nothing because of an empty variable."""
+    """Delete, but only inside the home folder and at least two levels deep, or inside this program's own folders, which
+    can be on another drive. Never the home folder itself, and nothing because of an empty variable."""
+    own = [d for d in (DATA_DIR, CLI_DIR.parent) if len(d.parts) > 1]
     for p in paths:
         if not str(p).strip() or str(p) == ".":
             raise Fail("safe_rm: empty path")
         if not os.path.lexists(p):
             continue
         real = Path(os.path.abspath(p))
-        if Path.home() not in real.parents or len(real.relative_to(Path.home()).parts) < 2:
+        at_home = Path.home() in real.parents and len(real.relative_to(Path.home()).parts) >= 2
+        if not at_home and not any(d in real.parents for d in own):
             raise Fail(f"safe_rm: refusing to delete '{real}' (outside $HOME/<dir>/<name>)")
-        if p.is_symlink() or not p.is_dir():
-            p.unlink()
-        else:
-            shutil.rmtree(p)
+        HOST.remove(p)
         log(f"Removed {p}")
 
 
@@ -210,7 +258,7 @@ def list_files(d: Path, *patterns: str, at_least: int = 0, shown_in: str = "") -
 def storage_report(*dirs: Path) -> None:
     for d in dirs:
         if d.exists():
-            size = read("du", "-shL", d).split("\t")[0]
+            size = size_text(HOST.dir_size(d))
             print(f"  {size:>8}  {d}" + (f" -> {os.readlink(d)}" if d.is_symlink() else ""))
         else:
             print(f"  {'-':>8}  {d} (not downloaded)")
@@ -338,9 +386,10 @@ class Helper:
         """The processes on the port that run from this engine's folders. The port may as well belong to another program
         of the user, which must never be stopped."""
         info = self.info()
-        dirs = {f"{self.file.parent}/", f"{DATA_DIR / 'engines' / self.id}/"}
+        dirs = {f"{self.file.parent}{os.sep}", f"{DATA_DIR / 'engines' / self.id}{os.sep}"}
         dirs |= {f(str(info[k])) for k in ("ENGINE_DIR", "BIN") if str(info[k]) for f in (str, os.path.realpath)}
-        return [p for p in HOST.port_pids(self.port) if any(d in a for a in HOST.command(p) for d in dirs)]
+        dirs = {os.path.normcase(d) for d in dirs}
+        return [p for p in HOST.port_pids(self.port) if any(d in os.path.normcase(a) for a in HOST.command(p) for d in dirs)]
 
     def ui_pids(self) -> list[int]:
         """The processes on the port that belong to the terminal UI: its wake proxy holds the public port while the engine
@@ -374,9 +423,10 @@ class Helper:
         def ours() -> list[int]:
             return [*self._engine_pids(), *self.ui_pids()]
         if ours():
-            ok("kill", *ours())
-            if left := self._wait(ours):
-                ok("kill", "-9", *left)
+            for p in ours():
+                HOST.end(p)
+            for p in self._wait(ours):
+                HOST.end(p, kill=True)
             stopped = True
         log("Server stopped" if stopped else "Server was not running")
         if others := HOST.port_pids(self.port):
@@ -396,6 +446,8 @@ class Helper:
             raise SystemExit(1)
         if self._tmux("has-session") or HOST.port_pids(self.port):
             raise Fail(f"already running on port {self.port} ({self.file.name} status / stop)")
+        if not shutil.which("tmux"):
+            raise Fail("start needs tmux; without it, use serve (in this terminal) or ik-local-ai-cli --headless")
         exports = "".join(f"export {k}={shlex.quote(os.environ[k])}; " for k in (*self.settings, *HANDED_OVER) if k in os.environ)
         self.log_dir.mkdir(parents=True, exist_ok=True)
         q = lambda x: shlex.quote(str(x))
@@ -420,7 +472,8 @@ class Helper:
         pids, ui = HOST.port_pids(self.port), self.ui_pids()
         if ui:
             log(f"Managed by the local-ai terminal UI (pid {' '.join(map(str, ui))}); engine on port {self.port + 1}")
-        log(f"tmux session '{self.session}': {'running' if self._tmux('has-session') else 'not running'}")
+        if shutil.which("tmux"):
+            log(f"tmux session '{self.session}': {'running' if self._tmux('has-session') else 'not running'}")
         if not pids:
             log(f"Nothing listening on port {self.port}")
             return
@@ -486,6 +539,7 @@ class Helper:
     @classmethod
     def main(cls) -> None:
         """`<command> [arguments]`. -y / --yes anywhere answers every question. Without a known command: the help."""
+        HOST.prepare()
         sys.stdout.reconfigure(line_buffering=True)
         args = [a for a in sys.argv[1:] if a not in ("-y", "--yes")]
         if len(args) < len(sys.argv) - 1:

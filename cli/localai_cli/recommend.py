@@ -370,7 +370,7 @@ def report(ctx: Context, installed: dict[str, bool]) -> str:
         lines.append(f"GPU {g.id}: {g.name} · {g.vendor}/{g.arch} · {g.vram_gib:.0f} GiB "
                      f"(plans use up to {g.vram_gib * COMFORT:.1f})")
     if not si.gpus:
-        lines.append("No GPUs registered: run ./install.sh gpus")
+        lines.append(f"No GPUs registered: run {HOST.installer} gpus")
     ents = entries(ctx, si, installed)
     for eng_id in dict.fromkeys(e.engine.id for e in ents):
         group = [e for e in ents if e.engine.id == eng_id]

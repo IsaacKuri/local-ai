@@ -15,6 +15,7 @@ It only exists while the GUI runs (the server is bound to the GUI anyway).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import json
 import re
@@ -23,6 +24,7 @@ from typing import Callable
 
 from .config import CONFIG_DIR, mem_gib, write_atomic
 from .httpio import LoopServer, Request, linger, local_host, local_origin, parse_head, response
+from .platforms import HOST
 
 SETTINGS_FILE = CONFIG_DIR / "settings.json"
 
@@ -93,7 +95,7 @@ class Settings:
     @classmethod
     def _parse(cls) -> "Settings":
         try:
-            data = json.loads(SETTINGS_FILE.read_text())
+            data = json.loads(HOST.read_text(SETTINGS_FILE))
             m = int(data.get("idle_unload_minutes", DEFAULT_IDLE_MINUTES))
             guards = data.get("guards")
             if not isinstance(guards, dict):
@@ -125,6 +127,11 @@ class Settings:
             setattr(self, k, v)
         self._read = self._values()
         older = mine.pop("older")
+        with contextlib.suppress(OSError):
+            try:
+                json.loads(HOST.read_text(SETTINGS_FILE))
+            except ValueError:                # edited by hand and not JSON any more: don't throw that away
+                HOST.replace(SETTINGS_FILE, SETTINGS_FILE.with_suffix(".json.damaged"))
         write_atomic(SETTINGS_FILE, json.dumps({**mine, **older}, indent=2) + "\n")
 
 

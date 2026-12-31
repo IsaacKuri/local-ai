@@ -96,7 +96,7 @@ def test_what_is_different_under_wsl(monkeypatch, tmp_path):
         assert ("clip.exe" in (tmp_path / "ran").read_text()) == (host.id == "wsl")
     assert (tmp_path / "clip").read_bytes() == "ä".encode("utf-16-le")
 
-    monkeypatch.setattr("localai_cli.platforms.wsl.output", lambda *a: "PCI\\VEN_8086&DEV_7D67&X|1.0\nPCI\\VEN_8086&DEV_E211&X|32.0.101.8976")
+    monkeypatch.setattr("localai_cli.platforms.base.output", lambda *a: "PCI\\VEN_8086&DEV_7D67&X|1.0\nPCI\\VEN_8086&DEV_E211&X|32.0.101.8976")
     monkeypatch.setattr(linux_mod, "output", lambda *a: "7.1.0")
     assert Wsl().driver_version("8086:e211") == "32.0.101.8976" and Linux().driver_version("8086:e211") == "kernel 7.1.0"
     assert (Linux().windows_tools, Linux().windows_driver, Wsl().windows_tools, Wsl().windows_driver) == (False, False, False, True)

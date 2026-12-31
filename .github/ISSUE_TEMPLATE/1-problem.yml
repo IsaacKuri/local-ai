@@ -20,7 +20,7 @@ body:
     attributes:
       label: Driver version
       description: |
-        Under WSL2 this is the driver in **Windows**. This command prints card and driver, in PowerShell or in WSL2:
+        On Windows and WSL2 this is the driver in **Windows**. This command prints card and driver, in PowerShell or in WSL2:
         `powershell.exe -NoProfile -Command "Get-CimInstance Win32_VideoController | Format-List Name, DriverVersion"`
         On native Linux: `nvidia-smi` for NVIDIA. For Intel and AMD, the kernel version from `uname -r`.
       placeholder: 32.0.101.8976
@@ -33,6 +33,7 @@ body:
       options:
         - WSL2 on Windows
         - Native Linux
+        - Windows without WSL2
     validations:
       required: true
   - type: input

@@ -30,6 +30,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 from .config import DATA_DIR, Context, Gpu, load_cards, mem_gib, write_atomic
+from .platforms import HOST
 
 GIB = 1 << 30
 MIB = 1 << 20
@@ -60,7 +61,7 @@ def measure_ram(total: int = 0) -> float:
     total = total or min(3 * GIB, int(mem_gib()[0] * 2**30) // 4)
     if total < 256 * MIB:
         raise RuntimeError("less than 1 GiB of RAM is free")
-    libc = C.CDLL(None)
+    libc = HOST.libc()
     libc.memchr.argtypes, libc.memchr.restype = (C.c_void_p, C.c_int, C.c_size_t), C.c_void_p
     libc.memset.argtypes, libc.memset.restype = (C.c_void_p, C.c_int, C.c_size_t), C.c_void_p
     m = mmap.mmap(-1, total)
@@ -126,11 +127,8 @@ def _read_files(files: list[Path], seconds: float) -> tuple[float, str]:
     fds = []
     try:
         for f in files:
-            try:
-                fd = os.open(f, os.O_RDONLY | os.O_DIRECT)
-            except OSError:                              # a file system without direct reads
-                fd = os.open(f, os.O_RDONLY)
-                os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+            fd, direct = HOST.open_direct(f)
+            if not direct:
                 note = "this file system has no direct reads: the number can include the page cache"
             fds.append((fd, os.fstat(fd).st_size))
         end = time.perf_counter() + seconds
@@ -144,7 +142,7 @@ def _read_files(files: list[Path], seconds: float) -> tuple[float, str]:
                     for k in range(streak):
                         if time.perf_counter() >= end:
                             return got
-                        n = os.preadv(fd, [buf], start + k * block)
+                        n = HOST.read_at(fd, buf, start + k * block)
                         got += n
                         if n < block:
                             break
@@ -165,6 +163,11 @@ __kernel void scan(__global const uint16* a, __global uint* out, uint n) {
   uint8 h = s.lo ^ s.hi; uint4 q = h.lo ^ h.hi;
   uint r = q.x ^ q.y ^ q.z ^ q.w;
   if (r == 0x12345679u) out[0] = r;     /* keeps the compiler from dropping the reads */
+}
+__kernel void fill(__global uint* a) {      /* noise: drivers compress a repeated value, which then reads too fast */
+  uint x = (uint)get_global_id(0) * 0x9E3779B9u + 1u;
+  x ^= x >> 16; x *= 0x85EBCA6Bu; x ^= x >> 13; x *= 0xC2B2AE35u; x ^= x >> 16;
+  a[get_global_id(0)] = x;
 }"""
 
 
@@ -175,7 +178,7 @@ class _CL:
 
     def __init__(self) -> None:
         try:
-            self.lib = C.CDLL("libOpenCL.so.1")
+            self.lib = C.CDLL(HOST.opencl)
         except OSError:
             raise RuntimeError("OpenCL is not installed") from None
         for name in ("clCreateContext", "clCreateCommandQueueWithProperties", "clCreateProgramWithSource",
@@ -193,7 +196,7 @@ class _CL:
         return C.c_void_p(h)
 
     def info(self, dev, key: int) -> int:
-        v = C.c_ulong()
+        v = C.c_uint64()
         return v.value if not self.lib.clGetDeviceInfo(dev, key, C.c_size_t(8), C.byref(v), None) else 0
 
     def devices(self) -> list:
@@ -205,10 +208,10 @@ class _CL:
         out = []
         for p in plats:
             m = C.c_uint()
-            if self.lib.clGetDeviceIDs(C.c_void_p(p), C.c_ulong(self.GPU), 0, None, C.byref(m)) or not m.value:
+            if self.lib.clGetDeviceIDs(C.c_void_p(p), C.c_uint64(self.GPU), 0, None, C.byref(m)) or not m.value:
                 continue
             devs = (C.c_void_p * m.value)()
-            self.lib.clGetDeviceIDs(C.c_void_p(p), C.c_ulong(self.GPU), m.value, devs, None)
+            self.lib.clGetDeviceIDs(C.c_void_p(p), C.c_uint64(self.GPU), m.value, devs, None)
             out += [C.c_void_p(d) for d in devs]
         return out
 
@@ -239,11 +242,13 @@ def measure_vram(pci: str, vram_gib: float) -> float:
     src = C.c_char_p(KERNEL)
     prog = cl.make("clCreateProgramWithSource", ctx, 1, ref(src), None)
     cl.check(lib.clBuildProgram(prog, 1, ref(dev), None, None, None), "build")
-    out = cl.make("clCreateBuffer", ctx, C.c_ulong(cl.READ_WRITE), S(64), None)
-    bufs, pat = [], U(0x9E3779B9)
+    out = cl.make("clCreateBuffer", ctx, C.c_uint64(cl.READ_WRITE), S(64), None)
+    bufs, words = [], S(size // 4)
+    noise = cl.make("clCreateKernel", prog, b"fill")
     for _ in range(2):
-        b = cl.make("clCreateBuffer", ctx, C.c_ulong(cl.READ_WRITE), S(size), None)
-        cl.check(lib.clEnqueueFillBuffer(queue, b, ref(pat), S(4), S(0), S(size), 0, None, None), "fill")
+        b = cl.make("clCreateBuffer", ctx, C.c_uint64(cl.READ_WRITE), S(size), None)
+        cl.check(lib.clSetKernelArg(noise, 0, S(8), ref(b)), "argument")
+        cl.check(lib.clEnqueueNDRangeKernel(queue, noise, 1, None, ref(words), None, 0, None, None), "fill")
         bufs.append(b)
     cl.check(lib.clFinish(queue), "fill")
     best = 0.0

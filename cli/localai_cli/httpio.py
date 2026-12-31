@@ -17,6 +17,8 @@ import re
 from dataclasses import dataclass, field
 from typing import AsyncIterator
 
+from .platforms import HOST
+
 MAX_HEAD = 1 << 20                  # an engine's response head
 MAX_REQUEST_HEAD = 64 << 10         # a client's request head
 MAX_BODY = int(os.environ.get("IK_MAX_BODY_MB") or 128) << 20    # images arrive as base64 in the body
@@ -341,9 +343,13 @@ async def engine_request(host: str, port: int, method: str, path: str, body: byt
             out.append("Content-Type: application/json")
         out.append(f"Content-Length: {len(body)}")
     out += ["Connection: close", "", ""]
-    writer.write("\r\n".join(out).encode("latin-1") + (body or b""))
-    await writer.drain()
-    head = await reader.readuntil(b"\r\n\r\n")
+    try:
+        writer.write("\r\n".join(out).encode("latin-1") + (body or b""))
+        await writer.drain()
+        head = await reader.readuntil(b"\r\n\r\n")
+    except BaseException:                   # also when the client left: the engine stops working on it
+        writer.close()
+        raise
     lines = head.decode("latin-1").split("\r\n")
     try:
         status = int(lines[0].split()[1])
@@ -392,6 +398,9 @@ class LoopServer:
         self._server: asyncio.base_events.Server | None = None
         self._thread: threading.Thread | None = None
 
+    async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        raise NotImplementedError
+
     def start(self) -> str | None:
         """Bind and serve. Returns an error or None."""
         started = threading.Event()
@@ -401,7 +410,7 @@ class LoopServer:
             loop = self._loop = asyncio.new_event_loop()
             try:
                 self._server = loop.run_until_complete(
-                    asyncio.start_server(self._handle, self.host, self.port, reuse_address=True, limit=self._limit))
+                    asyncio.start_server(self._handle, self.host, self.port, reuse_address=HOST.reuse_address, limit=self._limit))
             except OSError as exc:
                 err.append(f"cannot listen on {self.host}:{self.port}: {exc.strerror or exc}")
                 started.set()

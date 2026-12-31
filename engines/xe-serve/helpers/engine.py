@@ -57,7 +57,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "cli"))
 from localai_cli.helper import (DATA_DIR, HOST, Fail, Helper, apply_patches, confirm, executable, git_checkout, git_describe,  # noqa: E402
-                                http_get, list_files, log, ok, read, run, safe_rm, setting, storage_report, warn, words)
+                                http_get, latest_release, list_files, log, ok, prebuilt, read, run, safe_rm, setting, show_memory,
+                                storage_report, warn, words)
 
 HERE = Path(__file__).resolve().parent
 LINK = Path.home() / ".local/bin/xe-serve"
@@ -86,7 +87,7 @@ class XeServe(Helper):
     def __init__(self) -> None:
         super().__init__()
         self.dir = Path(setting("XS_DIR", self.src()))                 # checkout + build
-        self.bin = Path(setting("XS_BIN", self.dir / "build/xe-serve"))
+        self.bin = Path(setting("XS_BIN", self.dir / ("bin/xe-serve.exe" if HOST.id == "windows" else "build/xe-serve")))
         self.device = setting("DEVICE")    # device index; empty = the one whose PCI id matches GPU_PCI (multi-GPU / iGPU safe)
 
         self.model_dir = Path(setting("MODEL_DIR", self.models_dir / "Qwen4-35B-A3B-XeBit4.3"))
@@ -137,7 +138,8 @@ class XeServe(Helper):
         # Arc Pro B60 and an integrated GPU. EXL3 models then lost the device after a few words. Intel's workaround, a debug
         # key, reserves in bigger pieces [ref: neo-1032]. Empty = driver default.
         self.intel_debug_key("ForceWddmHugeChunkSizeMB", os.environ.get("WDDM_CHUNK_MB", "4096" if wsl else ""))
-        self.intel_driver()
+        if HOST.id != "windows":
+            self.intel_driver()
 
     # ------------------------------------------------------------- helpers --
     def is_qwen4(self) -> bool:
@@ -165,10 +167,12 @@ class XeServe(Helper):
     def info(self) -> dict[str, object]:
         dirs = [self.model_dir, *([self.ple_dir] if self.is_qwen4() else [])]
         return {**self.base_info(), "ENGINE_DIR": self.dir, "BIN": self.bin if executable(self.bin) else "",
-                "MODEL_DIRS": ":".join(map(str, dirs)), "MODEL": self.model_dir.name}
+                "MODEL_DIRS": os.pathsep.join(map(str, dirs)), "MODEL": self.model_dir.name}
 
     # ------------------------------------------------------------ commands --
     def cmd_install(self, ref: str = "") -> None:
+        if HOST.id == "windows":
+            return self.install_windows(ref)
         ref = ref or setting("XS_REF", "main")
         if not shutil.which("cmake") or not shutil.which("g++"):
             raise Fail("needs cmake + g++ + Level Zero (dependencies: build-tools, intel-gpu-runtime)")
@@ -182,8 +186,23 @@ class XeServe(Helper):
         run("./install.sh", "--install-bin", cwd=self.dir)
         log(f"Installed: {self.find_bin()}")
 
+    def install_windows(self, ref: str) -> None:
+        """xe-serve's own Windows package: the program with its kernels. There is one from v0.20.1 on."""
+        releases = "https://github.com/SergiioB/xe-serve/releases"
+        ref = latest_release(releases) if ref in ("", "main", "latest") else ref
+        url = f"{releases}/download/{ref}/xe-serve-{ref}-windows-x86_64.zip"
+        try:
+            digest = http_get(f"{url}.sha256").decode().split()[0]
+        except (OSError, LookupError, ValueError) as exc:
+            raise Fail(f"xe-serve {ref} has no Windows package ({exc}); v0.20.1 is the first release with one") from None
+        prebuilt(url, self.dir, sha256=digest)
+        (self.dir / ".ik-release").write_text(ref + "\n")
+        log(f"Installed: {self.find_bin()}")
+
     def cmd_activate(self) -> None:
         """~/.local/bin/xe-serve follows the active build (the CLI calls this after switching)."""
+        if HOST.id == "windows":
+            return
         if LINK.exists() and not LINK.is_symlink():
             warn(f"{LINK} is not a link; left alone")
             return
@@ -192,6 +211,8 @@ class XeServe(Helper):
         HOST.point(LINK, target)
 
     def version(self) -> str:
+        if executable(self.bin) and (release := self.dir / ".ik-release").is_file():
+            return release.read_text().strip()
         if not (self.dir / ".git").is_dir() or not executable(self.bin):
             return ""
         # Ask the binary which commit it was built from: the checkout moves before the build, so after a
@@ -207,7 +228,7 @@ class XeServe(Helper):
 
     def cmd_check(self) -> None:
         run(self.find_bin(), "--list-devices")
-        run("free", "-g")
+        show_memory()
 
     def cmd_catalog(self) -> None:
         """The build's own model list: `xe-serve launcher` on a free loopback port, its recipe catalog (GET /api/state)
@@ -317,7 +338,7 @@ class XeServe(Helper):
         (docs/DEEPSEEK-V41-FLASH-CHECKPOINT-SCHEMA.md in xe-serve). Runs once per model, in a temporary Python environment
         (about 40 MB, downloaded)."""
         with tempfile.TemporaryDirectory() as tmp:
-            python = Path(tmp) / "venv/bin/python"
+            python = Path(tmp) / "venv" / HOST.venv_bin / f"python{HOST.exe}"
             for cmd in ([sys.executable, "-m", "venv", f"{tmp}/venv"],
                         [python, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--only-binary", ":all:",
                          "numpy>=2,<3", "tokenizers>=0.21,<1"],
@@ -338,7 +359,7 @@ class XeServe(Helper):
             shutil.rmtree(venv, ignore_errors=True)
             if subprocess.run([sys.executable, "-m", "venv", venv]).returncode:
                 raise Fail("could not make a Python environment (package python3-venv)")
-            if subprocess.run([venv / "bin/python", "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--no-cache-dir",
+            if subprocess.run([venv / HOST.venv_bin / f"python{HOST.exe}", "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--no-cache-dir",
                                "-r", want]).returncode:
                 raise Fail("could not install the conversion tools")
             shutil.copyfile(want, have)
@@ -354,7 +375,7 @@ class XeServe(Helper):
 
     def convert_model(self) -> None:
         self.install_convert_tools()
-        cmd = [self.convert_tools / "venv/bin/python", HERE / "exl3.py", self.convert_from, self.model_dir,
+        cmd = [self.convert_tools / "venv" / HOST.venv_bin / f"python{HOST.exe}", HERE / "exl3.py", self.convert_from, self.model_dir,
                "--texts", self.convert_tools / "texts", "--bits", self.convert_bits]
         cmd += ["--lora", self.convert_lora] if self.convert_lora else []
         cmd += ["--strength-from", self.convert_strength_from] if self.convert_strength_from else []

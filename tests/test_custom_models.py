@@ -148,15 +148,20 @@ MODEL = {"id": "tiny", "name": "Tiny · Q4", "family": "Tiny", "quant": "Q4", "n
 @pytest.fixture
 def custom(home, monkeypatch):
     """The fake engine, reading repositories: me/tiny runs, me/sizes has branches, everything else is refused."""
-    toml, helper = home / "engines/fake/engine.toml", home / "engines/fake/helpers/engine.sh"
+    toml, helper = home / "engines/fake/engine.toml", home / "engines/fake/helpers/engine.py"
     toml.write_text(toml.read_text() + '\n[setup]\nmodels = "manifests"\nrepos = true\nsearch = ["exl3", ""]\nprepare = true\n')
     says = {"me/tiny main": {"models": [MODEL]}, "me/sizes main": {"branches": [{"name": "4bpw", "size_gib": 8.0}]},
             "me/sizes 4bpw": {"models": [MODEL]}}
-    cases = "".join(f"'{k}') echo '{json.dumps(v)}' ;; " for k, v in says.items())
+    mark = "# more commands of single tests go here\n"
     text = helper.read_text()
-    assert "  *) exit 1 ;;" in text
-    helper.write_text(text.replace("  *) exit 1 ;;", f"  repo) case \"$2 $3\" in {cases} *) echo '{{\"error\": \"wrong format\"}}' ;; esac ;;\n"
-                                   "  prepare) [[ ! -f \"$MODEL/refuse\" ]] || exit 1; touch \"$MODEL/prepared\" ;;\n  *) exit 1 ;;"))
+    assert mark in text
+    helper.write_text(text.replace(mark, f"""elif cmd == "repo":
+    print({ {k: json.dumps(v) for k, v in says.items()} !r}.get(" ".join(args), '{{"error": "wrong format"}}'))
+elif cmd == "prepare":
+    if (Path(E["MODEL"]) / "refuse").exists():
+        sys.exit(1)
+    (Path(E["MODEL"]) / "prepared").touch()
+"""))
     from localai_cli import modelsetup
     from localai_cli.config import Context
     monkeypatch.setattr(modelsetup, "check_sources", lambda c, picks=None, eng=None: (c, modelsetup.SourceCheck()))

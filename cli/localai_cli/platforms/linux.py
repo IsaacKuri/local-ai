@@ -6,12 +6,15 @@ import fcntl
 import os
 import re
 import resource
+import shlex
 import shutil
 import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+from .base import output
 
 PR_SET_PDEATHSIG = 1
 # Engines open many GPU handles. Under WSL, xe-serve's first big Level Zero
@@ -35,20 +38,27 @@ def _tie_to_parent() -> None:  # runs in the child between fork and exec
         pass
 
 
-def output(*cmd: str) -> str:
-    """What a command prints, or "" when it can't run."""
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=20).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return ""
-
-
 class Linux:
     id = "linux"                     # as in `platforms` of deps.toml and [[patch]]
     label = "native Linux"
     windows_driver = False           # the graphics driver, and what it measures, belong to Windows
     windows_tools = False            # powershell.exe can be called
+    windows_network = False          # other devices reach this PC through Windows (lanwin.py)
+    installer = "./install.sh"
+    exe = ""                         # what program files end with
+    venv_bin = "bin"                 # the folder with the programs of a Python environment
+    opencl = "libOpenCL.so.1"
+    reuse_address = True             # a port that was just closed can be used again at once
+    service = "systemctl --user {} ik-local-ai"
+    port_users = "another ik-local-ai-cli, e.g. the background service: systemctl --user stop ik-local-ai"
+    editor_waits = True              # the editor's command ends when the file is closed
     exit_signals = (signal.SIGHUP, signal.SIGTERM)       # besides Ctrl+C
+
+    def prepare(self) -> None:
+        """Called first by every program of ours."""
+
+    def install_cmd(self, repo: Path, *args: str) -> list[str]:
+        return [str(repo / "install.sh"), *args]
 
     # ------------------------------------------------------------ processes --
     def spawn(self, group: bool = False, tied: bool = False) -> dict:
@@ -59,6 +69,13 @@ class Linux:
     def end_group(self, pid: int, kill: bool = False) -> None:
         """Stop a child started with group=True and everything it started. OSError when it is gone already."""
         os.killpg(pid, signal.SIGKILL if kill else signal.SIGTERM)
+
+    def end(self, pid: int, kill: bool = False) -> None:
+        """Stop one process, if it is still there."""
+        try:
+            os.kill(pid, signal.SIGKILL if kill else signal.SIGTERM)
+        except OSError:
+            pass
 
     def become(self, argv: list[str]) -> None:
         """Replace this process by the command: it keeps the pid, so signals reach it."""
@@ -107,6 +124,12 @@ class Linux:
             return None
 
     # ---------------------------------------------------------------- files --
+    def folders(self) -> tuple[Path, Path, Path]:
+        """Where programs keep (settings, data, caches) of this user."""
+        home = Path.home()
+        return (Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config"), Path(os.environ.get("XDG_DATA_HOME") or home / ".local/share"),
+                Path(os.environ.get("XDG_CACHE_HOME") or home / ".cache"))
+
     def lock(self, fh, shared: bool = False, wait: bool = False) -> None:
         """Lock an open file against other processes; closing it, or the end of the process, frees it.
         BlockingIOError when another one has it, unless `wait`."""
@@ -115,6 +138,25 @@ class Linux:
     def unlock(self, fh) -> None:
         fcntl.flock(fh, fcntl.LOCK_UN)
 
+    def replace(self, new: Path, old: Path) -> None:
+        """Put a finished file in the place of another one, at once."""
+        os.replace(new, old)
+
+    def read_text(self, path: Path) -> str:
+        """The text of a file that others may replace at any time."""
+        return path.read_text()
+
+    def is_link(self, path: Path) -> bool:
+        return path.is_symlink()
+
+    def remove(self, path: Path) -> None:
+        """Delete a file, a folder with all in it, or a link (never what it points to)."""
+        shutil.rmtree(path) if path.is_dir() and not self.is_link(path) else path.unlink()
+
+    def append_to(self, path: Path):
+        """A log file, opened for adding to its end."""
+        return open(path, "a", encoding="utf-8", errors="replace")
+
     def point(self, link: Path, target: Path) -> None:
         """Make `link` lead to the folder. Atomic: there is a valid link at every moment."""
         tmp = link.with_name(f".{link.name}.new")
@@ -122,7 +164,26 @@ class Linux:
         tmp.symlink_to(target)
         tmp.replace(link)
 
+    def dir_size(self, path: Path) -> int:
+        """Bytes in a folder or a file, links followed. ValueError or OSError when it can't be read."""
+        return int((subprocess.run(["du", "-sbL", str(path)], capture_output=True, text=True, timeout=120).stdout.split() or [""])[0])
+
+    def open_direct(self, path: Path) -> tuple[int, bool]:
+        """(file, whether it is read without the system's cache)"""
+        try:
+            return os.open(path, os.O_RDONLY | os.O_DIRECT), True
+        except OSError:                              # a file system without direct reads
+            fd = os.open(path, os.O_RDONLY)
+            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+            return fd, False
+
+    def read_at(self, fd: int, buf, offset: int) -> int:
+        return os.preadv(fd, [buf], offset)
+
     # -------------------------------------------------------------- machine --
+    def libc(self):
+        return ctypes.CDLL(None)
+
     def mem_gib(self) -> tuple[float, float]:
         """(available, total) host RAM."""
         v = {"MemAvailable": 0.0, "MemTotal": 0.0}
@@ -153,6 +214,10 @@ class Linux:
         return f"kernel {output('uname', '-r')}"
 
     # -------------------------------------------------------------- desktop --
+    def editor(self) -> list[str]:
+        """The command that edits a text file."""
+        return shlex.split(os.environ.get("VISUAL") or os.environ.get("EDITOR") or ("nano" if shutil.which("nano") else "vi"))
+
     _openers = (["xdg-open"],)
     _clipboards = ((["wl-copy"], "utf-8"), (["xclip", "-selection", "clipboard"], "utf-8"))
 

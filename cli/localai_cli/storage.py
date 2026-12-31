@@ -14,6 +14,7 @@ from . import diskspace
 from .diskspace import free_bytes
 from . import models as mdl
 from .config import Context, Engine, ModelManifest
+from .platforms import HOST
 human = mdl.fmt_size   # re-exported for the UI
 
 
@@ -51,9 +52,8 @@ def dir_size(p: Path) -> int | None:
     if not p.exists():
         return None
     try:
-        out = subprocess.run(["du", "-sbL", str(p)], capture_output=True, text=True, timeout=120).stdout
-        return int(out.split()[0])
-    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        return HOST.dir_size(p)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
 
 
@@ -180,13 +180,11 @@ def delete_other(ctx: Context, path: Path, source: str = "ui") -> None:
 
 def _delete_other(ctx: Context, path: Path) -> None:
     md = ctx.cfg.models_dir.resolve()
-    rp = path.resolve() if not path.is_symlink() else path.parent.resolve() / path.name
+    rp = path.resolve() if not HOST.is_link(path) else path.parent.resolve() / path.name
     if md not in rp.parents:
         raise PermissionError(f"refusing to delete outside the models folder: {rp}")
-    if path.is_symlink() or path.is_file():
-        path.unlink()
-    elif path.is_dir():
-        shutil.rmtree(path)
+    if os.path.lexists(path):
+        HOST.remove(path)
     parent = path.parent                       # tidy folders this left empty, up to the models folder
     while parent.resolve() != md and parent.is_dir() and not any(parent.iterdir()):
         parent.rmdir()

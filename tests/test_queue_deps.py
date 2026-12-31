@@ -7,7 +7,7 @@ import time
 import tomllib
 
 import pytest
-from conftest import REPO
+from conftest import REPO, linux_only
 
 from localai_cli.config import DepSpec, Gpu
 from localai_cli.jobs import JobRunner
@@ -118,6 +118,7 @@ def test_nothing_of_nvidia_is_installed_in_wsl(engine):
         assert found and set(found.values()) == {wanted}, (plat, found)
 
 
+@linux_only
 def test_the_helper_refuses_the_cuda_package_in_wsl(tmp_path):
     """Also when it is run by hand. The fake grep makes any machine look like WSL; the fake sudo installs nothing."""
     for name, body in (("grep", "exit 0"), ("sudo", 'echo "$@" >> "$ASKED"'), ("apt-get", 'echo "$@" >> "$ASKED"')):
@@ -130,6 +131,7 @@ def test_the_helper_refuses_the_cuda_package_in_wsl(tmp_path):
     assert not (tmp_path / "asked").exists()
 
 
+@linux_only
 def test_a_missing_nvidia_driver_is_said(tmp_path):
     (tmp_path / "nvidia-smi").write_text("#!/bin/sh\nexit 9\n")
     (tmp_path / "nvidia-smi").chmod(0o755)

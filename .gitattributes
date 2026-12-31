@@ -1,0 +1,3 @@
+# a clone on Windows gets the same files; its own scripts need its own line ends
+* text=auto eol=lf
+*.cmd text eol=crlf

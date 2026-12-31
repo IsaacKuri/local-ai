@@ -333,169 +333,217 @@ def _profile(a) -> int:
          "restart an open UI to see it there.")
 
 
-def _run(a) -> int:
-    if a.group == "settings" and a.cmd in ("headroom", "reply-checks", "safeguards"):
-        return _safeguards(a)
-    if a.group == "profile":
-        return _profile(a)
-    if a.group == "settings" and a.cmd == "disk":
-        d = diskspace.wsl_disk()
-        if not d:
-            return cliutil.out(a, {"wsl": False}, "Not WSL (or its disk file can't be read from here): nothing to shrink.")
-        return cliutil.out(a, {"wsl": True, "distro": d.distro, "file": str(d.file), "file_bytes": d.file_bytes, "used_bytes": d.used_bytes,
-                 "reclaimable_bytes": d.slack, "excessive": d.excessive, "drive_free_bytes": d.drive_free,
-                 "warnings": diskspace.WARNINGS, "commands": d.commands.splitlines()},
-             diskspace.shrink_help(d) if d.slack >= diskspace.SLACK_LOW_GIB * diskspace.GIB else d.summary + ". Nothing to do.")
-    if a.group == "settings":
-        if a.cmd == "export":
-            path, n = backup.export(a.path, source="cli")
-            return cliutil.out(a, {"path": str(path), "files": n}, f"Saved {n} files to {path}")
-        res = backup.import_(a.path, paths=a.paths, source="cli")
-        return cliutil.out(a, {"restored": res.restored, "skipped": res.skipped, "merged_presets": res.merged_presets,
-                 "backup": str(res.backup), "from": res.info},
-             f"Restored {len(res.restored)} files from {a.path} (made {res.info.get('created')} on "
-             f"{res.info.get('machine')}).\nPrevious settings saved to {res.backup}\n"
-             + "".join(f"  skipped {s}\n" for s in res.skipped)
-             + (f"  merged older presets: {', '.join(res.merged_presets)}\n" if res.merged_presets else ""))
-    if a.cmd == "guide":
-        return cliutil.out(a, {"guide": GUIDE}, GUIDE)
-    ctx = Context()
-    if a.cmd == "engines":
-        rows = [{"id": e.id, "name": e.name, "mode": e.setup_models, "repos": e.takes_repos, "support": e.support_for(ctx.gpu).status,
-                 "models": len(e.models), "params": [p.id for p in e.setup_params]} for e in ctx.engines.values()
-                if not e.scaffold]
-        return cliutil.out(a, {"gpu": ctx.gpu.label if ctx.gpu else None, "engines": rows},
-             f"GPU: {ctx.gpu.label if ctx.gpu else 'none'}\n" +
-             "\n".join(f"  {r['id']:<10} {r['mode']:<10} {'repos: yes' if r['repos'] else 'repos: no':<11} {r['support']:<13} {r['models']} models   "
-                       f"settings: {', '.join(r['params'])}" for r in rows))
-    if a.cmd == "search":
-        hits = hf.search(a.query, a.limit, cliutil.engine(ctx, a.engine).setup_search if a.engine else None)
-        return cliutil.out(a, [asdict(h) for h in hits], "\n".join(f"{h.id:<60} {h.kind:<16} {h.downloads:>10,} downloads  {h.likes:>5} likes  {h.updated}"
-                                                     for h in hits) or "nothing found")
-    if a.cmd == "files":
-        eng = cliutil.engine(ctx, a.engine or next(e.id for e in ctx.engines.values() if e.setup_models == "gguf"))
-        repo = hf.repo_id(a.repo) or a.repo
-        cands = ms.repo_candidates(ctx, eng, repo, a.revision)
-        base = hf.gguf_repo(repo, a.revision).base_model
-        return cliutil.out(a, {"repo": repo, "license": cands[0].license, "base_model": base,
-                 "quants": [_cand_dict(ctx, eng, c) for c in cands]},
-             f"{repo}  (license {cands[0].license or '?'}, base {base or '?'})\n" +
-             "\n".join(f"{repo}:{c.quant}\n" + _cand_text(ctx, eng, c) + "".join(f"\n    note: {n}" for n in c.notes if eng.setup_repos)
-                       for c in cands))
-    eng = cliutil.engine(ctx, a.engine)
-    if a.cmd == "list":
-        cs = ms.candidates(ctx, eng)
-        return cliutil.out(a, {"engine": eng.id, "mode": eng.setup_models, "models": [_cand_dict(ctx, eng, c) for c in cs]},
-             f"{eng.name} ({eng.setup_models})" + (f": search Hugging Face with `model search --engine {eng.id}`" if eng.takes_repos else "")
-             + "\n" + "\n".join(_cand_text(ctx, eng, c) for c in cs))
-    if a.cmd == "check":
-        cs = [c for c in ms.candidates(ctx, eng) if not a.model or c.id == a.model]
-        if a.model and not cs:
-            raise SystemExit(f"{eng.name}: no model '{a.model}'")
-        rows = []
-        for c in cs:
-            if c.manifest and c.manifest.method == "helper":
-                rows.append({"id": c.id, "ok": None, "note": "downloaded by the engine helper (not checked here)"})
-                continue
-            c2, chk = ms.check_sources(c, eng=eng)
-            if a.fix and chk.ok and c2.repaired and c.manifest and c.manifest.origin == "user":
-                ms.add(ctx, eng, c2, source="cli")
-                chk.fixes = [f"{x} (written to {c.manifest.file})" for x in chk.fixes]
-            srcs_, _, g_, h_, _ = ms.resolve(c)
-            if srcs_ and all(s.size_gib for s in srcs_):      # what the listing says it downloads
-                g_, h_ = sum(s.size_gib for s in srcs_), 0
-            rows.append({"id": c.id, "ok": chk.ok, "remote_gib": round(chk.remote_gib, 2), "expected_gib": round(g_ + h_, 2),
-                         "problems": chk.problems, "fixes": chk.fixes, "warnings": chk.warnings})
-        cliutil.out(a, {"engine": eng.id, "models": rows}, "\n".join(
-            f"{'?' if r['ok'] is None else '✔' if r['ok'] else '✖'} {r['id']:<34} " + (r.get("note") or
-            f"{r['remote_gib']:.1f} GiB on Hugging Face (listed ~{r['expected_gib']:.1f})" + "".join(f"\n    fix: {x}" for x in r["fixes"])
-            + "".join(f"\n    problem: {x}" for x in r["problems"])
-            + "".join(f"\n    warning: {x}" for x in r.get("warnings", []))) for r in rows))
-        return 0 if all(r["ok"] is not False for r in rows) else 1
-    if a.cmd == "catalog":
-        if eng.setup_models != "catalog":
-            raise SystemExit(f"{eng.name} has no catalog (mode {eng.setup_models})")
-        if a.refresh:
-            err = cat.refresh(ctx, eng, log=lambda s: None)
-            if err:
-                raise SystemExit(err)
-        c = cat.load(eng)
-        return cliutil.out(a, asdict(c) if c else {}, (f"{len(c.models)} models from {eng.name} {c.engine_version} "
-                                         f"({'installed build' if c.live else 'shipped list'}, {c.generated}, "
-                                         f"made on {c.generated_on}): " + ", ".join(m["id"] for m in c.models))
-             if c else "no catalog")
-    if a.cmd == "add":
-        c = _find(ctx, eng, a.model, a.revision)
-        picks = cliutil.kv(a.option)
-        for g, v in picks.items():
-            grp = next((x for x in c.options if x.id == g), None)
-            if not grp or v not in [ch.id for ch in grp.choices]:
-                raise SystemExit(f"option {g}={v}: options are " + "; ".join(
-                    f"{x.id}={'|'.join(ch.id for ch in x.choices)}" for x in c.options))
-        c, chk = ms.check_sources(c, picks, eng=eng)
-        for f in chk.fixes:
-            print(f"note: {f}", file=sys.stderr)
-        for w in chk.warnings:
-            print(f"warning: may not run here: {w}", file=sys.stderr)
-        if not chk.ok:
-            raise SystemExit("not added: " + "; ".join(chk.problems))
-        m = ms.add(ctx, eng, c, picks, source="cli")
-        eng = ctx.engines[eng.id]
-        r = ms.evaluate(ctx, eng, c, picks)
-        cliutil.out(a, {"model": m.id, "manifest": str(m.file), "origin": m.origin, **_fit_row(r, ms.base_gib(c, picks))},
-             f"Added {m.id} ({m.file})\n  {_fit_text(r, ms.base_gib(c, picks))}\n"
-             f"Next: ik-local-ai-cli model download {eng.id} {m.id}")
-        if a.download:
-            return _download(ctx, eng, eng.models[m.id], a.json, a.delete_originals)
-        return 0
-    m = eng.models.get(a.model)
-    if not m and a.cmd == "remove":               # already gone: clear the presets left behind
-        gone = ms.remove_presets(eng.id, a.model)
-        if not gone:
-            raise SystemExit(f"{eng.name}: no model '{a.model}' added and no presets of yours use it")
-        return cliutil.out(a, {"removed": a.model, "presets": gone}, f"Removed your presets for {a.model}: {', '.join(gone)}")
-    if not m:
-        raise SystemExit(f"{eng.name}: no model '{a.model}' added (see: ik-local-ai-cli model list {eng.id})")
-    if a.cmd == "download":
-        return _download(ctx, eng, m, a.json, a.delete_originals)
-    if a.cmd == "originals":
-        left = sum(p.stat().st_size for p in mdl.source_files(ctx, m))
-        freed = mdl.delete_sources(ctx, eng, m, source="cli") if a.delete and left else 0
-        return cliutil.out(a, {"model": m.id, "originals_bytes": left - freed, "freed_bytes": freed},
-             f"Deleted {mdl.fmt_size(freed)}" if freed else f"{mdl.fmt_size(left)} can be deleted (--delete)" if left else
-             f"{m.id} keeps no originals it could do without")
-    if a.cmd == "remove":
-        gone = ms.remove(ctx, eng, m, source="cli", files=a.files)
-        return cliutil.out(a, {"removed": m.id, "presets": gone, "files_deleted": a.files},
-             f"Removed {m.id}" + (f" and its presets ({', '.join(gone)})" if gone else "")
-             + ("; its files are deleted" if a.files else f"; its files stay in {ctx.cfg.models_dir} (--files deletes them)"))
-    vals, why = _values(ctx, eng, m, cliutil.kv(getattr(a, "set", None)))
+def _disk(a) -> int:
+    d = diskspace.wsl_disk()
+    if not d:
+        return cliutil.out(a, {"wsl": False}, "Not WSL (or its disk file can't be read from here): nothing to shrink.")
+    return cliutil.out(a, {"wsl": True, "distro": d.distro, "file": str(d.file), "file_bytes": d.file_bytes, "used_bytes": d.used_bytes,
+             "reclaimable_bytes": d.slack, "excessive": d.excessive, "drive_free_bytes": d.drive_free,
+             "warnings": diskspace.WARNINGS, "commands": d.commands.splitlines()},
+         diskspace.shrink_help(d) if d.slack >= diskspace.SLACK_LOW_GIB * diskspace.GIB else d.summary + ". Nothing to do.")
+
+
+def _export(a) -> int:
+    path, n = backup.export(a.path, source="cli")
+    return cliutil.out(a, {"path": str(path), "files": n}, f"Saved {n} files to {path}")
+
+
+def _import(a) -> int:
+    res = backup.import_(a.path, paths=a.paths, source="cli")
+    return cliutil.out(a, {"restored": res.restored, "skipped": res.skipped, "merged_presets": res.merged_presets,
+             "backup": str(res.backup), "from": res.info},
+         f"Restored {len(res.restored)} files from {a.path} (made {res.info.get('created')} on "
+         f"{res.info.get('machine')}).\nPrevious settings saved to {res.backup}\n"
+         + "".join(f"  skipped {s}\n" for s in res.skipped)
+         + (f"  merged older presets: {', '.join(res.merged_presets)}\n" if res.merged_presets else ""))
+
+
+def _guide(ctx: Context, a) -> int:
+    return cliutil.out(a, {"guide": GUIDE}, GUIDE)
+
+
+def _engines(ctx: Context, a) -> int:
+    rows = [{"id": e.id, "name": e.name, "mode": e.setup_models, "repos": e.takes_repos, "support": e.support_for(ctx.gpu).status,
+             "models": len(e.models), "params": [p.id for p in e.setup_params]} for e in ctx.engines.values()
+            if not e.scaffold]
+    return cliutil.out(a, {"gpu": ctx.gpu.label if ctx.gpu else None, "engines": rows},
+         f"GPU: {ctx.gpu.label if ctx.gpu else 'none'}\n" +
+         "\n".join(f"  {r['id']:<10} {r['mode']:<10} {'repos: yes' if r['repos'] else 'repos: no':<11} {r['support']:<13} {r['models']} models   "
+                   f"settings: {', '.join(r['params'])}" for r in rows))
+
+
+def _search(ctx: Context, a) -> int:
+    hits = hf.search(a.query, a.limit, cliutil.engine(ctx, a.engine).setup_search if a.engine else None)
+    return cliutil.out(a, [asdict(h) for h in hits], "\n".join(f"{h.id:<60} {h.kind:<16} {h.downloads:>10,} downloads  {h.likes:>5} likes  {h.updated}"
+                                                 for h in hits) or "nothing found")
+
+
+def _files(ctx: Context, a) -> int:
+    eng = cliutil.engine(ctx, a.engine or next(e.id for e in ctx.engines.values() if e.setup_models == "gguf"))
+    repo = hf.repo_id(a.repo) or a.repo
+    cands = ms.repo_candidates(ctx, eng, repo, a.revision)
+    base = hf.gguf_repo(repo, a.revision).base_model
+    return cliutil.out(a, {"repo": repo, "license": cands[0].license, "base_model": base,
+             "quants": [_cand_dict(ctx, eng, c) for c in cands]},
+         f"{repo}  (license {cands[0].license or '?'}, base {base or '?'})\n" +
+         "\n".join(f"{repo}:{c.quant}\n" + _cand_text(ctx, eng, c) + "".join(f"\n    note: {n}" for n in c.notes if eng.setup_repos)
+                   for c in cands))
+
+
+def _list(ctx: Context, eng: Engine, a) -> int:
+    cs = ms.candidates(ctx, eng)
+    return cliutil.out(a, {"engine": eng.id, "mode": eng.setup_models, "models": [_cand_dict(ctx, eng, c) for c in cs]},
+         f"{eng.name} ({eng.setup_models})" + (f": search Hugging Face with `model search --engine {eng.id}`" if eng.takes_repos else "")
+         + "\n" + "\n".join(_cand_text(ctx, eng, c) for c in cs))
+
+
+def _check(ctx: Context, eng: Engine, a) -> int:
+    cs = [c for c in ms.candidates(ctx, eng) if not a.model or c.id == a.model]
+    if a.model and not cs:
+        raise SystemExit(f"{eng.name}: no model '{a.model}'")
+    rows = []
+    for c in cs:
+        if c.manifest and c.manifest.method == "helper":
+            rows.append({"id": c.id, "ok": None, "note": "downloaded by the engine helper (not checked here)"})
+            continue
+        c2, chk = ms.check_sources(c, eng=eng)
+        if a.fix and chk.ok and c2.repaired and c.manifest and c.manifest.origin == "user":
+            ms.add(ctx, eng, c2, source="cli")
+            chk.fixes = [f"{x} (written to {c.manifest.file})" for x in chk.fixes]
+        srcs_, _, g_, h_, _ = ms.resolve(c)
+        if srcs_ and all(s.size_gib for s in srcs_):      # what the listing says it downloads
+            g_, h_ = sum(s.size_gib for s in srcs_), 0
+        rows.append({"id": c.id, "ok": chk.ok, "remote_gib": round(chk.remote_gib, 2), "expected_gib": round(g_ + h_, 2),
+                     "problems": chk.problems, "fixes": chk.fixes, "warnings": chk.warnings})
+    cliutil.out(a, {"engine": eng.id, "models": rows}, "\n".join(
+        f"{'?' if r['ok'] is None else '✔' if r['ok'] else '✖'} {r['id']:<34} " + (r.get("note") or
+        f"{r['remote_gib']:.1f} GiB on Hugging Face (listed ~{r['expected_gib']:.1f})" + "".join(f"\n    fix: {x}" for x in r["fixes"])
+        + "".join(f"\n    problem: {x}" for x in r["problems"])
+        + "".join(f"\n    warning: {x}" for x in r.get("warnings", []))) for r in rows))
+    return 0 if all(r["ok"] is not False for r in rows) else 1
+
+
+def _catalog(ctx: Context, eng: Engine, a) -> int:
+    if eng.setup_models != "catalog":
+        raise SystemExit(f"{eng.name} has no catalog (mode {eng.setup_models})")
+    if a.refresh:
+        err = cat.refresh(ctx, eng, log=lambda s: None)
+        if err:
+            raise SystemExit(err)
+    c = cat.load(eng)
+    return cliutil.out(a, asdict(c) if c else {}, (f"{len(c.models)} models from {eng.name} {c.engine_version} "
+                                     f"({'installed build' if c.live else 'shipped list'}, {c.generated}, "
+                                     f"made on {c.generated_on}): " + ", ".join(m["id"] for m in c.models))
+         if c else "no catalog")
+
+
+def _add(ctx: Context, eng: Engine, a) -> int:
+    c = _find(ctx, eng, a.model, a.revision)
+    picks = cliutil.kv(a.option)
+    for g, v in picks.items():
+        grp = next((x for x in c.options if x.id == g), None)
+        if not grp or v not in [ch.id for ch in grp.choices]:
+            raise SystemExit(f"option {g}={v}: options are " + "; ".join(
+                f"{x.id}={'|'.join(ch.id for ch in x.choices)}" for x in c.options))
+    c, chk = ms.check_sources(c, picks, eng=eng)
+    for f in chk.fixes:
+        print(f"note: {f}", file=sys.stderr)
+    for w in chk.warnings:
+        print(f"warning: may not run here: {w}", file=sys.stderr)
+    if not chk.ok:
+        raise SystemExit("not added: " + "; ".join(chk.problems))
+    m = ms.add(ctx, eng, c, picks, source="cli")
+    eng = ctx.engines[eng.id]
+    r = ms.evaluate(ctx, eng, c, picks)
+    cliutil.out(a, {"model": m.id, "manifest": str(m.file), "origin": m.origin, **_fit_row(r, ms.base_gib(c, picks))},
+         f"Added {m.id} ({m.file})\n  {_fit_text(r, ms.base_gib(c, picks))}\n"
+         f"Next: ik-local-ai-cli model download {eng.id} {m.id}")
+    if a.download:
+        return _download(ctx, eng, eng.models[m.id], a.json, a.delete_originals)
+    return 0
+
+
+def _remove_presets(eng: Engine, a) -> int:
+    """The model is already gone: clear the presets left behind."""
+    gone = ms.remove_presets(eng.id, a.model)
+    if not gone:
+        raise SystemExit(f"{eng.name}: no model '{a.model}' added and no presets of yours use it")
+    return cliutil.out(a, {"removed": a.model, "presets": gone}, f"Removed your presets for {a.model}: {', '.join(gone)}")
+
+
+def _download_cmd(ctx: Context, eng: Engine, m, a) -> int:
+    return _download(ctx, eng, m, a.json, a.delete_originals)
+
+
+def _originals(ctx: Context, eng: Engine, m, a) -> int:
+    left = sum(p.stat().st_size for p in mdl.source_files(ctx, m))
+    freed = mdl.delete_sources(ctx, eng, m, source="cli") if a.delete and left else 0
+    return cliutil.out(a, {"model": m.id, "originals_bytes": left - freed, "freed_bytes": freed},
+         f"Deleted {mdl.fmt_size(freed)}" if freed else f"{mdl.fmt_size(left)} can be deleted (--delete)" if left else
+         f"{m.id} keeps no originals it could do without")
+
+
+def _remove(ctx: Context, eng: Engine, m, a) -> int:
+    gone = ms.remove(ctx, eng, m, source="cli", files=a.files)
+    return cliutil.out(a, {"removed": m.id, "presets": gone, "files_deleted": a.files},
+         f"Removed {m.id}" + (f" and its presets ({', '.join(gone)})" if gone else "")
+         + ("; its files are deleted" if a.files else f"; its files stay in {ctx.cfg.models_dir} (--files deletes them)"))
+
+
+def _params(ctx: Context, eng: Engine, m, a) -> int:
+    vals, why = _values(ctx, eng, m, cliutil.kv(a.set))
     f = ms.estimate(ctx, eng, m, vals)
     ps = ms.params(eng, m, ctx.cfg.models_dir)
-    if a.cmd == "params":
-        return cliutil.out(a, {"model": m.id, "card": ms.card_id(ctx, eng), "suggested_name": ms.suggest_name(ctx, eng, m, vals),
-                 "params": [{**asdict(p), "value": vals.get(p.env, "")} for p in ps],
-                 "estimate": {"vram_gib": round(f.vram_gib, 2), "plan_gib": round(f.plan_gib, 2),
-                              "host_gib": round(f.host_gib, 2), "fits": f.comfortable, "context": f.context,
-                              "slots": f.slots}, "why": why,
-                 "downloaded": mdl.status(m, ctx.cfg.models_dir).present},
-             f"{m.name} on {ctx.gpu.label if ctx.gpu else 'no GPU'} ({eng.name})\n" +
-             "\n".join(f"  {p.id:<10} {p.env:<15} = {vals.get(p.env, '') or '(engine default)':<10}  {p.label}"
-                       + (f"  [{'|'.join(c or 'default' for c in p.choices)}]" if p.choices else "")
-                       + (f"  [{p.min}..{p.max}]" if p.max else "") for p in ps) +
-             f"\n  memory: ~{f.vram_gib:.1f} GiB VRAM of {f.plan_gib:.1f} planned"
-             + (f", {f.host_gib:.1f} GiB host RAM" if f.host_gib else "")
-             + (" ✔" if f.comfortable else " ⚠ over the plan" if f.comfortable is False else "")
-             + "".join(f"\n  · {w}" for w in why))
-    if a.cmd == "preset":
-        if f.comfortable is False and not any(k in ("offload", "CPU_MOE") for k in cliutil.kv(a.set)):
-            print(f"warning: ~{f.vram_gib:.1f} GiB is over the {f.plan_gib:.1f} GiB plan for this GPU", file=sys.stderr)
-        pid, path = ms.save_preset(ctx, eng, m, vals, a.name or ms.suggest_name(ctx, eng, m, vals), a.id, source="cli")
-        found = ctx.find_preset(pid)
-        name = found[2].name if found else pid
-        key = found[2].model_key if found else ""
-        return cliutil.out(a, {"preset": pid, "title": name, "provider_model": key, "file": str(path), "env": vals,
-                 "downloaded": mdl.status(m, ctx.cfg.models_dir).present},
-             f"Saved preset {pid}: {name}\n  file: {path}\n  provider model id: {key}\n"
-             f"Run: ik-local-ai-cli --headless --preset {pid}")
-    return 2
+    return cliutil.out(a, {"model": m.id, "card": ms.card_id(ctx, eng), "suggested_name": ms.suggest_name(ctx, eng, m, vals),
+             "params": [{**asdict(p), "value": vals.get(p.env, "")} for p in ps],
+             "estimate": {"vram_gib": round(f.vram_gib, 2), "plan_gib": round(f.plan_gib, 2),
+                          "host_gib": round(f.host_gib, 2), "fits": f.comfortable, "context": f.context,
+                          "slots": f.slots}, "why": why,
+             "downloaded": mdl.status(m, ctx.cfg.models_dir).present},
+         f"{m.name} on {ctx.gpu.label if ctx.gpu else 'no GPU'} ({eng.name})\n" +
+         "\n".join(f"  {p.id:<10} {p.env:<15} = {vals.get(p.env, '') or '(engine default)':<10}  {p.label}"
+                   + (f"  [{'|'.join(c or 'default' for c in p.choices)}]" if p.choices else "")
+                   + (f"  [{p.min}..{p.max}]" if p.max else "") for p in ps) +
+         f"\n  memory: ~{f.vram_gib:.1f} GiB VRAM of {f.plan_gib:.1f} planned"
+         + (f", {f.host_gib:.1f} GiB host RAM" if f.host_gib else "")
+         + (" ✔" if f.comfortable else " ⚠ over the plan" if f.comfortable is False else "")
+         + "".join(f"\n  · {w}" for w in why))
+
+
+def _preset(ctx: Context, eng: Engine, m, a) -> int:
+    vals, _ = _values(ctx, eng, m, cliutil.kv(a.set))
+    f = ms.estimate(ctx, eng, m, vals)
+    if f.comfortable is False and not any(k in ("offload", "CPU_MOE") for k in cliutil.kv(a.set)):
+        print(f"warning: ~{f.vram_gib:.1f} GiB is over the {f.plan_gib:.1f} GiB plan for this GPU", file=sys.stderr)
+    pid, path = ms.save_preset(ctx, eng, m, vals, a.name or ms.suggest_name(ctx, eng, m, vals), a.id, source="cli")
+    found = ctx.find_preset(pid)
+    name = found[2].name if found else pid
+    key = found[2].model_key if found else ""
+    return cliutil.out(a, {"preset": pid, "title": name, "provider_model": key, "file": str(path), "env": vals,
+             "downloaded": mdl.status(m, ctx.cfg.models_dir).present},
+         f"Saved preset {pid}: {name}\n  file: {path}\n  provider model id: {key}\n"
+         f"Run: ik-local-ai-cli --headless --preset {pid}")
+
+
+SETTINGS = {"safeguards": _safeguards, "headroom": _safeguards, "reply-checks": _safeguards, "disk": _disk, "export": _export, "import": _import}
+FOR_ALL = {"guide": _guide, "engines": _engines, "search": _search, "files": _files}
+FOR_ENGINE = {"list": _list, "check": _check, "catalog": _catalog, "add": _add}
+FOR_MODEL = {"download": _download_cmd, "originals": _originals, "remove": _remove, "params": _params, "preset": _preset}
+
+
+def _run(a) -> int:
+    if a.group == "profile":
+        return _profile(a)
+    if a.group == "settings":
+        return SETTINGS[a.cmd](a)
+    ctx = Context()
+    if a.cmd in FOR_ALL:
+        return FOR_ALL[a.cmd](ctx, a)
+    eng = cliutil.engine(ctx, a.engine)
+    if a.cmd in FOR_ENGINE:
+        return FOR_ENGINE[a.cmd](ctx, eng, a)
+    if m := eng.models.get(a.model):
+        return FOR_MODEL[a.cmd](ctx, eng, m, a)
+    if a.cmd == "remove":
+        return _remove_presets(eng, a)
+    raise SystemExit(f"{eng.name}: no model '{a.model}' added (see: ik-local-ai-cli model list {eng.id})")

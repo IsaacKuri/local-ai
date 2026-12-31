@@ -17,6 +17,7 @@ import time
 from dataclasses import asdict, dataclass
 
 from .config import CONFIG_DIR
+from .platforms import HOST
 
 KEYS_FILE = CONFIG_DIR / "provider-keys.json"
 PREFIX = "ik-"
@@ -49,6 +50,7 @@ class KeyStore:
         self.keys: list[ApiKey] = []
         self._mtime = 0.0
         self._dirty_at = 0.0
+        self.unreadable = False
         self.failures = 0            # rejected requests since start (shown in the UI)
         self.last_failure = ""
         self.load()
@@ -57,12 +59,13 @@ class KeyStore:
     def load(self) -> None:
         try:
             st = KEYS_FILE.stat()
-            data = json.loads(KEYS_FILE.read_text())
+            data = json.loads(HOST.read_text(KEYS_FILE))
             self.keys = [ApiKey(**{k: v for k, v in x.items() if k in ApiKey.__dataclass_fields__})
                          for x in data.get("keys", [])]
-            self._mtime = st.st_mtime
-        except (OSError, ValueError, TypeError):
-            self.keys = []
+            self._mtime, self.unreadable = st.st_mtime, False
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            self.keys, self._mtime = [], 0.0
+            self.unreadable = not isinstance(exc, FileNotFoundError)
 
     def _maybe_reload(self) -> None:
         try:
@@ -72,6 +75,12 @@ class KeyStore:
             if self.keys:
                 self.keys = []
 
+    def _reload_to_change(self) -> None:
+        """Before the file is written anew: what couldn't be read would be lost."""
+        self._maybe_reload()
+        if self.unreadable:
+            raise ValueError(f"{KEYS_FILE} can't be read, so nothing was changed. Repair it, or delete it to start without keys")
+
     def save(self) -> None:
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         tmp = KEYS_FILE.with_suffix(".tmp")
@@ -79,7 +88,7 @@ class KeyStore:
         with os.fdopen(fd, "w") as fh:
             json.dump({"keys": [asdict(k) for k in self.keys]}, fh, indent=1)
         os.chmod(tmp, 0o600)
-        tmp.replace(KEYS_FILE)
+        HOST.replace(tmp, KEYS_FILE)
         self._mtime = KEYS_FILE.stat().st_mtime
         self._dirty_at = 0.0
 
@@ -88,7 +97,7 @@ class KeyStore:
         """New key; returns it and the secret (shown once). `value`: the user's own (>= MIN_CUSTOM chars)."""
         name = name.strip() or "key"
         with _lock:
-            self._maybe_reload()
+            self._reload_to_change()
             if any(k.name == name for k in self.keys):
                 raise ValueError(f"a key named '{name}' exists; revoke it first or pick another name")
             if value and len(value) < MIN_CUSTOM:
@@ -106,7 +115,7 @@ class KeyStore:
 
     def revoke(self, name_or_id: str) -> ApiKey:
         with _lock:
-            self._maybe_reload()
+            self._reload_to_change()
             k = next((x for x in self.keys if name_or_id in (x.name, x.id)), None)
             if not k:
                 raise ValueError(f"no key '{name_or_id}'")
@@ -146,6 +155,8 @@ class KeyStore:
             mine = {k.id: k for k in self.keys}
             try:
                 self.load()
+                if self.unreadable:
+                    return
                 for k in self.keys:
                     if k.id in mine:
                         k.uses = max(k.uses, mine[k.id].uses)

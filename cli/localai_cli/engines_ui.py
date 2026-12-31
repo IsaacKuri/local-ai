@@ -21,7 +21,7 @@ from . import builds, patches
 from . import safeguards as sg
 from .background import background
 from .updates import EngineState
-from .config import EXPERIMENTAL, SUPPORTED, DepCheck, Engine, PatchSpec
+from .config import EXPERIMENTAL, GPUS_FILE, SUPPORTED, DepCheck, Engine, PatchSpec, tilde
 from .platforms import HOST
 from .idle import fmt_minutes
 from .storage import human
@@ -179,7 +179,7 @@ class EnginesMixin:
 
         def picked(r: str | None) -> None:
             if r == "detect":
-                self.run_in_terminal("Detect GPUs", [[str(self.repo_root / "install.sh"), "gpus"]], after=self.reload_context)
+                self.run_in_terminal("Detect GPUs", [HOST.install_cmd(self.repo_root, "gpus")], after=self.reload_context)
             elif r and not (self.ctx.gpu and r == f"g:{self.ctx.gpu.id}"):
                 if self.manager.state.phase in ("starting", "ready", "unloaded"):
                     self.notify("Stop the model before switching GPU", severity="warning")
@@ -193,7 +193,7 @@ class EnginesMixin:
                     self.notify(f"Built for another GPU, install again: {', '.join(install)}", severity="warning", timeout=15)
                 self.reload_context()
         self.push_screen(PickScreen("GPU", items, lambda r: Text(
-            "Runs ./install.sh gpus in this terminal." if r == "detect" else "Models run on this GPU, with the profiles made for it."),
+            f"Runs {HOST.installer} gpus in this terminal." if r == "detect" else "Models run on this GPU, with the profiles made for it."),
             start=f"g:{self.ctx.gpu.id}" if self.ctx.gpu else None), picked)
 
     def engine_detail(self, oid: str | None) -> Text:
@@ -224,7 +224,7 @@ class EnginesMixin:
                      style="dim")
             return t
         if oid == "eng-act:gpus":
-            t.append("Registered GPUs (~/.config/ik-local-ai/gpus.toml)\n", style="bold")
+            t.append(f"Registered GPUs ({tilde(GPUS_FILE)})\n", style="bold")
             for g in self.ctx.gpus:
                 mark = "●" if self.ctx.gpu and g.id == self.ctx.gpu.id else "○"
                 t.append(f"  {mark} {g.id}  {g.name}  {g.vendor}/{g.arch}  {g.pci}  {g.vram_gib:.0f} GiB\n")
@@ -671,7 +671,7 @@ class EnginesMixin:
             return
         log = eng.log_dir / "install.log"
         if log.exists():
-            log.rename(log.with_suffix(".log.1"))
+            log.replace(log.with_suffix(".log.1"))
         res = self.jobs.start(eng.id, f"build {ref}", log, lambda job: builds.install(self.ctx, eng, ref, job))
         self._started(res, f"Building {eng.name} {ref} — follow it in Logs (l) → {eng.name} install")
 

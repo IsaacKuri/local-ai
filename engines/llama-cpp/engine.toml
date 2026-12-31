@@ -9,6 +9,7 @@ helper      = "helpers/engine.py"
 deps_helper = "helpers/deps.sh"
 health      = "/health"
 default_port = 8080
+platforms   = ["linux", "wsl", "windows"]
 priority    = 5
 default_src = "{data}/engines/llama-cpp/src"
 cpu_offload = "CPU_MOE"     # env var: MoE layers whose experts stay in host RAM (models that don't fit the GPU)

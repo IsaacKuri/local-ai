@@ -33,7 +33,7 @@ def gateway_port(lan_port: int) -> int:
 
 @dataclass
 class WinStatus:
-    available: bool = False           # running under WSL with powershell.exe reachable
+    available: bool = False           # Windows answered
     forward: bool = False             # portproxy 0.0.0.0:<lan> -> 127.0.0.1:<lan+1>
     firewall: bool = False            # inbound rule for <lan>, enabled
     allow: str = ""                   # the rule's remote addresses
@@ -64,7 +64,7 @@ def _ps(script: str, timeout: float = 30) -> subprocess.CompletedProcess:
 
 def status(lan_port: int) -> WinStatus:
     st = WinStatus()
-    if HOST.id != "wsl":
+    if not HOST.windows_network:
         st.error = "not running under WSL: LAN access through Windows is not available"
         return st
     script = f"""
@@ -115,7 +115,7 @@ def apply(router, settings) -> str | None:
     if not lan:
         router.close_lan()
         return None
-    if HOST.id != "wsl":
+    if not HOST.windows_network:
         router.close_lan()
         return "LAN access goes through Windows and needs WSL; on native Linux it is not available yet"
     return router.open_lan(gateway_port(settings.lan_port))

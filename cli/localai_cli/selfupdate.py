@@ -20,11 +20,13 @@ from dataclasses import dataclass
 
 from . import activity
 from .config import CLI_DIR, DATA_DIR, REPO_ROOT, write_atomic
+from .platforms import HOST
 
 CHANNELS = ("stable", "rc", "beta")          # each channel also offers the more stable ones
 STAGE_RANK = {"beta": 0, "rc": 1, "stable": 2}
 VERSION_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-(beta|rc)\.(\d+))?$")
 HEADING_RE = re.compile(r"^## \[(?P<v>[^\]]+)\](?:\s*-\s*(?P<date>\S+))?", re.M)
+NO_GIT = "git is not installed; versions of this app come through it"
 STATE_FILE = DATA_DIR / "cli-state.json"
 INIT_FILE = CLI_DIR / "localai_cli" / "__init__.py"
 
@@ -70,7 +72,11 @@ class Release:
 
 
 def _git(*args: str, timeout: float = 30) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(REPO_ROOT), *args], capture_output=True, text=True, timeout=timeout)
+    cmd = ["git", "-C", str(REPO_ROOT), *args]
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError:
+        return subprocess.CompletedProcess(cmd, 127, "", NO_GIT)
 
 
 def code_version() -> str:
@@ -82,7 +88,7 @@ def code_version() -> str:
 # ------------------------------------------------------------------ state --
 def load_state() -> dict:
     try:
-        return json.loads(STATE_FILE.read_text())
+        return json.loads(HOST.read_text(STATE_FILE))
     except (OSError, ValueError):
         return {}
 
@@ -163,7 +169,10 @@ def notes(current: str, target: Version) -> tuple[str, str]:
 # -------------------------------------------------------------- switching --
 def can_switch(force: bool = False) -> str | None:
     """Why this clone can't be switched, or None."""
-    if _git("rev-parse", "--git-dir").returncode:
+    r = _git("rev-parse", "--git-dir")
+    if r.returncode == 127:
+        return NO_GIT
+    if r.returncode:
         return f"{REPO_ROOT} is not a git clone: reinstall from a clone to get updates"
     branch = _git("symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip()
     if branch and not force:
@@ -176,14 +185,14 @@ def can_switch(force: bool = False) -> str | None:
 
 
 def _pip_install(log) -> bool:
-    py = CLI_DIR / ".venv" / "bin" / "python"
+    py = CLI_DIR / ".venv" / HOST.venv_bin / f"python{HOST.exe}"
     if not py.exists():
-        log(f"{py} missing: run ./install.sh")
+        log(f"{py} missing: run {HOST.installer}")
         return False
     lock = CLI_DIR / "requirements.lock"
     what = ["--require-hashes", "--only-binary", ":all:", "-r", str(lock)] if lock.exists() \
         else ["-r", str(CLI_DIR / "requirements.txt")]          # a rollback to a version without lock file
-    return subprocess.run([str(py), "-m", "pip", "install", "--quiet", *what]).returncode == 0
+    return subprocess.run([str(py), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", *what]).returncode == 0
 
 
 def _requirements(ref: str) -> list[str]:
@@ -192,7 +201,7 @@ def _requirements(ref: str) -> list[str]:
 
 
 def _imports_ok() -> bool:
-    py = CLI_DIR / ".venv" / "bin" / "python"
+    py = CLI_DIR / ".venv" / HOST.venv_bin / f"python{HOST.exe}"
     r = subprocess.run([str(py if py.exists() else sys.executable), "-c", "import localai_cli.app, localai_cli.headless"],
                        cwd=str(CLI_DIR), capture_output=True, text=True)
     return r.returncode == 0
@@ -305,6 +314,6 @@ def run_cli(action: str, version: str | None, chan: str | None, yes: bool, force
     if err := switch(target, force=force):
         print(f"error: {err}", file=sys.stderr)
         return 1
-    print(f"Now on ik-local-ai-cli {target}. Restart the UI or the service to use it "
-          f"(systemctl --user restart ik-local-ai, if installed). Roll back with --rollback.")
+    print(f"Now on ik-local-ai-cli {target}. Restart the UI or the service to use it"
+          + (f" ({HOST.service.format('restart')}, if installed)" if HOST.service else "") + ". Roll back with --rollback.")
     return 0

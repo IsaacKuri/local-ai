@@ -79,7 +79,7 @@ class NetworkMixin:
         if w is None:
             wl = Text("  ◫ Windows forwarding  checking…", style="dim")
         elif not w.available:
-            wl = Text("  ◫ Windows forwarding  not available (WSL only)", style="dim")
+            wl = Text("  ◫ Windows forwarding  not available (Windows and WSL2 only)", style="dim")
         else:
             wl = Text.assemble("  ◫ Windows forwarding  ", ("ready", "green") if w.ready else ("not set up", "yellow"))
         opts.append(Option(wl, id="net:win"))
@@ -215,7 +215,7 @@ class NetworkMixin:
             self.net_apply()
             self.notify("LAN access is off: the provider is reachable from this computer only.")
             return
-        if HOST.id != "wsl":
+        if not HOST.windows_network:
             self.notify("LAN access goes through Windows and needs WSL; not available on native Linux yet.",
                         severity="warning")
             return
@@ -242,7 +242,7 @@ class NetworkMixin:
             f"  • forward port {self.settings.lan_port} on all of Windows' network addresses to the\n"
             f"    provider's LAN gateway (127.0.0.1:{lanwin.gateway_port(self.settings.lan_port)}), and\n",
             f"  • allow port {self.settings.lan_port} in the firewall for {self._allow_label()}, on Private networks.\n\n",
-            ("Nothing else changes; the provider keeps listening on 127.0.0.1 inside WSL. Later you turn\n"
+            ("Nothing else changes; the provider keeps listening on 127.0.0.1. Later you turn\n"
              "LAN access on and off here without a prompt. Remove it with Windows forwarding → Remove.", "dim"))
 
         def go(r) -> None:
@@ -297,7 +297,7 @@ class NetworkMixin:
                     self._on_ui(self._net_after_setup, err, st, lambda: self.notify("Windows forwarding removed."))
                 spawn(self, run)
         state = ("ready: the LAN port is forwarded and allowed in the firewall" if w and w.ready else
-                 "not set up" if w and w.available else "unknown (not checked yet, or not WSL)")
+                 "not set up" if w and w.available else "unknown (not checked yet, or not available here)")
         self.push_screen(ConfirmScreen("Windows forwarding", Text(f"Windows forwarding is {state}."),
                                        items + [("cancel", "Cancel", "")]), done)
 
@@ -353,7 +353,11 @@ class NetworkMixin:
         def go(r) -> None:
             if r != "revoke":
                 return
-            security.store().revoke(kid)
+            try:
+                security.store().revoke(kid)
+            except (ValueError, OSError) as exc:            # e.g. revoked on the command line meanwhile
+                self.notify(str(exc), severity="error")
+                return
             if last:
                 self.settings.lan_enabled = False
                 self.settings.require_key_local = False

@@ -14,7 +14,7 @@ from . import membench, memmap, official, power
 from . import models as mdl
 from . import recommend as rec
 from .background import background
-from .config import CLI_DIR, DATA_DIR, Preset
+from .config import CLI_DIR, DATA_DIR, Preset, tilde
 from .platforms import HOST
 from .screens import ConfirmScreen, PickScreen
 from .views import MenuPane
@@ -313,7 +313,7 @@ class BenchMixin:
                  "  • Memory map: which layers and parts of a model are in VRAM, host RAM or only on disk\n\n")
         t.append("The server is bound to this UI: it stops when the UI quits, from the page's Close button, "
                  "from Close here, or after 30 min without page activity while no run is active. "
-                 "It listens on 127.0.0.1 only. Results are saved in ~/.local/share/ik-local-ai/bench/.\n",
+                 f"It listens on 127.0.0.1 only. Results are saved in {tilde(DATA_DIR / 'bench')}.\n",
                  style="dim")
         r = self.bench.runner.run if self.bench else None
         if r:

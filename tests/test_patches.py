@@ -7,7 +7,7 @@ import sys
 import time
 
 import pytest
-from conftest import REPO
+from conftest import REPO, linux_only
 
 from localai_cli import builds, patches, updates
 from localai_cli.config import PatchSpec
@@ -125,6 +125,7 @@ def test_storage_view(ctx, install):
     asyncio.run(go())
 
 
+@linux_only
 def test_apply_exact_moved_and_conflicting(tmp_path):
     """helper.py: a patch still applies when lines around it changed; one that conflicts is an error."""
     src, sh = tmp_path / "src", ["bash", "-ec"]

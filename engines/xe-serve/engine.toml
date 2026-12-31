@@ -10,6 +10,7 @@ helper      = "helpers/engine.py"     # install <ref> | version | info | serve |
 deps_helper = "helpers/deps.sh"       # check|install|remove <dep-id>, ids from deps.toml
 health      = "/health"
 default_port = 18742
+platforms   = ["linux", "wsl", "windows"]
 priority    = 10                      # higher = preferred when several engines fit the GPU
 default_src = "{data}/engines/xe-serve/src"   # where install clones + builds ({data} = ~/.local/share/ik-local-ai)
 

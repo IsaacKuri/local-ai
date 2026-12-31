@@ -26,7 +26,7 @@ body:
     id: system
     attributes:
       label: System
-      description: WSL2 or native Linux, processor, RAM
+      description: WSL2, native Linux or Windows, processor, RAM
     validations:
       required: true
   - type: input

@@ -33,3 +33,28 @@ jobs:
           pip install -q --require-hashes --only-binary :all: -r tests/requirements.lock
       - name: Tests
         run: PYTHON="$(command -v python)" ./tests/run.sh -rs
+
+  windows:                             # experimental platform: docs/WINDOWS.md
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - name: Python packages
+        run: |
+          pip install -q --require-hashes --only-binary :all: -r tests/requirements.lock
+      - name: Tests
+        run: python -m pytest -q -p no:cacheprovider tests --ignore tests/gpu -rs
+      - name: Installer
+        shell: powershell
+        run: |
+          .\install.ps1 -ModelsDir "$env:RUNNER_TEMP\models" -Yes
+          .\install.ps1 status
+          .\cli\ik-local-ai-cli.cmd --version
+          .\cli\ik-local-ai-cli.cmd --list no-such-list 2>$null
+          if ($LASTEXITCODE -ne 2) { throw "the launcher lost the exit code: $LASTEXITCODE" }
+          .\install.ps1 uninstall -Purge -Yes

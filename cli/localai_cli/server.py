@@ -34,8 +34,8 @@ from .platforms import HOST
 def is_engine(pid: int, eng: Engine, paths: dict[str, str]) -> bool:
     """The process runs from the engine's folders, or is ik-local-ai-cli serving it. Any program may use the port."""
     dirs = {str(eng.dir), str(DATA_DIR / "engines" / eng.id), *(paths.get(k, "") for k in ("ENGINE_DIR", "BIN"))} - {""}
-    dirs |= {os.path.realpath(d) for d in dirs}
-    return any("localai_cli" in a or any(a == d or a.startswith(d + "/") for d in dirs) for a in HOST.command(pid))
+    dirs = {os.path.normcase(x) for d in dirs for x in (d, os.path.realpath(d))}
+    return any("localai_cli" in a or any(a == d or a.startswith(d + os.sep) for d in dirs) for a in map(os.path.normcase, HOST.command(pid)))
 
 
 def http_ok(url: str, timeout: float = 2.0) -> bool:

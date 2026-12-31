@@ -1,6 +1,6 @@
 """Configuration: user config, the GPU registry and the engine modules.
 
-Layout (see engines/README.md):
+Layout (see engines/README.md; on Windows the first two are in %APPDATA%\\ik-local-ai):
   ~/.config/ik-local-ai/config.toml     models_dir, per-engine source dirs (install.sh)
   ~/.config/ik-local-ai/gpus.toml       which GPU is which + the selected one (install.sh)
   engines/<id>/engine.toml              metadata, GitHub source, GPU support matrix
@@ -34,11 +34,9 @@ REPO_ROOT = CLI_DIR.parent
 ENGINES_DIR = Path(os.environ.get("IK_ENGINES_DIR") or REPO_ROOT / "engines")   # the variable is for tests
 CARDS_DIR = REPO_ROOT / "gpu-db" / "cards"
 GPU_DB_DIR = REPO_ROOT / "gpu-db"
-CONFIG_DIR = Path(os.environ.get("IK_CONFIG_DIR") or
-                  Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "ik-local-ai")
-DATA_DIR = Path(os.environ.get("IK_DATA_DIR") or
-                Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ik-local-ai")
-CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "ik-local-ai"
+CONFIG_DIR, DATA_DIR, CACHE_DIR = (d / "ik-local-ai" for d in HOST.folders())
+CONFIG_DIR = Path(os.environ.get("IK_CONFIG_DIR") or CONFIG_DIR)
+DATA_DIR = Path(os.environ.get("IK_DATA_DIR") or DATA_DIR)
 CONFIG_FILE = CONFIG_DIR / "config.toml"
 GPUS_FILE = CONFIG_DIR / "gpus.toml"
 USER_MODELS_DIR = CONFIG_DIR / "models"        # <engine>/<id>.toml: models added with the guided setup
@@ -49,7 +47,7 @@ SUPPORTED, EXPERIMENTAL, UNSUPPORTED = "supported", "experimental", "unsupported
 
 
 def _read_toml(p: Path) -> dict:
-    return tomllib.loads(p.read_text()) if p.is_file() else {}
+    return tomllib.loads(HOST.read_text(p)) if p.is_file() else {}
 
 
 _AS = {"str": lambda v: str(v).strip(), "int": lambda v: int(v or 0), "float": lambda v: float(v or 0), "bool": bool,
@@ -118,13 +116,18 @@ def load_gpus() -> tuple[list[Gpu], str]:
     return gpus, data.get("selected", gpus[0].id if gpus else "")
 
 
+def tilde(path: Path | str) -> str:
+    """A path for people: ~ instead of the home folder."""
+    return str(path).replace(str(Path.home()), "~", 1)
+
+
 def write_atomic(path: Path, text: str) -> None:
     """Write a whole file so that a crash or a full disk leaves the old one, never half of the new one."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")     # its own: others may write too
     try:
         tmp.write_text(text)
-        tmp.replace(path)
+        HOST.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -133,7 +136,7 @@ mem_gib = HOST.mem_gib
 
 
 def save_selected_gpu(gpu_id: str) -> None:
-    text = GPUS_FILE.read_text()
+    text = HOST.read_text(GPUS_FILE)
     text, n = re.subn(r'(?m)^selected\s*=.*$', f'selected = "{gpu_id}"', text, count=1)
     if not n:
         text = f'selected = "{gpu_id}"\n' + text
@@ -497,6 +500,7 @@ class Engine:
     broken_errors: list[str] = field(default_factory=list)      # error texts of an engine whose model is damaged
     live_efforts: str = ""                # dotted key of the effort list in that JSON
     live_default: str = ""                # dotted key of the default effort (when it is "off", "on" picks a level)
+    platforms: list[str] = field(default_factory=lambda: ["linux", "wsl"])   # where its helper works
     support: list[Support] = field(default_factory=list)
     deps: list[DepSpec] = field(default_factory=list)
     models: dict[str, ModelManifest] = field(default_factory=dict)
@@ -553,7 +557,13 @@ class Engine:
         return self.dir / "logs"
 
     # ---- GPU fit
+    @property
+    def runs_here(self) -> bool:
+        return HOST.id in self.platforms
+
     def support_for(self, gpu: Gpu | None) -> Support:
+        if not self.runs_here:
+            return Support("*", ["*"], UNSUPPORTED, f"{self.name} doesn't run on {HOST.label} here; use WSL2 or Linux.")
         for s in self.support:
             if s.matches(gpu):
                 return s
@@ -586,7 +596,7 @@ class Engine:
     def run(self, args: list[str], env: dict[str, str], timeout: float | None = 30,
             helper: Path | None = None) -> subprocess.CompletedProcess:
         return subprocess.run(helper_argv([str(helper or self.helper), *args]), env=env, cwd=self.dir,
-                              capture_output=True, text=True, timeout=timeout)
+                              capture_output=True, text=True, errors="replace", timeout=timeout)
 
 
 def helper_argv(args: list[str]) -> list[str]:
@@ -800,7 +810,7 @@ class Context:
         self.gpu: Gpu | None = next((g for g in self.gpus if g.id == sel), self.gpus[0] if self.gpus else None)
         self.engines = load_engines(self.warnings)
         if not self.gpus:
-            self.warnings.append("No GPU registered: run ./install.sh gpus")
+            self.warnings.append(f"No GPU registered: run {HOST.installer} gpus")
 
     def select_gpu(self, gpu_id: str) -> None:
         save_selected_gpu(gpu_id)
@@ -829,7 +839,7 @@ class Context:
         """Presets for the selected GPU across every non-scaffold engine."""
         out = []
         for eng in self.engines.values():
-            if eng.scaffold:
+            if eng.scaffold or not eng.runs_here:
                 continue
             prof = eng.profile_for(self.gpu)
             if prof:

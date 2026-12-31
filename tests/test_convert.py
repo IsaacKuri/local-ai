@@ -21,13 +21,21 @@ ORIGINAL = b"x" * (1 << 20)
 @pytest.fixture
 def made(home, monkeypatch):
     """(ctx, engine, model, download()) with a fake engine whose `prepare` makes models/made from models/orig."""
-    toml, helper = home / "engines/fake/engine.toml", home / "engines/fake/helpers/engine.sh"
+    toml, helper = home / "engines/fake/engine.toml", home / "engines/fake/helpers/engine.py"
     toml.write_text(toml.read_text() + '\n[setup]\nmodels = "manifests"\nrepos = true\nprepare = true\n')
     text = helper.read_text()
-    helper.write_text(text.replace("  *) exit 1 ;;", f"""  repo) echo '{json.dumps({"models": [MODEL]})}' ;;
-  prepare) [[ -f "$FROM/w" ]] || exit 1; echo "status layer 1 of 2"; echo "progress 0.5 left 60"; echo "layer 0 fine"
-    mkdir -p "$MODEL"; [[ ! -f "$FROM/refuse" ]] || exit 1; echo weights > "$MODEL/w.bin" ;;
-  *) exit 1 ;;"""))
+    helper.write_text(text.replace("# more commands of single tests go here\n", f"""elif cmd == "repo":
+    print({json.dumps({"models": [MODEL]})!r})
+elif cmd == "prepare":
+    made, orig = Path(E["MODEL"]), Path(E["FROM"])
+    if not (orig / "w").is_file():
+        sys.exit(1)
+    print("status layer 1 of 2", "progress 0.5 left 60", "layer 0 fine", sep="\\n")
+    made.mkdir(parents=True, exist_ok=True)
+    if (orig / "refuse").is_file():
+        sys.exit(1)
+    (made / "w.bin").write_bytes(b"weights\\n")
+"""))
     from localai_cli import models, modelsetup, server
     from localai_cli.config import Context
     from localai_cli.jobs import Job

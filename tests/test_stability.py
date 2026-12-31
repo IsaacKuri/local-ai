@@ -22,7 +22,10 @@ from urllib.parse import unquote
 
 import pytest
 
-from conftest import REPO, call
+from conftest import REPO, call, linux_only
+
+from localai_cli.platforms import HOST
+
 from localai_cli.idle import Settings
 
 
@@ -83,6 +86,7 @@ def test_a_failed_info_is_asked_again(ctx, eng, install, monkeypatch):
     assert mgr.engine_paths(eng)["PORT"] == "28742"
 
 
+@linux_only
 def test_a_full_disk_does_not_stop_the_engine(served, eng):
     eng.log_dir.mkdir(parents=True, exist_ok=True)
     (eng.log_dir / "server.log").unlink(missing_ok=True)
@@ -96,7 +100,7 @@ def test_a_silent_crash_is_not_blamed_on_the_run_before(served):
     until(lambda: served.mgr.state.phase == "crashed")
     assert "device lost" in served.mgr.state.error
     served.chat("hello")
-    os.killpg(served.mgr.proc.pid, signal.SIGKILL)
+    HOST.end_group(served.mgr.proc.pid, kill=True)
     served.wait_phase("crashed")
     assert served.mgr.state.error == ""
 
@@ -164,6 +168,7 @@ def test_the_queue_of_the_main_thread_closes():
         q.call(print)
 
 
+@linux_only
 def test_headless_early_requests_and_nohup(install):
     """A request sent while --preset loads waits for it; nohup's 'ignore SIGHUP' holds; SIGTERM ends it soon."""
     install("v1", test=False)
@@ -322,6 +327,7 @@ def test_repositories_with_the_same_name_stay_apart(ctx, eng):
     assert ms._own_id(eng, "you/x", "fake-model") == "fake-model-hf"          # a curated model
 
 
+@linux_only
 def test_a_linked_model_folder_is_in_use(ctx, home):
     from localai_cli.storage import collect
     real = home / "models/store/real"
@@ -519,6 +525,7 @@ def bash(script, home, **env):
     return r.returncode, r.stdout + r.stderr
 
 
+@linux_only
 def test_every_known_card_registers(home):
     """The installer runs with set -e: a helper that returns 1 ends it without a word."""
     rows = [ln.split("\t")[:2] for ln in (REPO / "gpu-db/known-gpus.tsv").read_text().splitlines() if ln and ln[0] != "#"]
@@ -528,6 +535,7 @@ def test_every_known_card_registers(home):
     assert code == 0 and out.strip().endswith("END"), out
 
 
+@linux_only
 def test_config_toml_keeps_what_is_yours(home):
     f = home / "config/config.toml"
     f.write_text('# mine\nmodels_dir = "/old"\n\n[provider]\nenabled = false\nport = 0   # off\n')
@@ -537,6 +545,7 @@ def test_config_toml_keeps_what_is_yours(home):
     assert f.read_text().startswith('# mine\nmodels_dir = "/new"\n\n[provider]\nenabled = false\nport = 0   # off\n')
 
 
+@linux_only
 def test_a_broken_apt_source_does_not_skip_the_install(home, tmp_path):
     (tmp_path / "sudo").write_text('#!/bin/bash\necho "sudo $*"\n[[ "$*" != *update* && "$*" != *missing* ]]\n')
     (tmp_path / "sudo").chmod(0o755)

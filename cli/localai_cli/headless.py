@@ -12,6 +12,7 @@ Engine output is mirrored to stdout (--quiet to silence it).
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import signal
 import sys
@@ -36,7 +37,8 @@ from .stats import gpu_sampler, scrape
 
 
 def say(msg: str) -> None:
-    print(f"[ik-local-ai {time.strftime('%H:%M:%S')}] {msg}", flush=True)
+    with contextlib.suppress(OSError):          # the terminal is gone: what follows, such as stopping the engine, must still happen
+        print(f"[ik-local-ai {time.strftime('%H:%M:%S')}] {msg}", flush=True)
 
 
 def resolve(ctx: Context, preset_id: str | None, engine_id: str | None, model_id: str | None
@@ -84,35 +86,62 @@ def preflight(ctx: Context, eng: Engine, p: Preset, force: bool) -> str | None:
     return None
 
 
+class LogMirror:
+    """Copies what is added to the engine's log to stdout."""
+
+    def __init__(self) -> None:
+        self.path, self.pos = None, 0
+
+    def follow(self, path) -> None:
+        if path != self.path:
+            self.path, self.pos = path, 0
+        if not path or not path.exists():
+            return
+        size = path.stat().st_size
+        if size < self.pos:
+            self.pos = 0
+        if size > self.pos:
+            with open(path, errors="replace") as fh:
+                fh.seek(self.pos)
+                sys.stdout.write(fh.read())
+                self.pos = fh.tell()
+            sys.stdout.flush()
+
+
+def choose(args, ctx: Context) -> Preset | None:
+    """Select --gpu, and return the preset of --preset or --engine with its --set values. ValueError: what is wrong."""
+    if args.gpu:
+        if not any(g.id == args.gpu for g in ctx.gpus):
+            raise ValueError(f"unknown GPU '{args.gpu}' (registered: {', '.join(g.id for g in ctx.gpus) or 'none'})")
+        ctx.gpu = next(g for g in ctx.gpus if g.id == args.gpu)
+    if not (args.preset or args.engine):
+        if args.set:
+            raise ValueError("--set needs --preset <id> or --engine <id>")
+        return None
+    got = resolve(ctx, args.preset, args.engine, args.model)
+    if isinstance(got, str):
+        raise ValueError(got)
+    eng, preset = got
+    if args.set:
+        try:
+            preset, done = apply_overrides(ctx, eng, preset, cliutil.kv(args.set))
+        except ValueError as exc:
+            raise ValueError(f"--set: {exc}") from None
+        say(f"this run only: {' '.join(f'{k}={v}' for k, v in done.items())}  ->  {preset.name}")
+    if err := preflight(ctx, eng, preset, args.force):
+        raise ValueError(err)
+    return preset
+
+
 def run(args) -> int:
     ctx = Context()
     for w in ctx.warnings:
         say("warning: " + w)
-    if args.gpu:
-        if not any(g.id == args.gpu for g in ctx.gpus):
-            say(f"unknown GPU '{args.gpu}' (registered: {', '.join(g.id for g in ctx.gpus) or 'none'})")
-            return 2
-        ctx.gpu = next(g for g in ctx.gpus if g.id == args.gpu)
-    preset: Preset | None = None
-    if args.set and not (args.preset or args.engine):
-        say("--set needs --preset <id> or --engine <id>")
+    try:
+        preset = choose(args, ctx)
+    except ValueError as exc:
+        say(str(exc))
         return 2
-    if args.preset or args.engine:
-        got = resolve(ctx, args.preset, args.engine, args.model)
-        if isinstance(got, str):
-            say(got)
-            return 2
-        eng, preset = got
-        if args.set:
-            try:
-                preset, done = apply_overrides(ctx, eng, preset, cliutil.kv(args.set))
-            except ValueError as exc:
-                say(f"--set: {exc}")
-                return 2
-            say(f"this run only: {' '.join(f'{k}={v}' for k, v in done.items())}  ->  {preset.name}")
-        if err := preflight(ctx, eng, preset, args.force):
-            say(err)
-            return 2
     settings = Settings.load()
     idle = settings.idle_unload_minutes
     if args.idle is not None:
@@ -168,7 +197,7 @@ def run(args) -> int:
     if port:
         other = HOST.port_pid(port)
         if other:
-            say(f"provider port {port} is used by pid {other}: not serving the provider from this process")
+            say(f"provider port {port} is used by pid {other} ({HOST.port_users}): not serving the provider from this process")
         else:
             def default_id() -> str | None:
                 if mgr.state.preset:
@@ -213,26 +242,15 @@ def run(args) -> int:
             return 1
         say(f"loading… clients use {mgr.state.url}  (engine log: {mgr.state.log_file})")
 
-    log_pos, log_path, last_phase, last_metrics, last_guard = 0, None, "", 0.0, 0.0
+    mirror, last_phase, last_metrics, last_guard = LogMirror(), "", 0.0, 0.0
     rc = 0
     try:
         while not stopping.is_set():
             mainq.run_pending()
             mgr.poll()
             st = mgr.state
-            # mirror the engine log
-            if st.log_file != log_path:
-                log_path, log_pos = st.log_file, 0
-            if not args.quiet and st.log_file and st.log_file.exists():
-                size = st.log_file.stat().st_size
-                if size < log_pos:
-                    log_pos = 0
-                if size > log_pos:
-                    with open(st.log_file, errors="replace") as fh:
-                        fh.seek(log_pos)
-                        sys.stdout.write(fh.read())
-                        log_pos = fh.tell()
-                    sys.stdout.flush()
+            if not args.quiet:
+                mirror.follow(st.log_file)
             if st.phase != last_phase:
                 last_phase = st.phase
                 name = st.preset.id if st.preset else "-"
@@ -302,7 +320,7 @@ def list_items(what: str) -> int:
             mark = "*" if ctx.gpu and g.id == ctx.gpu.id else " "
             print(f"{mark} {g.id:<6} {g.vendor:<7} {g.arch:<9} {g.pci:<10} {g.name}")
         if not ctx.gpus:
-            print("no GPUs registered: run ./install.sh gpus")
+            print(f"no GPUs registered: run {HOST.installer} gpus")
     elif what == "engines":
         for e in ctx.engines.values():
             sup = e.support_for(ctx.gpu)

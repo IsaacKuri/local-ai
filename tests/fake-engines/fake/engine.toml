@@ -1,10 +1,11 @@
 # A scripted engine for the tests: no GPU, no model, installs in a second.
 [engine]
 id = "fake"
-helper = "helpers/engine.sh"
+helper = "helpers/engine.py"
 name = "Fake"
 summary = "scripted engine for tests"
 default_port = 28742
+platforms = ["linux", "wsl", "windows"]
 
 [metrics]
 path = "/metrics"

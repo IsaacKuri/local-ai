@@ -20,7 +20,7 @@ from . import modelsetup as ms
 from . import recommend as rec
 from .background import background
 from .diskspace import free_bytes
-from .config import Engine
+from .config import CONFIG_DIR, Engine, tilde
 from .screens import ConfirmScreen, InputScreen, ParamScreen, PickScreen
 from .views import MenuPane
 
@@ -91,7 +91,7 @@ class SetupMixin:
                      "6. Settings — context, parallel requests, KV cache, MTP, vision… with safe defaults for\n"
                      "   this machine and a live memory estimate.\n"
                      "7. Profile — saved for this card; it shows up in Model profiles and the provider.\n\n")
-            t.append("The models you added are in Models & storage. Everything you add lives in ~/.config/ik-local-ai (kept by updates; Export saves it).\n"
+            t.append(f"The models you added are in Models & storage. Everything you add lives in {tilde(CONFIG_DIR)} (kept by updates; Export saves it).\n"
                      "Agents: `ik-local-ai-cli model guide` runs the same steps from the command line.", style="dim")
             for e in self.ctx.engines.values():
                 if not e.scaffold:

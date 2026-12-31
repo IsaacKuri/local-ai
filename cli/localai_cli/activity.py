@@ -7,12 +7,12 @@ the file rotates at ROTATE_BYTES (one previous file kept as activity.log.1).
 """
 from __future__ import annotations
 
-import os
 import threading
 import time
 from pathlib import Path
 
-from .config import DATA_DIR
+from .config import DATA_DIR, tilde
+from .platforms import HOST
 
 LOG = DATA_DIR / "activity.log"
 ROTATE_BYTES = 2 << 20
@@ -32,12 +32,11 @@ def _size(n: float | None) -> str:
 def record(action: str, what: str, *, engine: str = "", size: float | None = None, path: Path | str | None = None,
            result: str = "ok", detail: str = "", source: str = "ui") -> None:
     """Append one line. Never raises: a full disk must not break a delete or an install."""
-    home = str(Path.home())
     parts = [time.strftime("%Y-%m-%d %H:%M:%S"), f"{source:8}", f"{result:9}", f"{action:10}", f"{engine or '-':10}", what]
     if size:
         parts.append(f"[{_size(size)}]")
     if path:
-        parts.append(str(path).replace(home, "~"))
+        parts.append(tilde(path))
     if detail:
         parts.append(f"— {' '.join(detail.split())[:300]}")
     line = "  ".join(parts) + "\n"
@@ -45,7 +44,7 @@ def record(action: str, what: str, *, engine: str = "", size: float | None = Non
         with _lock:
             LOG.parent.mkdir(parents=True, exist_ok=True)
             if LOG.exists() and LOG.stat().st_size > ROTATE_BYTES:
-                os.replace(LOG, LOG.with_suffix(".log.1"))
+                HOST.replace(LOG, LOG.with_suffix(".log.1"))
             with open(LOG, "a", encoding="utf-8") as fh:
                 fh.write(line)
     except OSError:

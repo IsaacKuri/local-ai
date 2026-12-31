@@ -1,7 +1,8 @@
 # ik-local-ai-cli
 
 The manual of the terminal UI, the command line and the model provider. To install it, see the
-[quick start](../README.md#quick-start).
+[quick start](../README.md#quick-start). Paths such as `~/.config/ik-local-ai` are those of Linux and WSL2; [Windows has its
+own](../docs/WINDOWS.md#where-your-files-are).
 
 **Use it**
 - [Command line](#command-line)
@@ -51,7 +52,7 @@ Without arguments, `ik-local-ai-cli` opens the UI. `--preset ID` opens it with t
 | `--force` | Run an engine that isn't *supported* on the GPU |
 | `--quiet` | Don't repeat the engine's log on the terminal |
 
-Ctrl+C or SIGTERM stops it. It exits with code 2, and says how to fix it, when the engine isn't
+Ctrl+C or SIGTERM stops it, and on Windows also closing the window. It exits with code 2, and says how to fix it, when the engine isn't
 installed or supported, or the model isn't downloaded.
 
 ### Look things up
@@ -301,7 +302,7 @@ ik-local-ai-cli bench publish <id>           # the filled-in form on GitHub; --p
 
 What a computer reports:
 
-| | WSL2 | Native Linux |
+| | WSL2 and Windows | Native Linux |
 |---|---|---|
 | **NVIDIA** | Whole card, from `nvidia-smi` | The same |
 | **Intel** | GPU chip only, from the Windows driver | From the kernel driver, whole card if it has that |
@@ -310,7 +311,7 @@ What a computer reports:
 
 - **GPU chip only** means without the card's memory: Intel's driver returns 0 for the rest on Battlemage cards
   [ref: igcl-card-energy]. These numbers look better than they are, so don't compare them with those of a whole card.
-- Tested on an Arc Pro B60 under WSL2 [ref: m-power-b60-wsl]. The other sources are written after their documentation and tested with
+- Tested on an Arc Pro B60 under WSL2 [ref: m-power-b60-wsl] and on Windows. The other sources are written after their documentation and tested with
   simulated readings only.
 - To read RAPL without root, change the permissions of `/sys/class/powercap/intel-rapl:*/energy_uj` yourself. They are
   closed on purpose: other programs could learn something about your computer from exact power readings.
@@ -515,7 +516,7 @@ Before any model is switched:
 
 ### In the background, without the UI
 
-`./install.sh service install` adds a systemd user
+On Linux and WSL2, `./install.sh service install` adds a systemd user
 service that runs `ik-local-ai-cli --headless`, starting with WSL (`./install.sh service
 remove` to undo). While it runs, the UI shows its servers as *running outside the GUI*
 and doesn't serve the provider itself. Stop the service (`systemctl --user stop
@@ -546,9 +547,9 @@ Both are off by default: the provider answers on `127.0.0.1` without a key.
 - **Not encrypted:** LAN traffic is plain HTTP. Anyone who can listen on the network can read prompts and
   keys, so use it on networks you trust, give every device its own key, and revoke keys you no longer use.
   For untrusted networks put a VPN or an HTTPS tunnel in front.
-- **LAN access** (WSL on Windows): other devices use `http://<windows-ip>:18748/v1` and always
-  need a key. Nothing listens on another address inside WSL: the provider opens a *gateway* on
-  WSL `127.0.0.1:18749`, WSL's localhost forwarding brings it to Windows, and a Windows port
+- **LAN access** (WSL2 and Windows): other devices use `http://<windows-ip>:18748/v1` and always
+  need a key. The app itself listens on no other address: the provider opens a *gateway* on
+  `127.0.0.1:18749`, which WSL's localhost forwarding also brings to Windows, and a Windows port
   proxy exposes it on port 18748 [ref: wsl-networking] [ref: netsh-portproxy]. The Windows part
   is set up **once**: the first time you turn LAN access on, Windows shows an administrator
   (UAC) prompt to add the port proxy and a firewall rule (your subnet, or the addresses you list,
@@ -589,7 +590,7 @@ engine or one model wins over it, value by value.
   itself, and other programs always take a little of it. The profile is then refused until you change one of its
   memory limits, so it can't load, run short and unload in a loop.
 - **What a profile needs** is its measured VRAM, else an estimate, else the model's minimum. VRAM used by other programs
-  is read from the Windows GPU counters on WSL; elsewhere the whole card counts as free and only loads are checked.
+  is read from the Windows GPU counters on WSL2 and Windows; elsewhere the whole card counts as free and only loads are checked.
 - **What engines do with an amount you set:** xe-serve keeps the VRAM free itself (`--vram-reserve-mb`), Strata too on
   NVIDIA and AMD (`vram-reserve-mib`; not tested on hardware). vLLM takes a smaller share of the card. llama.cpp shrinks its prompt cache (8 GiB) to a quarter
   of the RAM limit when RAM is short.
@@ -634,7 +635,7 @@ before you load the model, because later answers are compared with the first one
 - A reply being written while the damage happens ends with an error.
 - Closing a program that used much VRAM also causes a test.
 - On engines with one slot a test costs the prompt cache, so the next long prompt is read again.
-- GPU memory is watched through the Windows counters, so only on WSL2. Elsewhere only garbage text causes a test.
+- GPU memory is watched through the Windows counters, so only on WSL2 and Windows. Elsewhere only garbage text causes a test.
 
 With the self-test off, a reply that looks like garbage is only marked `?` in Live output.
 
@@ -684,7 +685,7 @@ it runs until you pick another one (saved in `~/.local/share/ik-local-ai/cli-sta
   Accept runs the switch in the terminal; restart the UI afterwards.
 - **Headless:** `ik-local-ai-cli --versions`, `--update` (newest in the channel),
   `--update 0.2.0-rc.1`, `--rollback` (the previous version), `--rollback 0.1.0-beta.1`,
-  `--channel stable|rc|beta`. `./install.sh versions|update|rollback` do the same.
+  `--channel stable|rc|beta`. On Linux and WSL2, `./install.sh versions|update|rollback` do the same.
 - **How a switch works:** `git checkout` of the tag `v<version>`, then the Python
   requirements are reinstalled if they changed and the new code must import. If any
   step fails, it goes back to the version you had.
@@ -710,7 +711,7 @@ install or update:
 
 If a step fails or you cancel, the installed version was never touched. The sandbox needs `bubblewrap` and
 memory limits need a systemd user session; without them the build runs unprotected and the log says so
-(`IK_BUILD_SANDBOX=off` turns the sandbox off, `require` refuses to build without it). It protects against a
+(`IK_BUILD_SANDBOX=off` turns the sandbox off, `require` refuses to build without it). Windows itself has neither. It protects against a
 bad build, not against a malicious engine: the result runs as your user. Strata is prebuilt and installs in
 place.
 
@@ -718,8 +719,8 @@ place.
 
 A server started from the UI (or `--headless`) is **bound** to it:
 - It runs in its own process group, so Stop and Quit terminate the whole process tree.
-- `PR_SET_PDEATHSIG` makes the kernel stop it if the UI dies in any way, including
-  a crash, `kill -9`, or the terminal being closed.
+- The system stops it if the UI dies in any way, including a crash, `kill -9`, or the terminal being
+  closed (`PR_SET_PDEATHSIG` on Linux, a job object on Windows).
 
 A server started outside (an engine helper's `start` in tmux) is detected by its
 port and shown as *running (outside GUI)*. Stop works on it too, but quitting

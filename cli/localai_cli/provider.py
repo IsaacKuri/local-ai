@@ -32,6 +32,7 @@ from .health import DAMAGED, Watch
 from .httpio import (MAX_REQUEST_HEAD, BadRequest, LoopServer, Request, fetch, linger, local_host, read_body, read_head,
                      response, stream_head)
 from .idle import Settings
+from .platforms import HOST
 from .stats import parse_prometheus
 
 RECOVER_GRACE_S = 10
@@ -77,7 +78,8 @@ class ProviderRouter(LoopServer):
         self.recoveries = 0
         self.inflight = 0              # requests being answered by the loaded model
         self.waiting = 0               # requests waiting for a load / switch
-        self.swapping = False
+        self._swapping = False
+        self._work: asyncio.Future | None = None        # the load, switch or unload that runs in a thread (_blocking)
         self.requests = 0
         self.switches = 0
         self.last_error = ""
@@ -98,6 +100,10 @@ class ProviderRouter(LoopServer):
         self._lan_pending = 0
 
     @property
+    def swapping(self) -> bool:
+        return self._swapping or (self._work is not None and not self._work.done())
+
+    @property
     def url(self) -> str:
         return f"http://{self.host}:{self.port}/v1"
 
@@ -115,7 +121,7 @@ class ProviderRouter(LoopServer):
 
         async def _open():
             return await asyncio.start_server(lambda r, w: self._handle(r, w, lan=True), "127.0.0.1", port,
-                                              reuse_address=True, limit=MAX_REQUEST_HEAD)
+                                              reuse_address=HOST.reuse_address, limit=MAX_REQUEST_HEAD)
         try:
             self._lan_server = asyncio.run_coroutine_threadsafe(_open(), self._loop).result(10)
         except OSError as exc:
@@ -282,17 +288,18 @@ class ProviderRouter(LoopServer):
         if not self._unload:
             return "unloading is not available here"
         async with self._lock:
+            await self._settled()
             cur, phase, _, _ = self.current()
             if phase != "ready" or (e is not None and cur != e.preset.id):
                 return None
             t0 = time.time()
-            self.swapping = True
+            self._swapping = True
             try:
                 while self.inflight > 0 and time.time() - t0 < DRAIN_TIMEOUT:
                     await asyncio.sleep(0.2)
-                return await asyncio.get_running_loop().run_in_executor(None, self._unload)
+                return await self._blocking(self._unload)
             finally:
-                self.swapping = False
+                self._swapping = False
 
     def unload_soon(self, e: ModelEntry) -> None:
         """The same without making the caller wait."""
@@ -324,15 +331,15 @@ class ProviderRouter(LoopServer):
 
     async def _recover(self, reason: str, run: float) -> None:
         async with self._lock:                 # new requests wait here and then load a fresh engine
-            self.swapping = True
+            self._swapping = True
             try:
                 t0 = time.time()
                 while self.inflight > 0 and time.time() - t0 < RECOVER_GRACE_S:
                     await asyncio.sleep(0.1)
-                if await asyncio.get_running_loop().run_in_executor(None, self.recover, reason, run):
+                if await self._blocking(self.recover, reason, run):
                     self.recoveries += 1
             finally:
-                self.swapping = False
+                self._swapping = False
 
     async def _fetch_live_caps(self, e: ModelEntry) -> None:
         try:
@@ -359,9 +366,22 @@ class ProviderRouter(LoopServer):
                 "last_model": self.last_model, "last_error": self.last_error, "recoveries": self.recoveries,
                 "apis": {"openai": "/v1", "ollama": "/api", "lmstudio": "/api/v1 (and /api/v0)"}}
 
+    async def _settled(self) -> None:
+        """Wait for the work of a request whose client has left."""
+        if self._work and not self._work.done():
+            await asyncio.wait({self._work})
+
+    async def _blocking(self, fn, *args):
+        """Run a load, switch or unload in a thread; the caller holds self._lock. When its client leaves, the work goes on
+        and `swapping` stays on: nobody may use the engine it is about to stop, and nobody spends another thread on
+        waiting for it."""
+        await self._settled()
+        self._work = work = asyncio.get_running_loop().run_in_executor(None, fn, *args)
+        await asyncio.wait({work})
+        return work.result()
+
     async def _acquire(self, pid: str) -> str | None:
         """Wait until `pid` is the loaded, ready model; count the request as in flight."""
-        loop = asyncio.get_running_loop()
         stops = self.stops()                  # as the request arrives: a Stop ends the wait of everyone in the queue
         self.waiting += 1
         try:
@@ -371,23 +391,24 @@ class ProviderRouter(LoopServer):
                     self.inflight += 1
                     return None
                 async with self._lock:           # one load/switch at a time, FIFO
+                    await self._settled()
                     cur, phase, _, _ = self.current()
                     if cur == pid and phase == "ready":
                         continue
-                    self.swapping = True
+                    self._swapping = True
                     try:
                         t0 = time.time()
                         while self.inflight > 0:   # let running requests on the old model finish
                             if time.time() - t0 > DRAIN_TIMEOUT:
                                 return f"timed out waiting for running requests on '{cur}' to finish"
                             await asyncio.sleep(0.2)
-                        err = await loop.run_in_executor(None, self.ensure, pid, stops)
+                        err = await self._blocking(self.ensure, pid, stops)
                         if cur and cur != pid and not err:
                             self.switches += 1
                             self.live_efforts.pop(cur, None)
                             self.live_default.pop(cur, None)
                     finally:
-                        self.swapping = False
+                        self._swapping = False
                     if err:
                         return err
         finally:

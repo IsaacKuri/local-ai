@@ -43,12 +43,11 @@ def test_noise_on_the_other_dialects(served, path, body):
 
 def test_stop_when_the_engine_has_just_ended(served):
     """It used to raise ProcessLookupError and leave the port taken."""
-    import os
-    import signal
+    from localai_cli.platforms import HOST
     served.chat("hello")
     served.stop_ev.set()                               # nobody polls: the manager doesn't know yet
     served.thread.join()
-    os.killpg(pid(served), signal.SIGKILL)
+    HOST.end_group(pid(served), kill=True)
     served.mgr.proc.wait()
     assert served.mgr.stop() and served.mgr.proxy is None
 

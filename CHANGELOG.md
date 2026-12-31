@@ -17,6 +17,11 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 
 ## [Unreleased]
 
+### Highlights
+- **Windows without WSL2 (experimental).** `install.ps1` sets up the app on Windows itself, with xe-serve (v0.20.1 or newer) and
+  llama.cpp ready-made. Strata and vLLM still need WSL2 or Linux. Tested on one PC with an Intel Arc Pro B60; NVIDIA and AMD cards
+  haven't been tried. See `docs/WINDOWS.md`.
+
 ### Breaking
 - **llama.cpp on AMD cards under native Linux is now compiled on your PC**, because llama.cpp stopped publishing a
   ready-made AMD version for Linux. Before you update llama.cpp, install its dependency *AMD ROCm* under Engine settings →
@@ -32,6 +37,16 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 ### Fixed
 - Installing llama.cpp's prebuilt version with its helper and no version number works again. llama.cpp's "latest" release is now a
   `v1.2.0` without Linux programs, so the helper takes the newest `b…` build that has the files for your card.
+- Uninstalling an engine works when the app is in a folder outside your home folder. It stopped at the logs.
+- `--versions` and `--update` say so when git isn't installed, instead of showing a Python error.
+- **API keys no longer get lost** when their file can't be read at the moment they are used. The app then wrote an empty list back.
+- A request whose client gives up while a model loads no longer blocks others. Many of them stopped the provider from answering at
+  all, and a switch to another model could cut off a reply that had just begun.
+- Repositories on Hugging Face with more than 1000 files are listed and downloaded completely.
+- *Quit* closes the app even when an engine doesn't end, and stopping a job ends its command after 15 seconds at the latest.
+- The headless mode stops its engine properly when its terminal is gone.
+- The GPU graphs come back after the driver was updated or restarted.
+- A `settings.json` with a typing mistake is kept as `settings.json.damaged` instead of being overwritten.
 
 ## [0.1.0-beta.9] - 2026-12-29
 

@@ -4,9 +4,6 @@ Curated profiles you changed are tagged "customized"; ones you made are "yours".
 """
 from __future__ import annotations
 
-import os
-import shlex
-import shutil
 import tomllib
 
 from rich.text import Text
@@ -18,6 +15,7 @@ from . import modelsetup as ms
 from . import safeguards as sg
 from .config import DATA_DIR, Engine, Preset, quant_label
 from .engines_ui import SUPPORT_STYLE, EngineInfo
+from .platforms import HOST
 from .screens import ConfirmScreen, InputScreen, ParamScreen, PickScreen
 from .views import MenuPane
 
@@ -274,7 +272,7 @@ class ProfilesMixin:
             "memory": "Which layers and parts are in VRAM, in host RAM or only on disk, and how much other context lengths need.",
             "fields": "Change the common settings from a list, with a live memory estimate. A curated profile isn't changed "
                       "itself: your version replaces it in the list, tagged customized, and you can go back at any time.",
-            "text": f"Opens this profile's text in {self._editor()[0]}, ready to edit, with the settings it doesn't use as comments. "
+            "text": f"Opens this profile's text in {HOST.editor()[0]}, ready to edit, with the settings it doesn't use as comments. "
                     "Checked before it is saved.",
             "copy": "A new profile with the same settings under another name. This one stays as it is.",
             "limits": "Memory to keep free and reply checks for this model only (all its profiles). Also in Safeguards → Exceptions.",
@@ -304,7 +302,7 @@ class ProfilesMixin:
             elif r == "reset":
                 self._reset_profile(p)
             elif r == "file":
-                self.run_in_terminal(f"Editing {prof.custom_file.name}", [[*self._editor(), str(prof.custom_file)]], pause=False,
+                self.run_in_terminal(f"Editing {prof.custom_file.name}", [[*HOST.editor(), str(prof.custom_file)]], pause=not HOST.editor_waits,
                                      after=lambda: self._profiles_file_saved(prof.custom_file))
         self.push_screen(PickScreen(p.name, items, lambda r: Text(help_[r])), picked)
 
@@ -333,9 +331,6 @@ class ProfilesMixin:
             return p.id
         return profiles.save_fields(self.ctx, p.id, env, v[profiles.NAME])
 
-    def _editor(self) -> list[str]:
-        return shlex.split(os.environ.get("VISUAL") or os.environ.get("EDITOR") or ("nano" if shutil.which("nano") else "vi"))
-
     def edit_profile_text(self, pid: str, text: str = "") -> None:
         f = DATA_DIR / "edit" / f"{pid}.toml"
         f.parent.mkdir(parents=True, exist_ok=True)
@@ -350,7 +345,7 @@ class ProfilesMixin:
                 self.notify("Nothing changed")
                 return
             self._profile_try(lambda: profiles.save_text(self.ctx, pid, now), retry=lambda: self.edit_profile_text(pid, now))
-        self.run_in_terminal(f"Editing {pid}", [[*self._editor(), str(f)]], pause=False, after=after, quiet=True)
+        self.run_in_terminal(f"Editing {pid}", [[*HOST.editor(), str(f)]], pause=not HOST.editor_waits, after=after, quiet=True)
 
     def _profile_try(self, fn, retry=None) -> None:
         """Run an edit and show its result; `retry` reopens the editor with the rejected text."""

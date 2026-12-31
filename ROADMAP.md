@@ -6,6 +6,7 @@ Planned work. When an item ships it moves to `CHANGELOG.md`.
 - [Model database: candidates](#model-database-candidates)
 - [Hugging Face models: what is left](#hugging-face-models-what-is-left)
 - [Testing on other GPUs](#testing-on-other-gpus)
+- [Windows without WSL2](#windows-without-wsl2)
 - [Several cards](#several-cards)
 - [Power and energy](#power-and-energy)
 - [Shared work (no GPU needed)](#shared-work-no-gpu-needed)
@@ -118,6 +119,15 @@ These need the hardware. The recipe is in [engines/TESTING-GPUS.md](engines/TEST
 - [ ] **Strata:** a first real run on NVIDIA (WSL2 and Linux). AMD under WSL is blocked, because Strata's HIP engines
       hang without `/dev/kfd`. Intel works under WSL2; native Linux is untested.
 - [ ] **vLLM:** a first real run on NVIDIA and AMD, and on an Arc card under native Linux.
+
+## Windows without WSL2
+
+Works as an experiment with xe-serve and llama.cpp ([docs/WINDOWS.md](docs/WINDOWS.md)).
+
+- [ ] Test on NVIDIA and AMD cards, and the administrator step of LAN access.
+- [ ] Strata and vLLM. Strata publishes Windows programs, but says its Qwen4 package isn't measured there on Intel cards.
+- [ ] Start with Windows, in the place of the systemd service.
+- [ ] xe-serve's own model list, when `xe-serve launcher` no longer crashes there [ref: m-windows-b60].
 
 ## Several cards
 

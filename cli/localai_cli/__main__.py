@@ -6,6 +6,7 @@ import importlib
 import sys
 
 from . import __version__
+from .platforms import HOST
 
 
 def parse(argv: list[str]) -> argparse.Namespace:
@@ -82,6 +83,7 @@ COMMANDS = {"provider": "provider_cli", "tune": "tune_cli", "engine": "engine_cl
 
 
 def main(argv: list[str] | None = None) -> int:
+    HOST.prepare()
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] in COMMANDS:
         return importlib.import_module(f".{COMMANDS[argv[0]]}", __package__).run(argv)

@@ -29,6 +29,7 @@ from pathlib import Path
 
 from . import __version__, activity
 from .config import CONFIG_DIR, DATA_DIR, ENGINES_DIR, USER_PROFILES_DIR, write_atomic
+from .platforms import HOST
 
 MANIFEST = "ik-local-ai-export.json"
 MACHINE_FILES = {"config/config.toml", "config/gpus.toml"}
@@ -82,7 +83,7 @@ def export(dest: Path, source: str = "ui") -> tuple[Path, int]:
         z.writestr(MANIFEST, json.dumps(info, indent=1))
         for p, arc in files:
             z.write(p, arc)
-    tmp.replace(dest)
+    HOST.replace(tmp, dest)
     activity.record("export", dest.name, size=dest.stat().st_size, path=dest, source=source,
                     detail=f"{len(files)} files")
     return dest, len(files)
@@ -162,7 +163,7 @@ def import_(src: Path, paths: bool = False, source: str = "ui") -> ImportResult:
                 raw = _keep_network(raw)
                 res.skipped.append("network access and key settings (kept as they are here)")
             tmp.write_bytes(raw)
-            tmp.replace(dest)
+            HOST.replace(tmp, dest)
             res.restored.append(name)
     activity.record("import", src.name, path=src, source=source,
                     detail=f"{len(res.restored)} files restored, {len(res.merged_presets)} older presets merged, "
@@ -178,7 +179,7 @@ def _keep_network(raw: bytes) -> bytes:
     except (ValueError, AttributeError):
         new = {}
     try:
-        cur = json.loads((CONFIG_DIR / "settings.json").read_text())
+        cur = json.loads(HOST.read_text(CONFIG_DIR / "settings.json"))
     except (OSError, ValueError):
         cur = {}
     return json.dumps({**new, **{k: cur[k] for k in keys if k in cur}}, indent=1).encode()

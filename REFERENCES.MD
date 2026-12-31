@@ -422,6 +422,20 @@ WSL disk file before and after compacting, WSL 3.0.5, Ubuntu, NVMe — 2026-12-2
 - Check of the limit: Muse Glimmer 1.5 30B UD-Q4_K_XL (dense, 15.69 GB) on llama.cpp b13594, 16K context, no drafting:
   22.8 tok/s against a limit of 28. MoE presets on this card reach 18-43 % of theirs, with drafting.
 
+### m-windows-b60
+The app on Windows itself, without WSL2: Arc Pro B60, Core Ultra 7 270K Plus, Windows 11, driver 32.0.101.8976 — 2026-12-31
+- Load test on test ports, 21 minutes: xe-serve v0.20.1 with Qwen4 XeBit4.3 (128K, 4 slots) and llama.cpp b13852 (SYCL) with SmolLM2
+  135M in turn. 1,305 requests from 6 clients (chats, streams, clients that leave, broken requests), 51 loads, the engine killed twice while it
+  wrote. Every request got the answer or the error it should; nothing was left running. The app went from 39 to 41 MiB of RAM.
+- The same with the test suite's scripted engine, 60 loads and two killed engines: 3,900 requests on Windows, 6,200 under WSL2, no failure.
+- Official benchmark, one run, 2026-12-30: Qwen4 on xe-serve v0.20.1 111.7 tok/s, 6/6 tests. The WSL2 run used v0.19.0, so they don't compare.
+- llama.cpp with Muse Glimmer 1.5 30B UD-Q4_K_XL, 16K context, 2026-12-30: 25 tok/s with SYCL, 22 with Vulkan.
+- llama.cpp's first start after an install: 15 s until the cards were listed and 36 s for the first prompt, because the driver compiles the
+  GPU code. Later 7 s and less than 1 s.
+- `xe-serve launcher` (v0.20.1) ends without an answer when its model list is asked for.
+- `bench memory` read 736 GB/s of VRAM (456 listed) while its test data was one repeated value, which the Windows driver seems to keep
+  compressed. With noise: 410-412 GB/s, and under WSL2 441 as before.
+
 ### m-wsl-evict
 A loaded model is damaged when Windows moves it out of VRAM: Arc Pro B60, WSL2, xe-serve 0.19.0 — 2026-12-22
 - Test: a loaded model, then a separate Blender 5.3 render (EEVEE, 24 textures of 4096²) on the same card. Windows

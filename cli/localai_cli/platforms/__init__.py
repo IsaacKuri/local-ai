@@ -2,6 +2,7 @@
 
     linux.py    native Linux
     wsl.py      WSL2: Linux plus what is different there
+    windows.py  Windows itself (experimental)
 
 The rest of the code asks HOST instead of testing for a platform itself. A platform that works differently gets its own
 class with the same methods. Nothing here imports other modules of the program.
@@ -14,7 +15,8 @@ from pathlib import Path
 
 def _detect():
     if sys.platform == "win32":
-        raise SystemExit("error: ik-local-ai-cli doesn't run on Windows itself yet; run it in WSL2 (docs/WSL2.md)")
+        from .windows import Windows
+        return Windows()
     from .linux import Linux
     from .wsl import Wsl
     try:

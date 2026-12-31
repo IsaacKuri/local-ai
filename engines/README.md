@@ -47,6 +47,7 @@ engines/<id>/
 | `health` | Path polled until the server is ready. |
 | `default_port` | The engine's public port. With the CLI, the wake proxy listens here and the engine on port + 1. |
 | `default_src` | Where `install` clones and builds. `{data}` is `~/.local/share/ik-local-ai`. Users can override it per engine in `config.toml`. |
+| `platforms` | Where the helper works: `linux`, `wsl`, `windows`. Default: `["linux", "wsl"]`. Elsewhere the engine is shown as unsupported. For `windows`, `install` gets a ready-made program with `prebuilt()`; there are no dependencies to install. |
 | `priority` | Preferred engine when several fit the GPU (higher wins). |
 | `scaffold` | `true` means listed but not installable or runnable. |
 | `[provider] context_env`, `context_default`, `slots_env` | How presets show up in the model provider's `/v1/models`: the env var holding the per-request context length (fallback `context_default`) and the parallel slot count. |
@@ -101,8 +102,8 @@ headers), not only package names.
 of the card, the checkout and the patches. The engine adds `info` and one `cmd_<command>` for each of its other commands.
 
 - **Standard library only.** The CLI runs the helper with its own Python; by hand it runs with the system's (3.11 or newer).
-- **Ask `HOST` (`cli/localai_cli/platforms/`) about the operating system:** processes, ports, locks, memory. `HOST.id` is `linux` or
-  `wsl`. Don't read `/proc` or test for WSL2 in another way.
+- **Ask `HOST` (`cli/localai_cli/platforms/`) about the operating system:** processes, ports, locks, memory. `HOST.id` is `linux`,
+  `wsl` or `windows`. Delete with `safe_rm`, and read files that others replace with `HOST.read_text`. Don't read `/proc` or test for WSL2 in another way.
 
 The CLI calls the helper with this environment:
 

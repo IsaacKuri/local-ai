@@ -24,7 +24,7 @@ from . import activity, enginelog
 from . import models as mdl
 from .background import UIClosed
 from .bench_ui import BenchMixin
-from .config import REPO_ROOT, SUPPORTED, Context, Engine, Preset
+from .config import CONFIG_FILE, REPO_ROOT, SUPPORTED, Context, Engine, Preset
 from .dashboard_ui import PHASE_STYLE, DashboardView, fmt_uptime
 from .engines_ui import EngineInfo, EnginesMixin
 from .idle import DEFAULT_IDLE_MINUTES, IDLE_CHOICES, Settings, fmt_minutes, parse_minutes
@@ -202,7 +202,7 @@ class LocalAIApp(ProfilesMixin, MemoryMixin, RecommendMixin, SetupMixin, Downloa
         for w in self.ctx.warnings:
             self.notify(w, severity="warning", timeout=10)
         if not self.ctx.cfg.exists:
-            self.notify("No ~/.config/ik-local-ai/config.toml: run ./install.sh first", severity="warning", timeout=15)
+            self.notify(f"No {CONFIG_FILE}: run {HOST.installer} first", severity="warning", timeout=15)
 
     def _start_provider(self) -> None:
         port = self.ctx.cfg.provider_port
@@ -211,8 +211,7 @@ class LocalAIApp(ProfilesMixin, MemoryMixin, RecommendMixin, SetupMixin, Downloa
             return
         other = HOST.port_pid(port)
         if other:
-            self.provider_note = (f"port {port} is served by another ik-local-ai-cli (pid {other}), e.g. the "
-                                  "background service: systemctl --user stop ik-local-ai")
+            self.provider_note = f"port {port} is used by pid {other}: {HOST.port_users}"
             self.notify(f"Model provider: {self.provider_note}", severity="warning", timeout=12)
             return
         self.router, self._invalidate_catalog = make_router(
@@ -414,7 +413,7 @@ class LocalAIApp(ProfilesMixin, MemoryMixin, RecommendMixin, SetupMixin, Downloa
         self.jobs.cancel_all()
         if self.manager.state.owned and self.manager.state.phase in ("starting", "ready", "unloaded"):
             self.notify("Stopping the server started by this GUI…", timeout=20)
-            self._stop_then(self.exit)
+            self._stop_then(self.exit, always=True)
         else:
             self.exit()
 
@@ -505,10 +504,11 @@ class LocalAIApp(ProfilesMixin, MemoryMixin, RecommendMixin, SetupMixin, Downloa
         self._on_ui(then)
 
     @work(thread=True, group="server")
-    def _stop_then(self, after=None) -> None:
+    def _stop_then(self, after=None, always: bool = False) -> None:
+        """`after` runs when the server has stopped, or `always`: quitting must work even if the engine doesn't end."""
         msg = self.manager.stop()
         self._on_ui(self.notify, msg)
-        if after and self.manager.state.phase in ("stopped", "crashed"):      # else `after` would only try to stop it again
+        if after and (always or self.manager.state.phase in ("stopped", "crashed")):      # else it would only try to stop it again
             self._on_ui(after)
         self._on_ui(self.tick)
 

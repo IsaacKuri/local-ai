@@ -71,15 +71,21 @@ class GgufRepo:
     tags: list[str] = field(default_factory=list)
 
 
-def _get(url: str, cache_key: str | None = None):
+def _get(url: str, cache_key: str | None = None, pages: bool = False):
+    """The JSON answer, kept for an hour under `cache_key`. `pages`: a list that comes in parts, joined."""
     path = CACHE_DIR / "hf" / f"{cache_key}.json" if cache_key else None
     if path and path.is_file() and time.time() - path.stat().st_mtime < CACHE_TTL:
         try:
             return json.loads(path.read_text())
         except ValueError:
             pass
-    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=30) as r:
-        data = json.load(r)
+    data, more = None, url
+    while more:
+        with urllib.request.urlopen(urllib.request.Request(more, headers=UA), timeout=60) as r:
+            part, link = json.load(r), r.headers.get("Link") or ""
+        data = data + part if data else part
+        following = re.search(r'<(https://[^>]+)>; *rel="next"', link) if pages else None
+        more = following[1] if following else ""
     if path:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data))
@@ -115,10 +121,11 @@ def branches(repo: str) -> list[str]:
     return [b["name"] for b in data.get("branches", [])]
 
 
-def tree(repo: str, revision: str = "main") -> list[dict]:
-    """Files (path, size) of a repo at a revision."""
+def tree(repo: str, revision: str = "main", fresh: bool = False) -> list[dict]:
+    """Files (path, size) of a repo at a revision. `fresh`: as it is now, not from the cache."""
     rev = urllib.parse.quote(revision or "main", safe="")
-    return [f for f in _get(f"{API}/models/{repo}/tree/{rev}?recursive=1", _key("tree", repo, revision or "main"))
+    return [f for f in _get(f"{API}/models/{repo}/tree/{rev}?recursive=1",
+                             None if fresh else _key("tree2", repo, revision or "main"), pages=True)
             if f.get("type") == "file"]
 
 
@@ -144,10 +151,7 @@ def _prefer(files: list[GgufFile], prefs: tuple[str, ...]) -> list[GgufFile]:
 
 def gguf_repo(repo: str, revision: str = "main") -> GgufRepo:
     """The quantizations (single files and shard sets) and companion files of a GGUF repo."""
-    rev = urllib.parse.quote(revision or "main", safe="")
-    tree = _get(f"{API}/models/{repo}/tree/{rev}?recursive=1", _key("tree", repo, revision))
-    files = [GgufFile(f["path"], int(f.get("size", 0) or 0)) for f in tree
-             if f.get("type") == "file" and f["path"].lower().endswith(".gguf")]
+    files = [GgufFile(f["path"], int(f.get("size", 0) or 0)) for f in tree(repo, revision) if f["path"].lower().endswith(".gguf")]
     out = GgufRepo(repo, revision or "main")
     groups: dict[str, list[GgufFile]] = {}
     for f in files:

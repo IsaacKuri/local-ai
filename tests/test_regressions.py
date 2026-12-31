@@ -136,3 +136,71 @@ def test_added_models_are_in_storage(ctx, install):
             await until(lambda: app.storage and "model:fake:mine" not in [i.key for i in app.storage_rows])
             app.exit()
     asyncio.run(go())
+
+
+def test_a_port_has_one_listener():
+    """On Windows, the option that is harmless on Linux lets two programs listen on one port."""
+    from localai_cli.httpio import LoopServer
+
+    class Server(LoopServer):
+        async def _handle(self, reader, writer):
+            writer.close()
+    a, b = Server("127.0.0.1", 28745), Server("127.0.0.1", 28745)
+    assert a.start() is None
+    try:
+        assert "cannot listen" in (b.start() or "")
+    finally:
+        a.stop()
+
+
+def test_installing_again_and_again(ctx, capsys):
+    """The log of the install before the last one is in the way each time."""
+    from localai_cli import engine_cli
+    for _ in range(3):
+        assert engine_cli.run(["engine", "install", "fake", "v1", "--yes", "--no-test"]) == 0
+
+
+def test_a_ready_made_engine_is_checked_and_unpacked(tmp_path):
+    import hashlib
+    import zipfile
+
+    import pytest
+
+    from localai_cli.helper import Fail, prebuilt
+    z = tmp_path / "engine-v1.zip"
+    with zipfile.ZipFile(z, "w") as f:
+        f.writestr("engine-v1/bin/run.exe", "program")
+        f.writestr("engine-v1/../../escaped", "no")
+    good = hashlib.sha256(z.read_bytes()).hexdigest()
+    with pytest.raises(Fail, match="sha256"):
+        prebuilt(z.as_uri(), tmp_path / "a/new", sha256="0" * 64)
+    assert not list((tmp_path / "a/new").iterdir())
+    prebuilt(z.as_uri(), tmp_path / "a/new", size=z.stat().st_size, sha256=good)
+    assert (tmp_path / "a/new/bin/run.exe").read_text() == "program"
+    assert not (tmp_path / "escaped").exists() and not (tmp_path / "a/escaped").exists() and not (tmp_path / "a/downloads").exists()
+
+
+def test_versions_without_git(monkeypatch, tmp_path, capsys):
+    from localai_cli import selfupdate
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert selfupdate.run_cli("versions", None, None, False, False) == 0
+    assert selfupdate.run_cli("update", "0.0.1", None, True, False) == 1
+    assert "git is not installed" in capsys.readouterr().err
+
+
+def test_what_a_helper_may_delete(tmp_path, monkeypatch):
+    """The program and its data can be on another drive than the home folder."""
+    import pytest
+
+    from localai_cli import helper
+    home, own, other = (tmp_path / n for n in ("home", "own", "other"))
+    for d in (home / "a/b", own / "logs", other / "x/y"):
+        d.mkdir(parents=True)
+    monkeypatch.setattr(helper.Path, "home", lambda: home)
+    monkeypatch.setattr(helper, "DATA_DIR", own)
+    helper.safe_rm(home / "a/b", own / "logs")
+    assert not (home / "a/b").exists() and not (own / "logs").exists()
+    for d in (home, home / "a", own, other / "x/y"):
+        with pytest.raises(helper.Fail, match="refusing"):
+            helper.safe_rm(d)
+        assert d.exists()

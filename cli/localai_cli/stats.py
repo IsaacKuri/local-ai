@@ -17,6 +17,7 @@ from .config import mem_gib
 from .platforms import HOST
 from .power import PowerMeter, Sessions, Track
 
+RESTART_S = 2  # pause before a reader that ended is started again
 HISTORY = 180  # samples kept per series (1 per second -> 3 minutes)
 
 
@@ -128,12 +129,18 @@ class _Sampler:
 
     def _run(self) -> None:
         while not self._stopped:
-            self._proc = subprocess.Popen(self.argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                          text=True, bufsize=1, **HOST.spawn(tied=True))
+            try:
+                self._proc = subprocess.Popen(self.argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                              text=True, errors="replace", bufsize=1, **HOST.spawn(tied=True))
+            except OSError:                 # gone for a moment, e.g. while the driver is updated
+                time.sleep(RESTART_S)
+                continue
+            if self._stopped:               # stop() came before the process was there
+                self._proc.terminate()
             for line in self._proc.stdout:
                 self.parse(line)
             if not self._stopped:
-                time.sleep(2)
+                time.sleep(RESTART_S)
 
     def parse(self, line: str) -> None:
         raise NotImplementedError

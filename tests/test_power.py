@@ -7,7 +7,7 @@ import types
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from conftest import REPO
+from conftest import REPO, linux_only
 
 from localai_cli import official, power
 from localai_cli.config import Gpu
@@ -89,6 +89,7 @@ def test_nvidia_smi_delivers_the_power():
     assert m.gpu_track is s.power and s.power.last and s.vram_bytes and m.gpu_scope == "card"
 
 
+@linux_only
 def test_linux_files(tmp_path):
     for i, (name, label) in enumerate((("package-0", ""), ("core", ""))):
         d = tmp_path / f"cap/intel-rapl:{i}"

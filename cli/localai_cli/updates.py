@@ -23,6 +23,7 @@ from pathlib import Path
 
 from .config import CACHE_DIR, DATA_DIR, Context, Engine, write_atomic
 from .jobs import Job
+from .platforms import HOST
 
 CACHE_TTL = 3600          # GitHub allows 60 unauthenticated requests/hour; cache an hour
 PER_PAGE = 40
@@ -60,7 +61,7 @@ def state_file(eng: Engine) -> Path:
 
 def load_state(eng: Engine) -> EngineState:
     try:
-        data = json.loads(state_file(eng).read_text())
+        data = json.loads(HOST.read_text(state_file(eng)))
         return EngineState(**{k: v for k, v in data.items() if k in EngineState.__dataclass_fields__})
     except (OSError, ValueError, TypeError):
         return EngineState()

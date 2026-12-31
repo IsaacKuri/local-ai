@@ -7,6 +7,7 @@ for their turn ("queued"); other jobs are refused while one runs.
 """
 from __future__ import annotations
 
+import contextlib
 import re
 import subprocess
 import threading
@@ -19,6 +20,8 @@ from typing import Callable
 from . import activity, enginelog
 from .config import helper_argv
 from .platforms import HOST
+
+KILL_AFTER_S = 15        # how long a stopped command may take to end by itself
 
 
 @dataclass
@@ -81,11 +84,17 @@ class Job:
     def stop(self) -> None:
         """Ask the job to stop: downloads stop at the next chunk (the file is kept and resumes)."""
         self.cancel.set()
-        if self.proc and self.proc.poll() is None:
-            try:
-                HOST.end_group(self.proc.pid)
-            except OSError:
-                self.proc.terminate()
+        if proc := self.proc:                   # run_cmd() clears it when the command ends
+            self._end(proc)
+            timer = threading.Timer(KILL_AFTER_S, self._end, (proc, True))
+            timer.daemon = True
+            timer.start()
+
+    @staticmethod
+    def _end(proc: subprocess.Popen, kill: bool = False) -> None:
+        if proc.poll() is None:
+            with contextlib.suppress(OSError):  # it ended just now
+                HOST.end_group(proc.pid, kill=kill)
 
     def log(self, text: str, lvl: str | None = None) -> None:
         line = text.rstrip("\n")
@@ -131,12 +140,12 @@ class Job:
         except OSError as exc:              # missing helper, bad interpreter, …: a failed job, not a crash
             self.log(f"error: cannot run {args[0]}: {exc}", "E")
             return 127
+        if self.cancel.is_set():            # stopped before stop() could see the process
+            self.stop()
         assert self.proc.stdout is not None
         for line in self.proc.stdout:
             if not self.report(line):
                 self.log(line)
-            if self.cancel.is_set():
-                self.proc.terminate()
         rc = self.proc.wait()
         self.proc = None
         return rc
@@ -174,7 +183,6 @@ class JobRunner:
         return job
 
     def _launch(self, job: Job) -> None:
-        job.log_file.parent.mkdir(parents=True, exist_ok=True)
         if job.log_file.parent.name == "logs":              # engines/<id>/logs/: also into its engine.log
             job.elog = enginelog.for_dir(job.log_file.parent)
         job.log(f"=== {time.strftime('%F %T')}  {job.title}")

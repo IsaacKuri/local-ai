@@ -16,6 +16,7 @@ from textual.containers import Vertical, VerticalScroll
 from textual.widgets import DataTable, Static
 
 from . import activity, diskspace
+from .config import CONFIG_FILE, tilde
 from . import models as mdl
 from . import modelsetup as ms
 from .background import background
@@ -140,7 +141,7 @@ class StorageMixin:
         s = Text()
         s.append("Models folder: ", style="bold")
         s.append(f"{rep.root}")
-        s.append("   (change: models_dir in ~/.config/ik-local-ai/config.toml)\n", style="dim")
+        s.append(f"   (change: models_dir in {tilde(CONFIG_FILE)})\n", style="dim")
         s.append(f"{n_models} models use {human(rep.unique_model_bytes)}")
         if rep.other_bytes:
             s.append(f"   ·   other files {human(rep.other_bytes)}", style="yellow")
@@ -200,7 +201,7 @@ class StorageMixin:
                 kind = "engine"
             name = Text(it.label, style="" if it.size or it.kind != "model" else "dim")
             t.add_row(mark, size, status, name, f"{it.engine} {kind}" if it.kind != "other" else kind,
-                      str(it.path).replace(str(Path.home()), "~"), key=it.key)
+                      tilde(it.path), key=it.key)
         row = next((i for i, it in enumerate(self.storage_rows) if it.key == keep_key), 0)
         if self.storage_rows:
             t.move_cursor(row=row)

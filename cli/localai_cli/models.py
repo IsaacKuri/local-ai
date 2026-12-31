@@ -19,10 +19,11 @@ import urllib.request
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import activity, gpulock
+from . import activity, gpulock, hf
 from .diskspace import free_bytes
 from .config import Context, Engine, ModelManifest
 from .jobs import Job
+from .platforms import HOST
 
 HF = "https://huggingface.co"
 MARKER = ".ik-local-ai-{id}.json"      # written after a successful download/verify: what was checked
@@ -148,17 +149,11 @@ def status(m: ModelManifest, models_dir: Path) -> ModelStatus:
     return ModelStatus(True, False, size, "present (verify to confirm)")
 
 
-def _tree(repo: str, revision: str = "main") -> list[dict]:
-    rev = urllib.parse.quote(revision or "main", safe="")
-    with urllib.request.urlopen(f"{HF}/api/models/{repo}/tree/{rev}?recursive=1", timeout=60) as r:
-        return [f for f in json.load(r) if f.get("type") == "file"]
-
-
 def _remote_files(m: ModelManifest) -> list[tuple[str, str, str, int, str | None, str]]:
     """[(repo, dest, path, size, sha256, revision)] for every file the manifest wants."""
     out = []
     for s in m.sources:
-        for f in _tree(s.repo, s.ref):
+        for f in hf.tree(s.repo, s.ref, fresh=True):
             if s.wants(f["path"]):
                 out.append((s.repo, s.dest, f["path"], int(f.get("size", 0)), (f.get("lfs") or {}).get("oid"), s.ref))
     return out
@@ -219,7 +214,7 @@ def _fetch(job: Job, url: str, dest: Path, size: int, sha: str | None) -> None:
             job.done_bytes -= max(size, have)
             return _fetch(job, url, dest, size, sha)
         raise IOError(f"{dest.name}: the checksum doesn't match, so the file was damaged on the way. Retry downloads it again")
-    part.replace(dest)
+    HOST.replace(part, dest)
 
 
 def _sha256(p: Path, job: Job) -> str:
@@ -337,7 +332,7 @@ def delete_sources(ctx: Context, eng: Engine, m: ModelManifest, source: str = "u
         if md not in p.resolve().parents:
             raise PermissionError(f"refusing to delete outside the models folder: {p}")
         freed += p.stat().st_size
-        p.unlink()
+        HOST.remove(p)
     _drop_empty([ctx.cfg.models_dir / s.dest for s in m.sources if s.temporary])
     activity.record("delete", f"originals of {m.name}", engine=eng.id, size=freed, source=source, detail=f"{len(files)} files")
     return freed
@@ -438,7 +433,7 @@ def _delete(ctx: Context, m: ModelManifest) -> tuple[list[Path], int, int]:
             raise PermissionError(f"refusing to delete outside the models folder: {rp}")
         if rp not in keep:
             freed += p.stat().st_size
-            p.unlink()
+            HOST.remove(p)
             removed.append(p)
         else:
             kept += 1

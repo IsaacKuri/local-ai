@@ -79,7 +79,7 @@ This repository is public. Follow these rules for every change:
 
 | Layer | Path | May contain |
 |---|---|---|
-| Core | `cli/`, `lib/`, `install.sh` | Generic logic only. No card names, PCI ids, VRAM sizes, engine flags or model names. |
+| Core | `cli/`, `lib/`, `install.sh`, `install.ps1` | Generic logic only. No card names, PCI ids, VRAM sizes, engine flags or model names. |
 | GPU data | `gpu-db/` | Card and architecture facts: `known-gpus.tsv`, `pci-families.tsv`, `archs.tsv`, `cards/<card>.toml`. |
 | Engines | `engines/<id>/` | Everything about one engine: build, run, deps, models, presets per card. |
 | Presets | `engines/<id>/gpu-profiles/<card>/` | Measured settings for one engine on one card. |
@@ -103,7 +103,8 @@ This repository is public. Follow these rules for every change:
   shellcheck when available). Every setting is `VAR="${VAR:-default}"` with a
   one-line comment, so the environment can override it.
 - **Paths:** XDG layout: config in `~/.config/ik-local-ai/`, data in
-  `~/.local/share/ik-local-ai/`, models in the user's models folder (ext4, never
+  `~/.local/share/ik-local-ai/` (on Windows `%APPDATA%` and `%LOCALAPPDATA%`; ask
+  `HOST.folders()`), models in the user's models folder (ext4, never
   `/mnt/c`). Nothing is written to the repo at runtime except `logs/`
   (git-ignored).
 

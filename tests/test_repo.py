@@ -7,10 +7,11 @@ import shutil
 import subprocess
 import sys
 import tomllib
-from pathlib import Path
 
 import pytest
-from conftest import BASE, REPO
+from conftest import BASE, REPO, linux_only
+
+from localai_cli.platforms import HOST
 
 HELPERS = {p.parent.parent.name: p for p in sorted(REPO.glob("engines/*/helpers/engine.py"))}
 
@@ -31,21 +32,21 @@ def test_helper_answers_without_an_install(eid):
     assert os.access(h, os.X_OK)
     env = {**os.environ, "ENGINE_SRC": str(BASE / "nothing"), "LOG_DIR": str(BASE / "logs"), "GPU_VENDOR": "intel",
            "GPU_ARCH": "bmg-g21", "IK_ACTIVITY_BY_CLI": "1"}
-    info = subprocess.run([h, "info"], env=env, capture_output=True, text=True, timeout=30)
+    info = subprocess.run([sys.executable, h, "info"], env=env, capture_output=True, text=True, timeout=30)
     assert info.returncode == 0 and "PORT=" in info.stdout and "HOST=127.0.0.1" in info.stdout, info.stderr
-    assert subprocess.run([h, "version"], env=env, capture_output=True, timeout=30).returncode != 0
+    assert subprocess.run([sys.executable, h, "version"], env=env, capture_output=True, timeout=30).returncode != 0
 
 
 def test_vllm_leaves_the_reserved_memory_free():
     def share(**kw):
         env = {**os.environ, "ENGINE_SRC": str(BASE / "nothing"), "GPU_VENDOR": "nvidia", "GPU_VRAM_GIB": "24", "MODEL_DIR": "/m/x", **kw}
-        r = subprocess.run([HELPERS["vllm"], "args"], env=env, capture_output=True, text=True, timeout=30, check=True)
+        r = subprocess.run([sys.executable, HELPERS["vllm"], "args"], env=env, capture_output=True, text=True, timeout=30, check=True)
         return float(re.search(r"--gpu-memory-utilization (\S+)", r.stdout)[1])
     assert share() == 0.9 and share(IK_VRAM_RESERVE_MB="1024") == 0.9             # already leaves 2.4 GiB
     assert share(IK_VRAM_RESERVE_MB="6144") == 0.75 and share(GPU_UTIL="0.5", IK_VRAM_RESERVE_MB="6144") == 0.5
 
 
-@pytest.mark.skipif("microsoft" not in Path("/proc/version").read_text().lower() or not shutil.which("bwrap"), reason="WSL with bubblewrap")
+@pytest.mark.skipif(HOST.id != "wsl" or not shutil.which("bwrap"), reason="WSL with bubblewrap")
 def test_strata_sees_the_intel_card_in_wsl(tmp_path):
     exe = tmp_path / "terminal/current/bin/strata"
     exe.parent.mkdir(parents=True)
@@ -53,7 +54,7 @@ def test_strata_sees_the_intel_card_in_wsl(tmp_path):
     exe.chmod(0o755)
     env = {**os.environ, "STRATA_HOME": str(tmp_path), "LOG_DIR": str(tmp_path / "logs"), "GPU_VENDOR": "intel", "GPU_ARCH": "bmg-g21",
            "GPU_PCI": "8086:e211", "IK_ACTIVITY_BY_CLI": "1"}
-    r = subprocess.run([HELPERS["strata"], "plan"], env=env, capture_output=True, text=True, timeout=30)
+    r = subprocess.run([sys.executable, HELPERS["strata"], "plan"], env=env, capture_output=True, text=True, timeout=30)
     # the last two: without them Strata loses the card after a few prompts [ref: m-strata-b60-crash]
     assert r.stdout.split()[-5:] == ["0x8086", "0xe211", "libze_intel_gpu.so.1", "1", "1"], r.stdout + r.stderr
 
@@ -62,12 +63,13 @@ def test_ram_limit_reaches_llama_cpp():
     h = HELPERS["llama-cpp"]
 
     def args(**kw):
-        return subprocess.run([h, "args"], env={**os.environ, "ENGINE_SRC": "/x", "MODEL_FILE": "/m.gguf", **kw},
+        return subprocess.run([sys.executable, h, "args"], env={**os.environ, "ENGINE_SRC": "/x", "MODEL_FILE": "/m.gguf", **kw},
                               capture_output=True, text=True, check=True).stdout
     assert "--cache-ram" not in args() + args(IK_RAM_LIMIT_MB="43000")
     assert "--cache-ram 2048" in args(IK_RAM_LIMIT_MB="8192")
 
 
+@linux_only
 def test_first_checkout_and_seeded_checkout(tmp_path):
     """The folder may already hold a build folder, and a new version starts from the old one's history."""
     up, sh = tmp_path / "up", ["bash", "-ec"]
@@ -92,7 +94,7 @@ def test_xe_serve_keeps_the_larger_vram_reserve(tmp_path):
     b.chmod(0o755)
     for preset, headroom, want in (("2560", "1024", "2560"), ("2560", "4096", "4096"), ("2560", "", "2560"), ("", "1024", "1024"), ("", "", None)):
         env = {**os.environ, "XS_BIN": str(b), "MODEL_DIR": str(tmp_path), "VRAM_RESERVE_MB": preset, "IK_VRAM_RESERVE_MB": headroom}
-        out = subprocess.run([HELPERS["xe-serve"], "args"], env=env, capture_output=True, text=True).stdout.split()
+        out = subprocess.run([sys.executable, HELPERS["xe-serve"], "args"], env=env, capture_output=True, text=True).stdout.split()
         assert (out[out.index("--vram-reserve-mb") + 1] if "--vram-reserve-mb" in out else None) == want
 
 
@@ -117,6 +119,7 @@ def test_workflow_commands_are_valid_yaml():
             assert not m or not re.search(r": | #|:$", m[1]), f"{f.name}:{n}: quote it or use a block (run: |)"
 
 
+@linux_only
 @pytest.mark.parametrize("engine,name", [("llama-cpp", "EXTRA_ARGS"), ("xe-serve", "EXTRA_ARGS"), ("strata", "STRATA_ARGS"), ("vllm", "EXTRA_ARGS")])
 def test_start_hands_settings_over_unchanged(tmp_path, engine, name):
     """`start` puts the settings into a shell command for tmux: spaces and quotes must survive."""
@@ -125,7 +128,7 @@ def test_start_hands_settings_over_unchanged(tmp_path, engine, name):
     (tmp_path / "tmux").chmod(0o755)
     env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "OUT": str(tmp_path / "cmd"), "PORT": "28749", "LOG_DIR": str(tmp_path / "logs"),
            "IK_CONFIG_DIR": str(tmp_path), "IK_DATA_DIR": str(tmp_path), "IK_ENGINE_LOGGED": "1", name: value}
-    r = subprocess.run([HELPERS[engine], "start"], env=env, capture_output=True, text=True, timeout=30)
+    r = subprocess.run([sys.executable, HELPERS[engine], "start"], env=env, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stdout + r.stderr
     exports = (tmp_path / "cmd").read_text().split(" IK_ENGINE_LOGGED=1 ")[0]
     out = subprocess.run(["bash", "-c", f'unset {name}; {exports} printf %s "${name}"'], capture_output=True, text=True, check=True).stdout
@@ -134,7 +137,7 @@ def test_start_hands_settings_over_unchanged(tmp_path, engine, name):
 
 @pytest.mark.parametrize("engine", HELPERS)
 def test_engine_helpers_print_their_help(engine):
-    r = subprocess.run([HELPERS[engine], "nonsense"], capture_output=True, text=True, timeout=30)
+    r = subprocess.run([sys.executable, HELPERS[engine], "nonsense"], capture_output=True, text=True, timeout=30)
     assert r.returncode == 1 and "Usage:" in r.stdout and "uninstall" in r.stdout and "set -euo" not in r.stdout
     deps = REPO / f"engines/{engine}/deps.toml"
     main = (REPO / f"engines/{engine}/helpers/deps.sh").read_text() + (REPO / "lib/deps.sh").read_text()

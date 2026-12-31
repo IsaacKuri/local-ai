@@ -20,7 +20,7 @@ from . import __version__, tune
 from . import modelsetup as ms
 from .config import DATA_DIR, REPO_ROOT, Context, Gpu, mem_gib, slug, write_atomic
 from .platforms import HOST
-from .platforms.linux import output
+from .platforms.base import output
 
 VERSION = 1
 FORMAT = f"ik-local-ai-benchmark/{VERSION}"

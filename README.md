@@ -1,7 +1,7 @@
 # local-ai
 
-`ik-local-ai-cli` runs large language models on your own GPU, under WSL2 or Linux. It is a
-terminal UI, with a headless mode for scripts and services. It:
+`ik-local-ai-cli` runs large language models on your own GPU, under Linux or WSL2, and as an experiment
+[on Windows itself](docs/WINDOWS.md). It is a terminal UI, with a headless mode for scripts and services. It:
 
 - detects your GPUs and installs inference engines built for them, with updates and rollback;
 - downloads models, shows which ones fit your machine, and picks safe settings;
@@ -18,7 +18,8 @@ terminal UI, with a headless mode for scripts and services. It:
 ## Quick start
 
 You need an apt-based distribution (Ubuntu or Debian). On WSL, read
-[`wsl-settings.MD`](wsl-settings.MD) first: it covers the memory setting and GPU access.
+[`wsl-settings.MD`](wsl-settings.MD) first: it covers the memory setting and GPU access. For Windows without WSL2,
+follow [docs/WINDOWS.md](docs/WINDOWS.md#set-up) instead.
 
 ```bash
 git clone https://github.com/IsaacKuri/local-ai && cd local-ai
@@ -67,6 +68,7 @@ All views are explained in [cli/README.md](cli/README.md#views).
 | Use the UI, the command line or the APIs | [cli/README.md](cli/README.md) |
 | Set up WSL, or get disk space back | [wsl-settings.MD](wsl-settings.MD) |
 | Know what WSL2 limits, and why | [docs/WSL2.md](docs/WSL2.md) |
+| Run it on Windows without WSL2 (experimental) | [docs/WINDOWS.md](docs/WINDOWS.md) |
 | Install an engine, on Intel, NVIDIA or AMD | [docs/INSTALLING-ENGINES.md](docs/INSTALLING-ENGINES.md) |
 | Add a model from Hugging Face | [docs/MODEL-SETUP.md](docs/MODEL-SETUP.md) |
 | Let an AI agent tune a model | [docs/AI-TUNING.md](docs/AI-TUNING.md) |
@@ -88,6 +90,7 @@ All views are explained in [cli/README.md](cli/README.md#views).
 | [Strata](https://github.com/Niko1221/Strata), for large MoE models | experimental | experimental | experimental, native Linux only |
 | [vLLM](https://github.com/vllm-project/vllm), for safetensors models | experimental | experimental | experimental, native Linux only |
 
+On Windows without WSL2 only xe-serve and llama.cpp run.
 You are warned before you install or start an *experimental* engine. Tested so far, under WSL2: all four
 engines on an Arc Pro B60, and llama.cpp on an RTX 4090. vLLM only gets part of an Intel card under
 WSL2, so choose a model about 7 GB smaller than the card [ref: m-vllm-b60-wsl]. What each engine needs on your
@@ -119,18 +122,21 @@ llama.cpp also runs GGUF models from Hugging Face, and xe-serve runs some custom
 
 ## Your files
 
-These live outside the repository, and updates don't touch your settings, profiles or models:
+These live outside the repository, and updates don't touch your settings, profiles or models
+([their places on Windows](docs/WINDOWS.md#where-your-files-are)):
 
 | Path | What |
 |---|---|
 | `~/.config/ik-local-ai/config.toml` | models folder, provider port, engine source folders |
 | `~/.config/ik-local-ai/gpus.toml` | your GPUs, and which one is selected |
-| `~/.config/ik-local-ai/settings.json` | UI settings: idle unload, safeguards, LAN access |
+| `~/.config/ik-local-ai/settings.json` | UI settings: idle unload, safeguards, LAN access. A damaged one is kept as `settings.json.damaged` |
 | `~/.config/ik-local-ai/{profiles,models,cards}/` | profiles and models you added, headers for unknown GPUs |
 | `~/.local/share/ik-local-ai/` | engine builds, benchmark results, tuning trials, activity log |
 | `~/models` (you choose) | model weights |
 
 ## Maintenance
+
+On Windows, `.\install.ps1` takes the place of `./install.sh`; there is no background service.
 
 | Task | Command |
 |---|---|
@@ -145,7 +151,7 @@ The CLI is in **beta** (`0.1.0-beta.N`). Channels and rollback:
 
 ## How GPU support works
 
-- **Detection:** the installer reads the PCI ids (through Windows on WSL, `lspci` on Linux) and looks
+- **Detection:** the installer reads the PCI ids (from Windows, also on WSL; with `lspci` on Linux) and looks
   up the architecture in `gpu-db/`. It asks you when it doesn't know the card.
 - **Support:** each engine lists the architectures it supports. You are warned before you install or
   start one that isn't *supported* on your card.
@@ -157,7 +163,7 @@ The CLI is in **beta** (`0.1.0-beta.N`). Channels and rollback:
 ## Repository layout
 
 ```
-install.sh          installer of the CLI
+install.sh          installer of the CLI (install.ps1: on Windows itself)
 cli/                ik-local-ai-cli (Python, Textual)
 engines/<engine>/   everything about one engine: build, dependencies, models, profiles per card
 gpu-db/             known GPUs and architectures

@@ -153,7 +153,7 @@ def _run(a) -> int:
     patches.set_off(eng, off)
     log = eng.log_dir / "install.log"
     if log.exists():
-        log.rename(log.with_suffix(".log.1"))
+        log.replace(log.with_suffix(".log.1"))
     job = cliutil.run_job(eng, f"build {ref}", log, lambda j: builds.install(ctx, eng, ref, j, not a.no_test),
                           None if a.json else lambda j: f"building {ref}… {j.lines[-1][:120] if j.lines else ''}", every=30)
     after = updates.installed_version(ctx, eng)

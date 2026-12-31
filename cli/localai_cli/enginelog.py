@@ -93,7 +93,7 @@ class RotatingLog:
     # -- file handling
     def _open(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._fh = open(self.path, "a", encoding="utf-8", errors="replace")
+        self._fh = HOST.append_to(self.path)
         self._ino = os.fstat(self._fh.fileno()).st_ino
 
     def _rotate(self) -> None:

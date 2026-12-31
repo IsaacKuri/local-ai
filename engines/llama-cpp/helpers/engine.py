@@ -53,7 +53,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "cli"))
 from localai_cli.helper import (HOST, Fail, Helper, confirm, executable, git_checkout, git_describe, http_get, list_files,  # noqa: E402
-                                log, read, run, safe_rm, setting, storage_report, warn, words)
+                                log, prebuilt, read, run, safe_rm, setting, show_memory, storage_report, warn, words)
 
 HERE = Path(__file__).resolve().parent
 RELEASES = "https://github.com/ggml-org/llama.cpp/releases"
@@ -80,10 +80,11 @@ class LlamaCpp(Helper):
         self.backend = setting("BACKEND", BACKENDS.get(self.gpu.vendor, "vulkan"))
         # prebuilt = llama.cpp's own release archives; source = clone + cmake. SYCL is built here
         # (AOT kernels for the card), HIP because there is no prebuilt one any more [ref: llama-cpp-releases].
-        self.method = setting("INSTALL_METHOD", "source" if self.backend in ("sycl", "hip") else "prebuilt")
+        # Windows has prebuilt ones for all of them.
+        self.method = setting("INSTALL_METHOD", "source" if self.backend in ("sycl", "hip") and HOST.id != "windows" else "prebuilt")
         self.dir = Path(setting("LLAMA_DIR", self.src()))                          # checkout / downloads
         self.build = Path(setting("BUILD_DIR", self.dir / f"build-{self.backend}"))
-        self.server = self.build / "bin/llama-server"
+        self.server = self.build / f"bin/llama-server{HOST.exe}"
 
         # Models: MODEL_FILE (a GGUF, the first shard of a split one) + MMPROJ_FILE (vision) come from
         # the model manifest. Without MODEL_FILE the Qwen4-35B-A3B helper model below is used (engram
@@ -146,6 +147,14 @@ class LlamaCpp(Helper):
     def level_zero_index(self) -> str:
         """Level Zero index of the selected card (multi-GPU / iGPU safe). WSL names
         devices by PCI id ("Intel(R) Graphics [0xe211]"), Linux by model name."""
+        if HOST.id == "windows":                 # no sycl-ls there: llama.cpp itself lists the cards, by name
+            env = {**os.environ, "ONEAPI_DEVICE_SELECTOR": "level_zero:gpu"}
+            r = subprocess.run([str(self.server), "--list-devices"], env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            words_of = lambda text: set(re.findall(r"[a-z0-9]+", re.sub(r"\((r|tm)\)", "", text.lower()))) - {"intel", "graphics"}
+            found = [m[1] for m in re.finditer(r"(?m)^\s*SYCL(\d+): (.*?)(?: \(\d+ MiB.*)?$", r.stdout) if words_of(self.gpu.name) == words_of(m[2])]
+            if not found:
+                warn(f"selected GPU ({self.gpu.pci or '?'} {self.gpu.name}) not found by llama-server --list-devices; using device 0")
+            return self.nth(found) or "0"
         rows = [r for r in read("sycl-ls", "--ignore-device-selectors").splitlines() if "level_zero:gpu" in r]
         for pattern in (rf"\[0x{self.device_id}\]" if self.device_id else "", re.sub(r"\\[()]", ".", re.escape(self.gpu.name))):
             found = [m[1] for r in rows if pattern and re.search(pattern, r, re.I) and (m := re.search(r"\[level_zero:(\d+)\]", r))]
@@ -168,7 +177,8 @@ class LlamaCpp(Helper):
         elif self.backend == "vulkan" and (index := self.vulkan_index()):
             env["GGML_VK_VISIBLE_DEVICES"] = setting("GGML_VK_VISIBLE_DEVICES", index)
         elif self.backend == "sycl":
-            self.load_oneapi()
+            if HOST.id != "windows":             # the Windows build brings what it needs
+                self.load_oneapi()
             env["ONEAPI_DEVICE_SELECTOR"] = setting("ONEAPI_DEVICE_SELECTOR") or f"level_zero:{self.level_zero_index()}"
             env["SYCL_CACHE_PERSISTENT"] = "0"       # =1 crashes on some Intel GPUs [ref: intel-llvm-21972]
             env["ZES_ENABLE_SYSMAN"] = "1"           # lets llama.cpp query free VRAM
@@ -199,13 +209,14 @@ class LlamaCpp(Helper):
             log("CPU backend: no GPU")
         else:
             self.runtime_env()
-            log("sycl-ls")
-            print(read("sycl-ls", "--ignore-device-selectors"))
+            if HOST.id != "windows":
+                log("sycl-ls")
+                print(read("sycl-ls", "--ignore-device-selectors"))
             log(f"{card} Level Zero index {self.level_zero_index()}")
             if executable(tool := self.build / "bin/llama-ls-sycl-device"):
                 log(f"llama-ls-sycl-device (ONEAPI_DEVICE_SELECTOR={os.environ['ONEAPI_DEVICE_SELECTOR']})")
                 subprocess.run([tool])
-        run("free", "-g")
+        show_memory()
 
     # ------------------------------------------------------------- install --
     def prebuilt_assets(self, tag: str) -> list[str]:
@@ -213,8 +224,14 @@ class LlamaCpp(Helper):
         get the 12.8 build; the cudart-* archive carries the runtime."""
         if self.backend == "cuda":
             v = re.search(r"CUDA Version: *(\d+)", read("nvidia-smi", failed_too=True))
-            series = setting("CUDA_SERIES", "13.5" if v and int(v[1]) >= 13 else "12.8")
+            old = "12.4" if HOST.id == "windows" else "12.8"
+            series = setting("CUDA_SERIES", "13.5" if v and int(v[1]) >= 13 else old)
+            if HOST.id == "windows":
+                return [f"llama-{tag}-bin-win-cuda-{series}-x64.zip", f"cudart-llama-bin-win-cuda-{series}-x64.zip"]
             return [f"{p}llama-{tag}-bin-ubuntu-cuda-{series}-x64.tar.gz" for p in ("", "cudart-")]
+        if HOST.id == "windows":
+            kind = {"hip": f"rocm-{setting('ROCM_SERIES', '10.0')}", "vulkan": "vulkan", "cpu": "cpu", "sycl": "sycl"}[self.backend]
+            return [f"llama-{tag}-bin-win-{kind}-x64.zip"]
         kind = {"hip": f"rocm-{setting('ROCM_SERIES', '10.0')}-", "vulkan": "vulkan-", "cpu": "",
                 "sycl": "sycl-" if int((re.match(r"b(\d+)", tag) or (0, 0))[1]) >= 13833 else "sycl-fp16-"}[self.backend]       # renamed in b13833
         return [f"llama-{tag}-bin-ubuntu-{kind}x64.tar.gz"]
@@ -240,8 +257,7 @@ class LlamaCpp(Helper):
     def install_prebuilt(self, tag: str) -> None:
         if tag in ("master", "latest"):
             tag = self.newest_build()
-        downloads, new = self.dir / "downloads", self.build / "bin.new"
-        downloads.mkdir(parents=True, exist_ok=True)
+        new = self.build / "bin.new"
         shutil.rmtree(new, ignore_errors=True)
         new.mkdir(parents=True)
         try:       # sizes and checksums; not there when GitHub's API can't be reached (rate limit)
@@ -250,32 +266,13 @@ class LlamaCpp(Helper):
         except (OSError, ValueError, KeyError):
             listed = {}
         for name in self.prebuilt_assets(tag):
-            f, size = downloads / name, listed.get(name, {}).get("size", 0)
-            digest = (listed.get(name, {}).get("digest") or "").removeprefix("sha256:")
-            log(f"Downloading {name}" + (f" ({size >> 20} MiB)" if size else ""))
-            # -C -: resume a partial download left by an interrupted install
-            if subprocess.run(["curl", "-fL", "--retry", "3", "--retry-delay", "3", "-C", "-", "-o", f, f"{RELEASES}/download/{tag}/{name}"]).returncode:
-                raise Fail(f"no {name} in llama.cpp release {tag} (prebuilt {self.backend}); try another release or INSTALL_METHOD=source")
-            have = f.stat().st_size
-            wrong = (f"{have} bytes, the release lists {size}" if size and have != size else
-                     "sha256 mismatch" if digest and sha256(f) != digest else "")
-            if wrong:
-                f.unlink()
-                raise Fail(f"{name}: {wrong}; run install again")
-            if digest:
-                log("  sha256 ok")
-            else:
-                warn(f"  {name}: GitHub gave no checksum (API unreachable or an old release); only the archive was checked")
-            unpacked = subprocess.run(["tar", "-xzf", f, "-C", new, "--strip-components=1"]).returncode == 0
-            f.unlink()
-            if not unpacked:
-                raise Fail(f"{name} is not a valid archive")
-        if not any(downloads.iterdir()):
-            downloads.rmdir()
-        if not executable(new / "llama-server"):
+            a = listed.get(name, {})
+            prebuilt(f"{RELEASES}/download/{tag}/{name}", new, a.get("size", 0), (a.get("digest") or "").removeprefix("sha256:"),
+                     missing=f"no {name} in llama.cpp release {tag} (prebuilt {self.backend}); try another release or INSTALL_METHOD=source")
+        if not executable(new / self.server.name):
             raise Fail(f"llama-server missing from the {tag} archive")
         shutil.rmtree(self.build / "bin", ignore_errors=True)
-        new.rename(self.build / "bin")
+        HOST.replace(new, self.build / "bin")
         (self.build / ".ik-release").write_text(tag + "\n")
         log(f"llama.cpp {tag} ({self.backend}, prebuilt) in {self.build}/bin")
         r = subprocess.run([self.server, "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
@@ -443,7 +440,7 @@ class LlamaCpp(Helper):
         self.runtime_env()
         depths = setting("DEPTHS", "0,16384,32768")
         log(f"llama-bench pp2048 + tg128 at depths {depths} (KV {self.kv_type}, ub {self.ubatch})")
-        run(self.build / "bin/llama-bench", "-m", self.model_file, "-ngl", "99", *(["-ot", "per_layer_token_embd=CPU"] if self.qwen4_helper else []),
+        run(self.build / f"bin/llama-bench{HOST.exe}", "-m", self.model_file, "-ngl", "99", *(["-ot", "per_layer_token_embd=CPU"] if self.qwen4_helper else []),
             "-ctk", self.kv_type, "-ctv", self.kv_type, "-b", self.batch, "-ub", self.ubatch, "-t", self.threads,
             "-p", "2048", "-n", "128", "-d", depths, "-r", setting("REPS", 3), *more)
 
