@@ -52,7 +52,8 @@ def _read_toml(p: Path) -> dict:
 
 _AS = {"str": lambda v: str(v).strip(), "int": lambda v: int(v or 0), "float": lambda v: float(v or 0), "bool": bool,
        "list[str]": lambda v: [str(x) for x in v], "dict[str, str]": lambda v: {str(k): str(x) for k, x in v.items()},
-       "dict[str, float]": lambda v: {str(k): float(x) for k, x in v.items()}, "dict": dict}
+       "dict[str, float]": lambda v: {str(k): float(x) for k, x in v.items()},
+       "dict[str, list[str]]": lambda v: {str(k): [str(x) for x in xs] for k, xs in v.items()}, "dict": dict}
 
 
 def fill(cls, data: dict, **given):
@@ -486,6 +487,7 @@ class Engine:
     priority: int = 0
     github: str = ""
     prereleases: bool = False
+    broken: dict[str, list[str]] = field(default_factory=dict)      # platform -> releases not to offer there
     build_time: str = ""
     context_env: str = ""                 # preset/model env var holding the per-request context length
     context_default: int = 0

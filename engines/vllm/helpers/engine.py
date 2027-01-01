@@ -202,7 +202,7 @@ class Vllm(Helper):
 
     def cmd_uninstall(self) -> None:
         print("This removes vLLM:")
-        print(f"  - stops the server (tmux '{self.session}' / port {self.port})")
+        print(f"  - stops the server ({self.where})")
         print(f"  - deletes its Python environment {self.dir} and the logs in {self.log_dir}")
         print(f"Models stay in {self.models_dir} (delete them in Models & storage).")
         confirm("Continue?")

@@ -39,8 +39,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "cli"))
-from localai_cli.helper import (HOST, Fail, Helper, confirm, executable, latest_release, log, read, run, safe_rm, setting,  # noqa: E402
-                                storage_report, warn, words)
+from localai_cli.helper import (HOST, Fail, Helper, confirm, executable, latest_release, log, run, safe_rm, setting,  # noqa: E402
+                                size_text, storage_report, warn, words)
 
 RELEASES = "https://github.com/Niko1221/Strata/releases"
 FAMILIES = {"nvidia": "cuda", "amd": "hip", "intel": "sycl"}      # what `strata update` and `install` call the makes
@@ -55,11 +55,14 @@ class Strata(Helper):
         super().__init__()
         self.settings = tuple(k for k in os.environ if re.fullmatch("STRATA_[A-Z_]+", k))
         self.dir = Path(setting("STRATA_HOME", self.src()))                        # the Terminal
-        self.bin = self.dir / "terminal/current/bin/strata"
+        self.terminal = self.dir / "terminal/current"
+        # Windows: the Python it brings, without strata.cmd around it, which passes on neither every letter nor Ctrl+Break
+        self.bin = self.terminal / ("python/python.exe" if HOST.id == "windows" else "bin/strata")
         self.data = Path(setting("STRATA_DATA", self.models_dir / "strata"))       # Strata's data folder: models, packs, draft layers
         # Strata's own folders (engines, state, settings)
-        self.shared = [Path(setting(var, Path.home() / default)) / "strata" for var, default in
-                       (("XDG_DATA_HOME", ".local/share"), ("XDG_STATE_HOME", ".local/state"), ("XDG_CONFIG_HOME", ".config"))]
+        self.shared = [HOST.folders()[1] / "Strata"] if HOST.id == "windows" else \
+            [Path(setting(var, Path.home() / default)) / "strata" for var, default in
+             (("XDG_DATA_HOME", ".local/share"), ("XDG_STATE_HOME", ".local/state"), ("XDG_CONFIG_HOME", ".config"))]
         self.family = setting("STRATA_FAMILY", "qwen")
         self.model = setting("STRATA_MODEL", "IQ2_XS")                             # size within the family
         self.model_path = setting("STRATA_MODEL_PATH")
@@ -79,7 +82,10 @@ class Strata(Helper):
     def strata(self, *args: object, **how) -> int:
         """Run the `strata` command; its exit code."""
         cmd = [self.bin, *args]
-        if self.gpu.vendor == "intel" and not self.mock:
+        if HOST.id == "windows":
+            cmd = [self.bin, self.terminal / "strata.py", *args]
+            how["env"] = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME")} | {"PYTHONNOUSERSITE": "1", "PYTHONUTF8": "1"}
+        elif self.gpu.vendor == "intel" and not self.mock:
             self.intel_driver()
             if HOST.id == "wsl":
                 # Strata's ready-made GPU code loses the card under WSL after a few prompts, so the driver compiles it again and
@@ -135,13 +141,16 @@ class Strata(Helper):
         # Strata keeps engines, state and settings in its own XDG folders. Remember which ones this
         # install creates, so uninstall removes exactly those and leaves a separate Strata app's alone.
         created = [str(d) for d in self.shared if not d.exists()]
+        name, shell = ("install.ps1", ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]) if HOST.id == "windows" \
+            else ("install.sh", ["sh"])
         with tempfile.TemporaryDirectory() as tmp:
-            script = Path(tmp) / "install.sh"
-            run("curl", "-fsSL", "--connect-timeout", "15", "--retry", "2", "-o", script, f"{feed}/install.sh",
-                fail=f"download failed: {feed}/install.sh")
+            script = Path(tmp) / name
+            run("curl", "-fsSL", "--connect-timeout", "15", "--retry", "2", "-o", script, f"{feed}/{name}",
+                fail=f"download failed: {feed}/{name}")
             # The installer checks the archive's sha256 against the release manifest and the feed signature.
-            run("sh", script, fail="the Strata installer failed",
-                env={**os.environ, "STRATA_FEED": feed, "STRATA_DATA_DIR": str(self.dir), "STRATA_BIN_DIR": str(self.dir / "bin")})
+            run(*shell, script, fail="the Strata installer failed",
+                env={**os.environ, "STRATA_FEED": feed, "STRATA_DATA_DIR": str(self.dir), "STRATA_BIN_DIR": str(self.dir / "bin"),
+                     "STRATA_NO_PATH": "1"})
         (self.dir / ".ik-release").write_text(ref + "\n")
         if not (record := self.dir / ".ik-created").is_file():
             record.write_text("\n".join(created) + "\n")
@@ -178,8 +187,8 @@ class Strata(Helper):
         self.need_terminal()
         if self.mock:
             log(f"Strata mock engine (scripted answers, no GPU) on {self.host}:{self.port}")
-            os.chdir(self.dir / "terminal/current")
-            HOST.become(["python/bin/python3", "-m", "serve.server", "--engine", "mock", "--host", self.host, "--port", str(self.port), *more])
+            os.chdir(self.terminal)
+            HOST.become([str(self.bin) if HOST.id == "windows" else "python/bin/python3", "-m", "serve.server", "--engine", "mock", "--host", self.host, "--port", str(self.port), *more])
         self.platform_check()
         self.pin_card()
         args = self.launch_args()
@@ -255,7 +264,7 @@ class Strata(Helper):
         log(f"Strata models in {self.data}/models")
         storage_report(self.data / "models")
         for d in sorted((self.data / "models").glob("[!.]*")):
-            print(f"  {read('du', '-shL', d)}")
+            print(f"  {size_text(HOST.dir_size(d)):>8}  {d}")
 
     def cmd_uninstall(self) -> None:
         record = self.dir / ".ik-created"
@@ -263,7 +272,7 @@ class Strata(Helper):
         there = [d for d in self.shared if d.exists()]
         ours, kept = [d for d in there if str(d) in created], [d for d in there if str(d) not in created]
         print("This removes the Strata Terminal:")
-        print(f"  - stops the server (tmux '{self.session}' / port {self.port})")
+        print(f"  - stops the server ({self.where})")
         print(f"  - deletes {self.dir} and the logs in {self.log_dir}")
         for d in ours:
             print(f"  - deletes {d} (created by this install: Strata's engines and state)")

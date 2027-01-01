@@ -92,7 +92,11 @@ def base_tag(version: str | None) -> tuple[str, int]:
 
 
 def fetch_releases(eng: Engine, force: bool = False) -> list[Release]:
-    """Newest first. Cached for an hour; raises RuntimeError on network/API errors."""
+    """Those to offer here, newest first. Cached for an hour; raises RuntimeError on network/API errors."""
+    return [r for r in _all_releases(eng, force) if r.tag not in eng.broken.get(HOST.id, [])]
+
+
+def _all_releases(eng: Engine, force: bool) -> list[Release]:
     if not eng.github:
         return []
     cache = CACHE_DIR / "releases" / f"{eng.id}.json"

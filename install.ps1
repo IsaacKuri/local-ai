@@ -3,12 +3,14 @@
 #   .\install.ps1 [install] [-ModelsDir D:\models] [-Yes]    Python environment, graphics cards, settings, the command
 #   .\install.ps1 gpus                                       detect the graphics cards again
 #   .\install.ps1 status                                     what is set up
-#   .\install.ps1 uninstall [-Purge] [-Yes]                  remove the environment and the command (-Purge: your settings too)
+#   .\install.ps1 service [install|remove|start|stop|restart|status]    the model provider in the background, from sign-in on
+#   .\install.ps1 uninstall [-Purge] [-Yes]                  remove the environment, the command and the service (-Purge: your settings too)
 #
 # If Windows refuses to run scripts:  powershell -ExecutionPolicy Bypass -File .\install.ps1
 # Run it as your normal user. It needs Python 3.11 or newer and git; it installs nothing outside your user folder.
 param(
-  [ValidateSet("install", "gpus", "status", "uninstall")][string]$Command = "install",
+  [ValidateSet("install", "gpus", "status", "uninstall", "service")][string]$Command = "install",
+  [ValidateSet("", "install", "remove", "start", "stop", "restart", "status")][string]$Action = "",
   [string]$ModelsDir = "", [switch]$Purge, [switch]$Yes
 )
 $ErrorActionPreference = "Stop"
@@ -53,6 +55,7 @@ if ($Command -eq "install") {
 if (-not (Test-Path $py)) { throw "The Python environment is missing. Run .\install.ps1 first." }
 
 $rest = @($Command)
+if ($Action) { $rest += $Action }
 if ($ModelsDir) { $rest += @("--models-dir", $ModelsDir) }
 if ($Purge) { $rest += "--purge" }
 if ($Yes) { $rest += "--yes" }

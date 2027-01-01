@@ -11,6 +11,7 @@ name        = "Strata"
 summary     = "Large MoE models on 12-32 GB cards: hot experts in VRAM, the rest in RAM (prebuilt CUDA, HIP, SYCL engines)"
 homepage    = "https://github.com/Niko1221/Strata"
 helper      = "helpers/engine.py"
+platforms   = ["linux", "wsl", "windows"]
 deps_helper = "helpers/deps.sh"
 health      = "/health"
 default_port = 18752
@@ -81,6 +82,7 @@ needs = "vision"
 [source]
 github      = "Niko1221/Strata"
 prereleases = false
+broken      = { windows = ["v0.2.48"] }      # can't load Qwen4 there [ref: m-strata-b60-windows]
 build_time  = "download only (~100 MB Terminal, then the engine for the card)"
 
 # GPU support matrix: first entry matching vendor + arch wins.
@@ -90,22 +92,21 @@ archs  = ["sm_75", "sm_86", "sm_89", "sm_120", "sm_121"]
 status = "experimental"
 notes  = """Prebuilt CUDA 12/13 engines for RTX 20-50 (RTX 50 needs a driver with CUDA 13).
 Strata's docs say WSL works with ~1 GB of pinned memory (slower prompts). Not yet tested by this
-project."""
+project, neither there nor on Windows."""
 
 [[support]]
 vendor = "amd"
 archs  = ["gfx1030", "gfx1031", "gfx1100", "gfx1101", "gfx1102", "gfx1151", "gfx1200", "gfx1201"]
 status = "experimental"
-notes  = """Prebuilt HIP engines (RX 6000, 7000, 9000, R9700, Strix Halo) on native Linux: only the
-amdgpu kernel driver is needed. Under WSL Strata's HIP engines hang (no /dev/kfd): use native
-Linux. Not yet tested by this project."""
+notes  = """Prebuilt HIP engines (RX 6000, 7000, 9000, R9700, Strix Halo) on native Linux, where only the
+amdgpu kernel driver is needed, and on Windows. Under WSL they hang (no /dev/kfd). Not yet tested by this project."""
 
 [[support]]
 vendor = "intel"
 archs  = ["bmg-g21", "bmg-g31", "acm-g10", "acm-g11"]
 status = "experimental"
-notes  = """Qwen4-35B-A3B runs under WSL2 on an Arc Pro B60 (Strata 0.2.44) [ref: m-strata-b60-wsl]. Other models,
-other Arc cards and native Linux are not tested by this project."""
+notes  = """Qwen4-35B-A3B runs on an Arc Pro B60 under WSL2 (Strata 0.2.44) [ref: m-strata-b60-wsl] and on Windows
+(0.2.47) [ref: m-strata-b60-windows]. Other models, other Arc cards and native Linux are not tested by this project."""
 
 [[support]]
 vendor = "*"

@@ -61,6 +61,7 @@ engines/<id>/
 | `[headroom] vram` | `"engine"`: the helper passes `IK_VRAM_RESERVE_MB` on to an engine that keeps it free. `"share"`: the engine fills the card, and the helper keeps it within `IK_VRAM_ROOM_MB`. `"check"` (default): only checked before a load. |
 | `[source] github` | `owner/repo`. Its releases are the versions users can install or roll back to; release notes are the changelog. |
 | `prereleases` | Also offer prereleases (llama.cpp publishes every build as one). |
+| `broken` | Releases that aren't offered, per platform: `{ windows = ["v0.2.48"] }`. Say why in a comment, and check it again with each new release. |
 | `build_time` | Shown before the user accepts a build. |
 | `[[support]] vendor, archs, status, notes` | GPU support matrix. The **first** entry that matches the selected GPU's vendor and arch wins (`"*"` = any). `status` is `supported`, `experimental` or `unsupported`; anything but `supported` gets a warning before dependency installs, builds and starts. |
 

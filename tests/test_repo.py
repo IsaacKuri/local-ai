@@ -171,3 +171,17 @@ def test_issue_forms_require_card_and_driver():
         for field in ("card", "driver"):
             block = re.search(rf"(?ms)^    id: {field}\n(.*?)(?=^  - type:|\Z)", f.read_text())
             assert block and "required: true" in block[1], f"{f.name}: {field}"
+
+
+def test_no_engine_setting_is_skipped_for_its_type():
+    """fill() leaves out fields whose type it doesn't know."""
+    import tomllib
+    from dataclasses import fields
+
+    from localai_cli.config import _AS, Engine
+    types = {f.name: f.type for f in fields(Engine)}
+    for f in sorted((REPO / "engines").glob("*/engine.toml")):
+        data = tomllib.loads(f.read_text())
+        for table in ("engine", "source", "provider", "fit", "build"):
+            unread = [k for k in data.get(table, {}) if types.get(k, "str") not in (*_AS, "Path")]       # paths: load_engines() sets them
+            assert not unread, f"{f.parent.name} [{table}]: {unread}"

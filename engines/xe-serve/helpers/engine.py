@@ -255,6 +255,9 @@ class XeServe(Helper):
             p.terminate()
             p.wait()
             if not state.exists():
+                if HOST.id == "windows":               # it closes its connections in a way that ends the program [ref: m-windows-b60]
+                    raise Fail("this version of xe-serve can't list its models on Windows (its launcher crashes); the list that comes with "
+                               "this app stays in use")
                 sys.stderr.write(out.read_text(errors="replace"))
                 raise Fail("xe-serve launcher gave no catalog")
             run(sys.executable, HERE / "catalog.py", state, self.models_dir, self.version() or "unknown")
@@ -423,7 +426,7 @@ class XeServe(Helper):
 
     def cmd_uninstall(self) -> None:
         print("This removes the xe-serve engine build:")
-        print(f"  - stops the server (tmux '{self.session}' / port {self.port})")
+        print(f"  - stops the server ({self.where})")
         print(f"  - deletes the xe-serve checkout + build: {self.dir}")
         print(f"  - deletes {LINK} (if it points into {self.dir}), ~/.cache/xe-serve, ~/.local/share/xe-serve")
         if self.convert_tools.is_dir():

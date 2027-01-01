@@ -57,4 +57,6 @@ jobs:
           .\cli\ik-local-ai-cli.cmd --version
           cmd /c ".\cli\ik-local-ai-cli.cmd --list no-such-list 2>nul"      # PowerShell 5.1 would stop at redirected errors
           if ($LASTEXITCODE -ne 2) { throw "the launcher lost the exit code: $LASTEXITCODE" }
+          .\install.ps1 service install
+          .\install.ps1 service status
           .\install.ps1 uninstall -Purge -Yes

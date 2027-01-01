@@ -53,3 +53,16 @@ def test_a_bad_set_is_an_error(ctx, capsys):
     assert run(a) == 2 and "expected KEY=VALUE" in capsys.readouterr().out
     a.preset = None
     assert run(a) == 2 and "--set needs --preset" in capsys.readouterr().out
+
+
+def test_broken_releases_are_not_offered(eng, tmp_path, monkeypatch):
+    from dataclasses import asdict, replace
+
+    from localai_cli import updates
+    monkeypatch.setattr(updates, "CACHE_DIR", tmp_path)
+    (tmp_path / "releases").mkdir()
+    rels = [updates.Release(tag=t, name=t, date="", prerelease=False, body="", url="") for t in ("v3", "v2", "v1")]
+    (tmp_path / "releases/fake.json").write_text(json.dumps([asdict(r) for r in rels]))
+    offered = lambda broken: [r.tag for r in updates.fetch_releases(replace(eng, github="a/b", broken=broken))]
+    assert offered({updates.HOST.id: ["v3"]}) == ["v2", "v1"]
+    assert offered({"elsewhere": ["v3"]}) == ["v3", "v2", "v1"]

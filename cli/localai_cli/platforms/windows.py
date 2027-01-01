@@ -170,8 +170,9 @@ class Windows(WindowsDriver):
     venv_bin = "Scripts"
     opencl = "OpenCL.dll"
     reuse_address = False            # here it would let two programs listen on the same port
-    service = ""
-    port_users = "another ik-local-ai-cli, or one in WSL: its ports show up here too"
+    service = ".\\install.ps1 service {}"
+    port_users = ("another ik-local-ai-cli, e.g. the background service (.\\install.ps1 service stop), or one in WSL: "
+                  "its ports show up here too")
     editor_waits = False             # Notepad's can end at once when a window is open already
     exit_signals = (signal.SIGBREAK, signal.SIGTERM)         # SIGBREAK: Ctrl+Break, or the console window is closed
 

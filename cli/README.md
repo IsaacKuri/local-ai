@@ -522,6 +522,8 @@ remove` to undo). While it runs, the UI shows its servers as *running outside th
 and doesn't serve the provider itself. Stop the service (`systemctl --user stop
 ik-local-ai`) to manage servers from the UI.
 
+On Windows, `.\install.ps1 service install` does the same from sign-in on ([more](../docs/WINDOWS.md#in-the-background)).
+
 ### Hermes
 
 - **Setup:** `hermes config set providers.ik-local-ai.base_url http://127.0.0.1:18740/v1`,

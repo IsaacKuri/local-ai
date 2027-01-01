@@ -516,7 +516,7 @@ class LlamaCpp(Helper):
 
     def cmd_uninstall(self) -> None:
         print("This removes the llama.cpp engine build:")
-        print(f"  - stops the server (tmux '{self.session}' / port {self.port})")
+        print(f"  - stops the server ({self.where})")
         print(f"  - deletes the llama.cpp checkout + builds: {self.dir}")
         print(f"  - deletes logs: {self.log_dir}")
         print(f"Models stay in {self.models_dir} (delete them from the CLI: Models & storage).")

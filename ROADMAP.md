@@ -117,16 +117,15 @@ These need the hardware. The recipe is in [engines/TESTING-GPUS.md](engines/TEST
 - [ ] **NVIDIA:** llama.cpp runs on an RTX 4090 (WSL2); replace the estimates with measured `vram_gib` and `decode_tps`, then set `verified = true`.
 - [ ] **AMD:** measurements, and validation under WSL.
 - [ ] **Strata:** a first real run on NVIDIA (WSL2 and Linux). AMD under WSL is blocked, because Strata's HIP engines
-      hang without `/dev/kfd`. Intel works under WSL2; native Linux is untested.
+      hang without `/dev/kfd`. Intel works under WSL2 and on Windows; native Linux is untested.
 - [ ] **vLLM:** a first real run on NVIDIA and AMD, and on an Arc card under native Linux.
 
 ## Windows without WSL2
 
-Works as an experiment with xe-serve and llama.cpp ([docs/WINDOWS.md](docs/WINDOWS.md)).
+Works as an experiment with xe-serve, llama.cpp and Strata ([docs/WINDOWS.md](docs/WINDOWS.md)).
 
 - [ ] Test on NVIDIA and AMD cards, and the administrator step of LAN access.
-- [ ] Strata and vLLM. Strata publishes Windows programs, but says its Qwen4 package isn't measured there on Intel cards.
-- [ ] Start with Windows, in the place of the systemd service.
+- [ ] Strata after v0.2.47, when it can load Qwen4 there again [ref: m-strata-b60-windows].
 - [ ] xe-serve's own model list, when `xe-serve launcher` no longer crashes there [ref: m-windows-b60].
 
 ## Several cards

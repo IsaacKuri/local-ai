@@ -2,6 +2,7 @@
 
     python -m localai_cli.winsetup install [--models-dir DIR] [--yes]
     python -m localai_cli.winsetup gpus | status | uninstall [--purge] [--yes]
+    python -m localai_cli.winsetup service [install|remove|start|stop|restart|status]
 """
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import __version__
+from . import __version__, winservice
 from .config import CLI_DIR, CONFIG_DIR, CONFIG_FILE, GPU_DB_DIR, GPUS_FILE, Gpu, load_gpus, load_user_config, write_atomic
 from .platforms import HOST
 
@@ -138,31 +139,37 @@ def status() -> None:
     for g in cards:
         print(f"GPU       {'*' if g.id == chosen else ' '} {g.id} {g.label}, {g.vram_gib:g} GiB")
     print(f"Command   {CLI_DIR / COMMAND}.cmd" + ("" if shutil.which(COMMAND) else "; not on the PATH of this terminal"))
+    print(f"Service   {winservice.status()}")
 
 
 def uninstall(purge: bool, yes: bool) -> None:
-    print(f"Removes the {COMMAND} command from your PATH" + (f", and your settings in {CONFIG_DIR}" if purge else "") +
+    print(f"Removes the background service and the {COMMAND} command from your PATH" + (f", and your settings in {CONFIG_DIR}" if purge else "") +
           ".\nKeeps engines (remove them in the app first), models and this folder.")
     if not yes and input("Continue? [y/N] ").strip().lower() != "y":
         raise SystemExit("aborted")
+    winservice.command("remove")
     _user_path(drop=str(CLI_DIR))
     if purge:
         shutil.rmtree(CONFIG_DIR, ignore_errors=True)
 
 
 def main() -> None:
-    HOST.prepare()
     ap = argparse.ArgumentParser(prog=HOST.installer)
-    ap.add_argument("what", choices=["install", "gpus", "status", "uninstall"])
+    ap.add_argument("what", choices=["install", "gpus", "status", "uninstall", "service"])
+    ap.add_argument("action", nargs="?", choices=winservice.ACTIONS, default="install")
     ap.add_argument("--models-dir", default="")
     ap.add_argument("--purge", action="store_true")
     ap.add_argument("--yes", action="store_true")
     a = ap.parse_args()
+    if a.what == "service":                  # before prepare(), which would end the service with this process
+        return winservice.command(a.action)
+    HOST.prepare()
     if a.what == "install":
         gpus()
         config(a.models_dir, a.yes)
         add_command()
         print(f"\nDone. Start it with {COMMAND}, then open Engine settings to install an engine.")
+        print(f"To run the provider in the background from sign-in on: {HOST.service.format('install')}")
     elif a.what == "uninstall":
         uninstall(a.purge, a.yes)
     else:

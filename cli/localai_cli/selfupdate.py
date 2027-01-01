@@ -315,5 +315,5 @@ def run_cli(action: str, version: str | None, chan: str | None, yes: bool, force
         print(f"error: {err}", file=sys.stderr)
         return 1
     print(f"Now on ik-local-ai-cli {target}. Restart the UI or the service to use it"
-          + (f" ({HOST.service.format('restart')}, if installed)" if HOST.service else "") + ". Roll back with --rollback.")
+          f" ({HOST.service.format('restart')}, if installed). Roll back with --rollback.")
     return 0

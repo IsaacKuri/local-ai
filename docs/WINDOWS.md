@@ -4,6 +4,7 @@ The app also runs on Windows itself. It is new and tested on one PC, so [WSL2](W
 
 - [Set up](#set-up)
 - [What works](#what-works)
+- [In the background](#in-the-background)
 - [Where your files are](#where-your-files-are)
 - [What is different](#what-is-different)
 - [When something goes wrong](#when-something-goes-wrong)
@@ -43,12 +44,28 @@ Running the installer again repairs the setup and keeps your settings.
 |---|---|
 | xe-serve | Its own Windows package, from v0.20.1 on |
 | llama.cpp | Ready-made for Intel, NVIDIA and AMD |
-| Strata, vLLM | Not yet: use WSL2 or Linux |
+| Strata | Its own Windows package for Intel, NVIDIA and AMD. v0.2.48 isn't offered, because it can't load Qwen4 on Windows |
+| vLLM | Not available: use WSL2 or Linux |
 
-Nothing is compiled on your PC. The app checks each download against the checksum of its release.
+Nothing is compiled on your PC. Each download is checked against the checksum of its release.
 
-**Tested** on an Arc Pro B60 with both engines, for 20 minutes under load [ref: m-windows-b60]. **Not tested:** NVIDIA and AMD
-cards, Windows 10, and the administrator step of [LAN access](../cli/README.md#api-keys-and-lan-access-network--keys).
+**Tested** on an Arc Pro B60: each engine answered requests under load [ref: m-windows-b60] [ref: m-strata-b60-windows].
+**Not tested:** NVIDIA and AMD cards, Windows 10, and the administrator step of [LAN
+access](../cli/README.md#api-keys-and-lan-access-network--keys).
+
+## In the background
+
+The provider runs while the UI is open. To have it from the moment you sign in, without a window:
+
+| Command | What it does |
+|---|---|
+| `.\install.ps1 service install` | Starts it now and each time you sign in |
+| `.\install.ps1 service status` | Shows whether it runs, and where its log is |
+| `.\install.ps1 service stop` / `start` / `restart` | Until the next sign-in. Stop it to manage models in the UI |
+| `.\install.ps1 service remove` | Removes it |
+
+It needs no administrator rights, loads a model when a program asks for one, and starts again after a failure. Windows lists it
+under *Settings → Apps → Startup*, where you can also turn it off.
 
 ## Where your files are
 
@@ -65,11 +82,12 @@ Profiles you edit as text open in Notepad, or in the program named in `EDITOR`. 
 
 ## What is different
 
-- **No background service.** Leave the UI or `ik-local-ai-cli --headless` open.
 - **The app and its engines end together,** also when you close the window or the app crashes. The helpers have no `start`.
 - **No sandbox** while an engine is installed.
-- **xe-serve's model list** is the one that comes with this app. *Refresh* in Model setup gives an error, because
+- **xe-serve's model list** is the one that comes with this app. *Refresh* in Model setup says that it can't ask the engine, because
   `xe-serve launcher` crashes on Windows in v0.20.1 [ref: m-windows-b60].
+- **Strata's engines and state** are in `%LOCALAPPDATA%\Strata`. Uninstalling Strata in the app removes them, unless they were there
+  before.
 
 ## When something goes wrong
 
@@ -77,8 +95,10 @@ Profiles you edit as text open in Notepad, or in the program named in `EDITOR`. 
 |---|---|
 | Windows refuses to run `install.ps1` | Start it as shown above, with `-ExecutionPolicy Bypass` |
 | `ik-local-ai-cli` isn't found | Open a new terminal. If you moved the folder, run `install.ps1` again |
-| "port 18740 is used by …" | The app also runs in WSL: its ports show up in Windows. Stop one of them, or give one another `[provider] port` in `config.toml` |
+| "port 18740 is used by …" | The background service runs (`.\install.ps1 service stop`), or the app also runs in WSL: its ports show up in Windows. Stop one of them, or give one another `[provider] port` in `config.toml` |
 | A model doesn't fit in RAM, though little is running | WSL can hold much of your RAM as file cache. `wsl --shutdown` frees it, and ends everything that runs in WSL |
+| Strata's first start takes three minutes | Once per model: it checks the files and prepares them |
+| "cannot open .strata experts file" | Strata v0.2.48: install v0.2.47 under Engine settings → Strata, and delete the folder `main` next to the model's `.strata` files |
 | The first answer of llama.cpp takes up to a minute on an Intel card | Once per version: the driver compiles the GPU code and keeps it |
 | "git is not installed" | `winget install Git.Git`: the app gets its own updates through git |
 
@@ -86,5 +106,5 @@ Profiles you edit as text open in Notepad, or in the program named in `EDITOR`. 
 
 `ik-local-ai-cli --update` and `--rollback` work as on [Linux](../cli/README.md#versions-of-the-cli).
 
-To remove the app, uninstall the engines in it first. Then run `.\install.ps1 uninstall`; with `-Purge` your settings go too.
+To remove the app, uninstall the engines in it first. Then run `.\install.ps1 uninstall`; with `-Purge` your settings go too. The background service goes with it.
 Your models and the folder of the clone stay.

@@ -372,6 +372,11 @@ class Helper:
         """What `info` prints: PORT HOST SESSION ENGINE_DIR BIN MODEL_DIRS LOG_FILE MODEL."""
         raise NotImplementedError
 
+    @property
+    def where(self) -> str:
+        """Where `start` leaves the server, for people."""
+        return f"port {self.port}" if HOST.id == "windows" else f"tmux '{self.session}' / port {self.port}"
+
     def base_info(self) -> dict[str, object]:
         return {"PORT": self.port, "HOST": self.host, "SESSION": self.session, "LOG_FILE": self.log_dir / "server.log"}
 

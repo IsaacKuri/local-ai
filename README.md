@@ -87,10 +87,10 @@ All views are explained in [cli/README.md](cli/README.md#views).
 |---|---|---|---|
 | [xe-serve](https://github.com/SergiioB/xe-serve) | **supported** on Battlemage | – | – |
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) | **supported** | **supported** | **supported** |
-| [Strata](https://github.com/Niko1221/Strata), for large MoE models | experimental | experimental | experimental, native Linux only |
+| [Strata](https://github.com/Niko1221/Strata), for large MoE models | experimental | experimental | experimental, not under WSL2 |
 | [vLLM](https://github.com/vllm-project/vllm), for safetensors models | experimental | experimental | experimental, native Linux only |
 
-On Windows without WSL2 only xe-serve and llama.cpp run.
+On Windows without WSL2, all but vLLM run.
 You are warned before you install or start an *experimental* engine. Tested so far, under WSL2: all four
 engines on an Arc Pro B60, and llama.cpp on an RTX 4090. vLLM only gets part of an Intel card under
 WSL2, so choose a model about 7 GB smaller than the card [ref: m-vllm-b60-wsl]. What each engine needs on your
@@ -136,7 +136,7 @@ These live outside the repository, and updates don't touch your settings, profil
 
 ## Maintenance
 
-On Windows, `.\install.ps1` takes the place of `./install.sh`; there is no background service.
+On Windows, `.\install.ps1` takes the place of `./install.sh`, with the same commands.
 
 | Task | Command |
 |---|---|

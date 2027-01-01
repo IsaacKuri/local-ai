@@ -240,3 +240,29 @@ def test_deleting_read_only_files_and_links(ctx):
         storage._delete_other(ctx, md / name)
         assert not os.path.lexists(md / name)
     assert (elsewhere / "keep").is_file()
+
+
+@windows
+def test_the_background_service(home, monkeypatch):
+    import winreg
+
+    from localai_cli import winservice as sv
+    monkeypatch.setattr(sv, "RUN_KEY", r"Software\ik-local-ai-test")       # not the user's own sign-in programs
+    try:
+        assert sv.registered() == "" and sv.status().startswith("not installed")
+        sv.command("install")
+        pid = sv.running()
+        assert pid and "background.pyw" in sv.registered() and "background.pyw" in " ".join(HOST.command(pid))
+        until(lambda: HOST.port_pid(28741), 30)                            # the provider answers
+        sv.start()
+        assert sv.running() == pid                                         # one is enough
+        sv.command("restart")
+        assert sv.running() not in (None, pid)
+        until(lambda: HOST.port_pid(28741), 30)
+        sv.command("remove")
+        until(lambda: not HOST.port_pid(28741))                            # the provider ends with it
+        assert sv.running() is None and sv.registered() == ""
+        sv.command("remove")
+    finally:
+        sv.stop()
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sv.RUN_KEY)

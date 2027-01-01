@@ -20,10 +20,10 @@ beforehand, and for when something doesn't work.
 |---|---|---|---|---|
 | **xe-serve** | Models made for it, EXL3 | compiles, 3-6 min | – | – |
 | **llama.cpp** | GGUF | compiles, 10-25 min | ready-made | compiles, 10-25 min |
-| **Strata** | Its own model list, large MoE models | ready-made | ready-made | ready-made, Linux only |
+| **Strata** | Its own model list, large MoE models | ready-made | ready-made | ready-made, not under WSL2 |
 | **vLLM** | Safetensors | ready-made | ready-made | ready-made, Linux only |
 
-**On Windows without WSL2,** xe-serve (Intel) and llama.cpp (every make) are ready-made, and the app installs nothing
+**On Windows without WSL2,** xe-serve (Intel), llama.cpp and Strata (every make) are ready-made, and the app installs nothing
 else for them. The steps are in [WINDOWS.md](WINDOWS.md); the rest of this guide is about Linux and WSL2.
 
 *Compiles* means the engine is built on your PC, so it needs a compiler. *Ready-made* means it is only downloaded.
@@ -32,7 +32,7 @@ else for them. The steps are in [WINDOWS.md](WINDOWS.md); the rest of this guide
 |---|---|---|
 | xe-serve | supported on Battlemage | Arc Pro B60, WSL2 and Windows |
 | llama.cpp | supported | Arc Pro B60, WSL2 and Windows; RTX 4090, WSL2 |
-| Strata | experimental | Arc Pro B60, WSL2 |
+| Strata | experimental | Arc Pro B60, WSL2 and Windows |
 | vLLM | experimental | Arc Pro B60, WSL2 |
 
 Everything else in this guide follows the engines' own instructions and has not been tried here: AMD cards, native Linux,

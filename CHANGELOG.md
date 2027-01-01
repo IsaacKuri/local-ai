@@ -18,8 +18,9 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
 ## [Unreleased]
 
 ### Highlights
-- **Windows without WSL2 (experimental).** `install.ps1` sets up the app on Windows itself, with xe-serve (v0.20.1 or newer) and
-  llama.cpp ready-made. Strata and vLLM still need WSL2 or Linux. Tested on one PC with an Intel Arc Pro B60; NVIDIA and AMD cards
+- **Windows without WSL2 (experimental).** `install.ps1` sets up the app on Windows itself, with xe-serve (v0.20.1 or newer),
+  llama.cpp and Strata ready-made, and `install.ps1 service install` runs the provider in the background from sign-in on. vLLM still needs
+  WSL2 or Linux. Tested on one PC with an Intel Arc Pro B60; NVIDIA and AMD cards
   haven't been tried. See `docs/WINDOWS.md`.
 
 ### Breaking
