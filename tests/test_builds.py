@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -113,7 +114,7 @@ def test_sandbox_can_be_required(install, monkeypatch):
 
 def test_bwrap_is_expected_in_ci():
     """CI installs bubblewrap: the sandbox test above must not be skipped there unnoticed."""
-    if os.environ.get("CI"):
+    if os.environ.get("CI") and sys.platform != "win32":
         assert shutil.which("bwrap") and sandbox.can_isolate()
 
 

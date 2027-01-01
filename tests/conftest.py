@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parent.parent
-BASE = Path(tempfile.mkdtemp(prefix="ik-tests-"))
+BASE = Path(tempfile.mkdtemp(prefix="ik-tests-")).resolve()     # Windows can give a short name such as RUNNER~1
 os.environ.update(IK_CONFIG_DIR=str(BASE / "config"), IK_DATA_DIR=str(BASE / "data"), XDG_CACHE_HOME=str(BASE / "cache"),
                   IK_ENGINES_DIR=str(BASE / "engines"), IK_PROVIDER_PORT="28741", MODELS_DIR=str(BASE / "models"),
                   OUTSIDE=str(BASE), MY_API_TOKEN="hunter2", PYTHONPATH=str(REPO / "cli"), PYTHONUTF8="1")
