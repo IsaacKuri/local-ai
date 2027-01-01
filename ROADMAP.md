@@ -125,7 +125,7 @@ These need the hardware. The recipe is in [engines/TESTING-GPUS.md](engines/TEST
 Works as an experiment with xe-serve, llama.cpp and Strata ([docs/WINDOWS.md](docs/WINDOWS.md)).
 
 - [ ] Test on NVIDIA and AMD cards, and the administrator step of LAN access.
-- [ ] Strata after v0.2.47, when it can load Qwen4 there again [ref: m-strata-b60-windows].
+- [ ] Strata after v0.2.47 on Intel cards, when it can load Qwen4 again, also under WSL2 and Linux [ref: m-strata-intel-path].
 - [ ] xe-serve's own model list, when `xe-serve launcher` no longer crashes there [ref: m-windows-b60].
 
 ## Several cards

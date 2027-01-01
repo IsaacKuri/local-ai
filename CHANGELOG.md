@@ -30,6 +30,7 @@ See "Versioning and releases" in [AGENTS.md](AGENTS.md).
   keeps working. Not tested on an AMD card yet.
 
 ### Changed
+- Strata v0.2.48 and v0.2.49 aren't offered for Intel cards, because they can't load a newly prepared Qwen4.
 - The engines' helpers are Python programs now: `engines/<engine>/helpers/engine.py` instead of `engine.sh`, with the same commands and
   settings. Change your own scripts if they call `engine.sh`. Installed engines, models and profiles stay as they are.
 - What depends on the operating system is in one place (`cli/localai_cli/platforms/`), as a base for other platforms. Linux and WSL2

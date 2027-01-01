@@ -72,7 +72,7 @@ class EnginesMixin:
                     info.models[m.id] = mdl.status(m, self.ctx.cfg.models_dir)
             if releases and eng.github:
                 try:
-                    info.releases = updates.fetch_releases(eng, force=force)
+                    info.releases = updates.fetch_releases(eng, force, self.ctx.gpu.vendor if self.ctx.gpu else "", info.version)
                 except RuntimeError as exc:
                     info.rel_error = str(exc)
             out[eng.id] = info

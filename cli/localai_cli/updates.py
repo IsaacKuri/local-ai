@@ -91,9 +91,11 @@ def base_tag(version: str | None) -> tuple[str, int]:
     return (m.group("tag"), int(m.group("ahead"))) if m else (version, 0)
 
 
-def fetch_releases(eng: Engine, force: bool = False) -> list[Release]:
-    """Those to offer here, newest first. Cached for an hour; raises RuntimeError on network/API errors."""
-    return [r for r in _all_releases(eng, force) if r.tag not in eng.broken.get(HOST.id, [])]
+def fetch_releases(eng: Engine, force: bool = False, vendor: str = "", installed: str | None = None) -> list[Release]:
+    """Those to offer for a card of this vendor, newest first. Cached for an hour; raises RuntimeError on network/API errors.
+    An installed one stays in the list even when it is broken: its place tells which ones are updates."""
+    hidden = set(eng.broken.get(vendor, [])) - {base_tag(installed)[0]}
+    return [r for r in _all_releases(eng, force) if r.tag not in hidden]
 
 
 def _all_releases(eng: Engine, force: bool) -> list[Release]:

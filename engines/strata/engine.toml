@@ -82,7 +82,7 @@ needs = "vision"
 [source]
 github      = "Niko1221/Strata"
 prereleases = false
-broken      = { windows = ["v0.2.48"] }      # can't load Qwen4 there [ref: m-strata-b60-windows]
+broken      = { intel = ["v0.2.48", "v0.2.49"] }      # can't load a newly prepared Qwen4 [ref: m-strata-intel-path]
 build_time  = "download only (~100 MB Terminal, then the engine for the card)"
 
 # GPU support matrix: first entry matching vendor + arch wins.

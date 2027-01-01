@@ -446,8 +446,14 @@ Strata 0.2.47 on Windows itself: Arc Pro B60, the PC and driver of m-windows-b60
   tokens in 5.9 s. The WSL2 numbers are of 0.2.44 and the official benchmark, so they don't compare.
 - First start 177 s, later 20 s. Tool calls work. 5 minutes, 5 clients (chats, streams, clients that leave, broken requests): 482 requests, no
   failure. It stops in 3-5 s. With the app killed, all of it was gone within 3 s; with the engine killed, the next request had its answer after 14 s.
-- 0.2.48 doesn't load it: "cannot open .strata experts file ../../Qwen4-35B-A3B-Compact.strata". Since then the prepared model names that file
-  relative to its own folder (its issue 12438), and the Windows engine looks for it from another one.
+
+### m-strata-intel-path
+Strata 0.2.48 and 0.2.49 can't load a newly prepared Qwen4 on Intel cards: Arc Pro B60, driver 32.0.101.8976 — 2026-12-31 and 2027-01-01
+- "cannot open .strata experts file ../../Qwen4-35B-A3B-Compact.strata". Seen with 0.2.48 on Windows, and with 0.2.49 on Windows and WSL2, each with
+  a model prepared by that release. 0.2.47 works on Windows.
+- From 0.2.48 on, the prepared model names that file relative to its own folder (its issue 12438). In the source of both releases the engine for
+  other cards (`engine/src/core/expert_source.cpp`) looks from that folder, and the one for Intel (`engine/sycl/src/core/expert_source.cpp`) doesn't.
+- Not tested: 0.2.48 on WSL2, native Linux, a model prepared by an older release, other makes of card.
 
 ### m-wsl-evict
 A loaded model is damaged when Windows moves it out of VRAM: Arc Pro B60, WSL2, xe-serve 0.19.0 — 2026-12-22

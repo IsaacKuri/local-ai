@@ -487,7 +487,7 @@ class Engine:
     priority: int = 0
     github: str = ""
     prereleases: bool = False
-    broken: dict[str, list[str]] = field(default_factory=dict)      # platform -> releases not to offer there
+    broken: dict[str, list[str]] = field(default_factory=dict)      # GPU vendor -> releases not to offer for it
     build_time: str = ""
     context_env: str = ""                 # preset/model env var holding the per-request context length
     context_default: int = 0

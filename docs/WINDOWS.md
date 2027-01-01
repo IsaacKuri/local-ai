@@ -44,7 +44,7 @@ Running the installer again repairs the setup and keeps your settings.
 |---|---|
 | xe-serve | Its own Windows package, from v0.20.1 on |
 | llama.cpp | Ready-made for Intel, NVIDIA and AMD |
-| Strata | Its own Windows package for Intel, NVIDIA and AMD. v0.2.48 isn't offered, because it can't load Qwen4 on Windows |
+| Strata | Its own Windows package for Intel, NVIDIA and AMD. On Intel cards v0.2.48 and v0.2.49 aren't offered, because they can't load Qwen4 [ref: m-strata-intel-path] |
 | vLLM | Not available: use WSL2 or Linux |
 
 Nothing is compiled on your PC. Each download is checked against the checksum of its release.
@@ -98,7 +98,7 @@ Profiles you edit as text open in Notepad, or in the program named in `EDITOR`. 
 | "port 18740 is used by …" | The background service runs (`.\install.ps1 service stop`), or the app also runs in WSL: its ports show up in Windows. Stop one of them, or give one another `[provider] port` in `config.toml` |
 | A model doesn't fit in RAM, though little is running | WSL can hold much of your RAM as file cache. `wsl --shutdown` frees it, and ends everything that runs in WSL |
 | Strata's first start takes three minutes | Once per model: it checks the files and prepares them |
-| "cannot open .strata experts file" | Strata v0.2.48: install v0.2.47 under Engine settings → Strata, and delete the folder `main` next to the model's `.strata` files |
+| "cannot open .strata experts file" | Strata v0.2.48 or v0.2.49 on an Intel card: install v0.2.47 under Engine settings → Strata, and delete the folder `main` next to the model's `.strata` files |
 | The first answer of llama.cpp takes up to a minute on an Intel card | Once per version: the driver compiles the GPU code and keeps it |
 | "git is not installed" | `winget install Git.Git`: the app gets its own updates through git |
 

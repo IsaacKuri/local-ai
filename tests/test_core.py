@@ -63,6 +63,9 @@ def test_broken_releases_are_not_offered(eng, tmp_path, monkeypatch):
     (tmp_path / "releases").mkdir()
     rels = [updates.Release(tag=t, name=t, date="", prerelease=False, body="", url="") for t in ("v3", "v2", "v1")]
     (tmp_path / "releases/fake.json").write_text(json.dumps([asdict(r) for r in rels]))
-    offered = lambda broken: [r.tag for r in updates.fetch_releases(replace(eng, github="a/b", broken=broken))]
-    assert offered({updates.HOST.id: ["v3"]}) == ["v2", "v1"]
-    assert offered({"elsewhere": ["v3"]}) == ["v3", "v2", "v1"]
+    fake = replace(eng, github="a/b", broken={"intel": ["v2"]})
+    offered = lambda vendor, installed=None: updates.fetch_releases(fake, vendor=vendor, installed=installed)
+    tags = lambda rels: [r.tag for r in rels]
+    assert tags(offered("intel")) == ["v3", "v1"]
+    assert tags(offered("nvidia")) == tags(offered("")) == ["v3", "v2", "v1"]
+    assert tags(updates.updates_available(offered("intel", "v2"), "v2")) == ["v3"]       # the way out of a broken one

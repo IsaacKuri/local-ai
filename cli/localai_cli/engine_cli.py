@@ -112,8 +112,8 @@ def _run(a) -> int:
         ver = updates.installed_version(ctx, eng)
         return cliutil.out(a, {"engine": eng.id, "version": ver, "previous": updates.load_state(eng).previous},
              f"{eng.name}: now {ver} ({updates.load_state(eng).previous} is kept)")
-    rels = updates.fetch_releases(eng)
     cur = updates.installed_version(ctx, eng)
+    rels = updates.fetch_releases(eng, vendor=ctx.gpu.vendor if ctx.gpu else "", installed=cur)
     if a.cmd == "versions":
         tag, ahead = updates.base_tag(cur)
         rows = [{"tag": r.tag, "date": r.date, "prerelease": r.prerelease, "installed": r.tag == tag} for r in rels]
